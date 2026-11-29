@@ -36,7 +36,7 @@ const MCP_JSON_FILE: &str = "tetron-wm-mcp.json";
 /// The shipped suite parts that install a command, for the briefing's
 /// "on this machine" line.
 const SUITE_BINS: &[&str] = &[
-    "tetron", "tetron-wm", "tetron-browser", "tetron-tui", "tetron-webui", "tetron-systray",
+    "tetron", "tetron-wm", "tetron-browser", "tetron-ladybird", "tetron-tui", "tetron-webui", "tetron-systray",
     "tetron-messageboard", "tetron-hosts", "tetron-sync-receiver", "tetron-veilid", "casttui",
 ];
 

@@ -129,7 +129,7 @@ class StoreAppMenu(Requirement):
     the "Prebuilt" line in the details opens the menu of that link alone
     (Open, Copy). Copy puts the link in the clipboard by OSC 52, which
     tetron-wm records and passes on to the real terminal. Open runs the first
-    installed terminal web browser (tetron-browser, w3m, lynx, links,
+    installed terminal web browser (tetron-browser, tetron-ladybird, w3m, lynx, links,
     elinks) with the link, in a tetron-wm window inside tetron-wm; with none
     installed the Open entries are left out. The Store's status line says
     what was done. The install-method choice (one entry per way an app can be
