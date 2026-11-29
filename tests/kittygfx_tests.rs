@@ -281,3 +281,52 @@ fn passes_through_only_in_plain_text_state() {
     tap.feed(b"\x1b_Gi=1;partial");
     assert!(!tap.passes_through(b"plain"), "mid-APC bytes are not text");
 }
+
+/// chafa's form: a payload-less `a=T` opener, every chunk base64-padded on its
+/// own (so `=` appears mid-stream), then a bare `m=0` closer.
+#[test]
+fn chafa_style_per_chunk_padding_displays() {
+    use base64::Engine;
+    let raw: Vec<u8> = (0..36).map(|i| i as u8).collect(); // 3x3 RGBA
+    let mut stream = b"\x1b_Ga=T,f=32,s=3,v=3,c=3,r=2,m=1\x1b\\".to_vec();
+    for part in raw.chunks(5) {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(part);
+        assert!(b64.ends_with('='), "test needs padded chunks");
+        stream.extend(apc("m=1", &b64));
+    }
+    stream.extend_from_slice(b"\x1b_Gm=0\x1b\\");
+    let mut tap = GraphicsTap::new();
+    let mut st = GraphicsState::new();
+    for c in tap.feed(&stream).commands { st.apply(&c, 4, 1); }
+    assert!(st.png(0).is_some());
+    assert_eq!(st.placements.len(), 1);
+    let p = &st.placements[0];
+    assert_eq!((p.col, p.row, p.cols, p.rows), (4, 1, 3, 2));
+}
+
+/// Corrupt base64 in any chunk drops the image instead of placing garbage.
+#[test]
+fn bad_base64_chunk_drops_image() {
+    let mut st = GraphicsState::new();
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=32,s=1,v=1,i=9,m=1", "AAAA")), 0, 0);
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("i=9,m=0", "@@@@")), 0, 0);
+    assert!(st.png(9).is_none());
+    assert!(st.placements.is_empty());
+}
+
+/// A displayed image reports its footprint so the host can move the cursor;
+/// `C=1` (cursor stays) and transmit-only report nothing.
+#[test]
+fn display_reports_cursor_move_unless_c1() {
+    let png = tiny_png();
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+    let mut st = GraphicsState::new();
+    let one = |st: &mut GraphicsState, c: &str| st.apply(&tetron_wm::kittygfx::parse_one(&apc(c, &b64)), 0, 0);
+    assert_eq!(one(&mut st, "a=T,f=100,i=1,c=5,r=2"), Some((5, 2)));
+    assert_eq!(one(&mut st, "a=T,f=100,i=2,c=5,r=2,C=1"), None);
+    assert_eq!(one(&mut st, "a=t,f=100,i=3"), None);
+    let put = |st: &mut GraphicsState, c: &str| st.apply(&tetron_wm::kittygfx::parse_one(format!("\x1b_G{c}\x1b\\").as_bytes()), 0, 0);
+    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1"), Some((2, 1)));
+    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1,C=1"), None);
+}

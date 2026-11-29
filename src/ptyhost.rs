@@ -264,7 +264,9 @@ impl AppInstance {
                                 parser.advance(&mut *t, &text[done..at]);
                                 done = at;
                                 let (col, row) = cursor_cell(&t);
-                                g.apply(cmd, col, row);
+                                if let Some((cols, rows)) = g.apply(cmd, col, row) {
+                                    parser.advance(&mut *t, &cursor_past_image(cols, rows));
+                                }
                             }
                             parser.advance(&mut *t, &text[done..]);
                             // Answer any `a=q` support queries on the PTY so apps
@@ -546,6 +548,17 @@ pub fn wait_output(timeout: Duration) -> bool {
 
 /// The current cursor cell `(col, row)` of the embedded emulator — where a
 /// Kitty `a=T` transmit-and-display places its image.
+/// The escapes that move the emulator's cursor as a graphics terminal does
+/// after showing an image: down `rows - 1` lines with IND (scrolling at the
+/// bottom, keeping the column), then right `cols` columns.
+fn cursor_past_image(cols: u16, rows: u16) -> Vec<u8> {
+    let mut v = b"\x1bD".repeat(rows.saturating_sub(1) as usize);
+    if cols > 0 {
+        v.extend_from_slice(format!("\x1b[{cols}C").as_bytes());
+    }
+    v
+}
+
 fn cursor_cell(term: &Term<PtyResponder>) -> (u16, u16) {
     let p = term.grid().cursor.point;
     (p.column.0 as u16, p.line.0.max(0) as u16)

@@ -22,3 +22,26 @@ fn resize_changes_grid_dims() {
     assert_eq!(grid.height(), 8);
     app.kill();
 }
+
+/// Text after an app's displayed image starts past it, as in a graphics
+/// terminal: the emulator never sees the image, so the host moves its cursor
+/// to the cell after the image's last column on its last row.
+#[test]
+fn text_after_displayed_image_lands_past_it() {
+    use base64::Engine;
+    let raw = vec![255u8; 3 * 3 * 4];
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+    let stream = format!("hi\r\n\x1b_Ga=T,f=32,s=3,v=3,c=4,r=3;{b64}\x1b\\AFTER");
+    let dir = std::env::temp_dir().join(format!("tetron-wm-img-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("stream");
+    std::fs::write(&f, stream).unwrap();
+    let mut app = AppInstance::spawn("sh", &["-c".into(), format!("cat {}; sleep 1", f.display())], 20, 8, None).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let grid = app.snapshot();
+    let row = |y: i32| -> String { (0..20).map(|x| grid.get(x, y).map(|c| c.ch).unwrap_or(' ')).collect() };
+    assert!(row(3).starts_with("    AFTER"), "row 3: {:?}", row(3));
+    assert!(row(1).trim().is_empty(), "image rows stay clear: {:?}", row(1));
+    app.kill();
+    let _ = std::fs::remove_dir_all(dir);
+}

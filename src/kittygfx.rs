@@ -205,7 +205,28 @@ struct Pending {
     place_row: u16,
     cols: u16,
     rows: u16,
-    data: Vec<u8>,       // accumulated base64 (direct) or path bytes
+    stay: bool,          // `C=1`: the cursor stays where it was
+    data: Vec<u8>,       // decoded payload: pixels/PNG (direct) or path bytes
+    b64: Vec<u8>,        // base64 not yet decoded (a chunk split mid-quad)
+    bad: bool,           // a chunk failed to decode; drop the image
+}
+
+impl Pending {
+    /// Decode one chunk's base64. Senders differ: chafa pads every chunk
+    /// separately (`=` mid-stream), kitty's spec splits one stream at multiples
+    /// of 4. Decoding each complete quad run as it arrives handles both; a
+    /// partial quad waits for the next chunk.
+    fn push_b64(&mut self, chunk: &[u8]) {
+        use base64::Engine;
+        self.b64.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace()));
+        let n = if self.b64.last() == Some(&b'=') { self.b64.len() } else { self.b64.len() / 4 * 4 };
+        if n == 0 { return; }
+        match base64::engine::general_purpose::STANDARD.decode(&self.b64[..n]) {
+            Ok(v) => self.data.extend_from_slice(&v),
+            Err(_) => self.bad = true,
+        }
+        self.b64.drain(..n);
+    }
 }
 
 /// A placed image on the app's grid (cell coordinates relative to the app PTY).
@@ -259,31 +280,39 @@ impl GraphicsState {
         cmd.get(k).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
-    /// Apply a command at cursor cell `(col,row)`.
-    pub fn apply(&mut self, cmd: &GraphicsCmd, col: u16, row: u16) {
+    /// Apply a command at cursor cell `(col,row)`. Returns `(cols, rows)` when
+    /// the command displayed an image and the cursor must move past it: a
+    /// terminal moves the cursor to the cell after the image's last column on
+    /// its last row unless the command says `C=1`. The embedded emulator never
+    /// sees the image, so the caller moves its cursor, or text written after
+    /// the image would land under it.
+    pub fn apply(&mut self, cmd: &GraphicsCmd, col: u16, row: u16) -> Option<(u16, u16)> {
         let action = cmd.get('a').unwrap_or_else(|| "t".into());
         match action.as_str() {
             "t" | "T" => {
                 self.accumulate(cmd, action == "T", col, row);
+                let mut moved = None;
                 if cmd.get('m').as_deref() != Some("1") {
                     let id = Self::num(cmd, 'i', 0);
                     // Capture the opener's display intent before consuming `pending`.
-                    if let Some((display, pc, pr, pcols, prows)) = self.finish_transmit(id) {
+                    if let Some((display, pc, pr, pcols, prows, stay)) = self.finish_transmit(id) {
                         if display {
-                            self.place_resolved(id, pc, pr, pcols, prows);
+                            moved = self.place_resolved(id, pc, pr, pcols, prows).filter(|_| !stay);
                         }
                     }
                 }
                 self.generation += 1;
+                moved
             }
             "p" => {
                 let id = Self::num(cmd, 'i', 0);
-                self.place(id, col, row, cmd);
+                let moved = self.place(id, col, row, cmd).filter(|_| cmd.get('C').as_deref() != Some("1"));
                 self.generation += 1;
+                moved
             }
-            "d" => { self.delete(cmd); self.generation += 1; }
-            "q" => { self.queries.push(reply_ok(Self::num(cmd, 'i', 0))); }
-            _ => {}
+            "d" => { self.delete(cmd); self.generation += 1; None }
+            "q" => { self.queries.push(reply_ok(Self::num(cmd, 'i', 0))); None }
+            _ => None,
         }
     }
 
@@ -303,33 +332,37 @@ impl GraphicsState {
             place_row: row,
             cols: Self::num(cmd, 'c', 0) as u16,
             rows: Self::num(cmd, 'r', 0) as u16,
+            stay: cmd.get('C').as_deref() == Some("1"),
             data: Vec::new(),
+            b64: Vec::new(),
+            bad: false,
         });
-        e.data.extend_from_slice(&cmd.payload);
+        e.push_b64(&cmd.payload);
     }
 
     /// Finish a transmission: decode + store the image. Returns the opener's
-    /// `(display, place_col, place_row, cols, rows)` so the caller can place it.
-    fn finish_transmit(&mut self, id: u32) -> Option<(bool, u16, u16, u16, u16)> {
+    /// `(display, place_col, place_row, cols, rows, stay)` so the caller can place it.
+    fn finish_transmit(&mut self, id: u32) -> Option<(bool, u16, u16, u16, u16, bool)> {
         let p = self.pending.remove(&id)?;
-        let intent = (p.display, p.place_col, p.place_row, p.cols, p.rows);
+        let intent = (p.display, p.place_col, p.place_row, p.cols, p.rows, p.stay);
         if let Some(png) = decode(&p) {
             self.images.insert(id, png);
         }
         Some(intent)
     }
 
-    fn place(&mut self, id: u32, col: u16, row: u16, cmd: &GraphicsCmd) {
+    fn place(&mut self, id: u32, col: u16, row: u16, cmd: &GraphicsCmd) -> Option<(u16, u16)> {
         let cols = Self::num(cmd, 'c', 0) as u16;
         let rows = Self::num(cmd, 'r', 0) as u16;
-        self.place_resolved(id, col, row, cols, rows);
+        self.place_resolved(id, col, row, cols, rows)
     }
 
     /// Place image `id` at `(col,row)` spanning `cols×rows` cells (deriving the
     /// footprint from the pixel size when `cols`/`rows` are unspecified).
-    fn place_resolved(&mut self, id: u32, col: u16, row: u16, cols: u16, rows: u16) {
+    /// Returns the footprint, or `None` when the image is unknown.
+    fn place_resolved(&mut self, id: u32, col: u16, row: u16, cols: u16, rows: u16) -> Option<(u16, u16)> {
         if !self.images.contains_key(&id) {
-            return;
+            return None;
         }
         let (cols, rows) = if cols > 0 && rows > 0 {
             (cols, rows)
@@ -338,6 +371,7 @@ impl GraphicsState {
         };
         self.placements.retain(|pl| pl.image_id != id); // one placement per id (spike)
         self.placements.push(Placement { image_id: id, col, row, cols, rows });
+        Some((cols, rows))
     }
 
     fn delete(&mut self, cmd: &GraphicsCmd) {
@@ -358,9 +392,9 @@ fn reply_ok(id: u32) -> Vec<u8> {
 
 /// Decode a completed transmission into PNG bytes.
 fn decode(p: &Pending) -> Option<Vec<u8>> {
-    use base64::Engine;
-    // direct payload is base64; file/temp payload is a base64 path.
-    let decoded = base64::engine::general_purpose::STANDARD.decode(&p.data).ok()?;
+    // `data` is the decoded payload: the image itself (direct) or a path.
+    if p.bad || !p.b64.is_empty() { return None; }
+    let decoded = p.data.clone();
     let raw: Vec<u8> = match p.medium {
         // File/temp-file transmission carries a path. PTY output can be
         // attacker-controlled (e.g. `cat`ing an untrusted file that embeds a
