@@ -122,7 +122,7 @@ impl AppHost for LocalAppHost {
     fn placements(&self, id: AppId) -> Vec<Placement> {
         self.apps
             .get(&id)
-            .map(|a| a.graphics().placements.clone())
+            .map(|a| a.placements())
             .unwrap_or_default()
     }
 
@@ -178,6 +178,7 @@ impl AppHost for LocalAppHost {
                 row: 0,
                 cols: 2,
                 rows: 1,
+                ..Default::default()
             });
             drop(g);
             app.mark_dirty();

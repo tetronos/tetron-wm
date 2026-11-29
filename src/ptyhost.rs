@@ -41,6 +41,9 @@ impl EventListener for PtyResponder {
     fn send_event(&self, event: Event) {
         match event {
             Event::PtyWrite(text) => {
+                // Primary device attributes: add sixel (4) and colour (22), which
+                // the graphics tap provides, so apps that probe DA1 send sixel.
+                let text = if text == "\x1b[?6c" { "\x1b[?62;4;22c".to_string() } else { text };
                 if let Ok(mut w) = self.writer.lock() {
                     let _ = w.write_all(text.as_bytes());
                     let _ = w.flush();
@@ -128,7 +131,7 @@ impl AppInstance {
         let (cols, rows) = (cols.max(1) as u16, rows.max(1) as u16);
         let pty_system = native_pty_system();
         let pair = pty_system
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .openpty(pty_size(cols, rows))
             .map_err(|e| std::io::Error::other(e.to_string()))?;
 
         // Resolve a bare command name to an absolute path ourselves. portable-pty's
@@ -264,8 +267,8 @@ impl AppInstance {
                                 parser.advance(&mut *t, &text[done..at]);
                                 done = at;
                                 let (col, row) = cursor_cell(&t);
-                                if let Some((cols, rows)) = g.apply(cmd, col, row) {
-                                    parser.advance(&mut *t, &cursor_past_image(cols, rows));
+                                if let Some(shown) = g.apply(cmd, col, row) {
+                                    show_image(&mut parser, &mut t, &mut g, shown);
                                 }
                             }
                             parser.advance(&mut *t, &text[done..]);
@@ -395,12 +398,7 @@ impl AppInstance {
     pub fn resize(&mut self, cols: i32, rows: i32) {
         self.cols = cols.max(1) as u16;
         self.rows = rows.max(1) as u16;
-        let _ = self.master.resize(PtySize {
-            rows: self.rows,
-            cols: self.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        let _ = self.master.resize(pty_size(self.cols, self.rows));
         if let Ok(mut t) = self.term.lock() {
             t.resize(TermSize::new(self.cols as usize, self.rows as usize));
         }
@@ -513,6 +511,61 @@ impl AppInstance {
         self.spawned_at
     }
 
+    /// The placements to show now, in rows of the visible grid. Normal-screen
+    /// placements are found by their row anchors (so they follow scrolling and
+    /// the scrollback view, cropped at the top when partly scrolled off, gone
+    /// when their text is cleared; the caller clips at the pane's bottom);
+    /// alternate-screen ones show at their fixed
+    /// rows while the alternate screen is up.
+    pub fn placements(&self) -> Vec<crate::kittygfx::Placement> {
+        use alacritty_terminal::grid::Dimensions;
+        // Same lock order as the reader thread: term, then graphics.
+        let t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+        let g = self.graphics();
+        if g.placements.is_empty() {
+            return Vec::new();
+        }
+        let alt = t.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
+        // pid -> (topmost image row seen, its screen row, its column)
+        let mut seen: std::collections::HashMap<u32, (u16, u16, u16)> = std::collections::HashMap::new();
+        if !alt && g.placements.iter().any(|p| !p.alt) {
+            let grid = t.grid();
+            let off = grid.display_offset() as i32;
+            let (gcols, gscreen) = (grid.columns(), grid.screen_lines() as i32);
+            let ghist = grid.total_lines() as i32 - gscreen;
+            for y in 0..(self.rows as i32).min(gscreen) {
+                let line = y - off;
+                if line < -ghist || line >= gscreen {
+                    continue;
+                }
+                for x in 0..gcols.min(self.cols as usize) {
+                    let Some(h) = grid[Line(line)][Column(x)].hyperlink() else { continue };
+                    let Some((pid, k)) = parse_anchor(h.uri()) else { continue };
+                    let e = seen.entry(pid).or_insert((k, y as u16, x as u16));
+                    if k < e.0 {
+                        *e = (k, y as u16, x as u16);
+                    }
+                }
+            }
+        }
+        g.placements
+            .iter()
+            .filter_map(|p| {
+                if p.pid == 0 {
+                    return Some(p.clone()); // injected (tests): fixed rows
+                }
+                if p.alt {
+                    return alt.then(|| p.clone());
+                }
+                // The topmost surviving anchor fixes the image; the rows below
+                // it show even where text overwrote their anchor cell.
+                let &(k0, row, col) = seen.get(&p.pid)?;
+                let rows = p.rows.checked_sub(k0).filter(|&r| r > 0)?;
+                Some(crate::kittygfx::Placement { col, row, rows, src_row: k0, full_rows: p.rows, ..p.clone() })
+            })
+            .collect()
+    }
+
     /// Lock and return this app's captured Kitty-graphics state (placements +
     /// decoded images), for the session to turn into image placements.
     pub fn graphics(&self) -> std::sync::MutexGuard<'_, crate::kittygfx::GraphicsState> {
@@ -557,6 +610,66 @@ fn cursor_past_image(cols: u16, rows: u16) -> Vec<u8> {
         v.extend_from_slice(format!("\x1b[{cols}C").as_bytes());
     }
     v
+}
+
+/// The PTY size, with pixels at the cell size image footprints assume, so apps
+/// that size pictures from `TIOCGWINSZ` (chafa, img2sixel, timg) fit their cells.
+fn pty_size(cols: u16, rows: u16) -> PtySize {
+    let px = |n: u16, c: u32| (n as u32 * c).min(u16::MAX as u32) as u16;
+    PtySize { rows, cols, pixel_width: px(cols, crate::kittygfx::CELL_W), pixel_height: px(rows, crate::kittygfx::CELL_H) }
+}
+
+/// Hyperlink URI prefix of the invisible row anchors: `tetron-img:<pid>:<row>`.
+const ANCHOR: &str = "tetron-img:";
+
+fn parse_anchor(uri: &str) -> Option<(u32, u16)> {
+    let (pid, k) = uri.strip_prefix(ANCHOR)?.split_once(':')?;
+    Some((pid.parse().ok()?, k.parse().ok()?))
+}
+
+/// After a captured image: move the emulator cursor as the terminal would, then
+/// tie the placement to its text. On the normal screen every image row gets an
+/// anchor (a hyperlink on the cell under the image's first column), which the
+/// emulator moves with the text: scrolling, scroll regions, scrollback, reflow,
+/// and erases it on clear. The alternate screen keeps fixed rows (TUIs redraw
+/// whole screens over their images and do not scroll them).
+fn show_image(
+    parser: &mut Processor<StdSyncHandler>,
+    t: &mut Term<PtyResponder>,
+    g: &mut crate::kittygfx::GraphicsState,
+    shown: crate::kittygfx::Shown,
+) {
+    use crate::kittygfx::CursorMove;
+    use alacritty_terminal::grid::Dimensions;
+    match shown.cursor {
+        CursorMove::Stay => {}
+        CursorMove::PastImage => parser.advance(t, &cursor_past_image(shown.cols, shown.rows)),
+        CursorMove::SixelEnd => parser.advance(t, &b"\x1bD".repeat(shown.rows.saturating_sub(1) as usize)),
+    }
+    if t.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
+        g.set_alt(shown.pid);
+        return;
+    }
+    let Some(pl) = g.placements.iter().find(|p| p.pid == shown.pid) else { return };
+    let line = t.grid().cursor.point.line.0;
+    let rows = shown.rows as i32;
+    let top = match shown.cursor {
+        CursorMove::Stay => pl.row as i32,
+        CursorMove::PastImage | CursorMove::SixelEnd => line - (rows - 1),
+    };
+    let col = pl.col as usize;
+    let grid = t.grid_mut();
+    let (screen, hist) = (grid.screen_lines() as i32, (grid.total_lines() - grid.screen_lines()) as i32);
+    if col >= grid.columns() {
+        return;
+    }
+    for k in 0..rows {
+        let l = top + k;
+        if l >= -hist && l < screen {
+            let link = alacritty_terminal::term::cell::Hyperlink::new(Some(format!("ti{}", shown.pid)), format!("{ANCHOR}{}:{k}", shown.pid));
+            grid[Line(l)][Column(col)].set_hyperlink(Some(link));
+        }
+    }
 }
 
 fn cursor_cell(term: &Term<PtyResponder>) -> (u16, u16) {
@@ -745,6 +858,58 @@ mod tests {
         let g = app.graphics();
         let p = g.placements.first().expect("placement captured");
         assert_eq!((p.col, p.row), (4, 2), "placed where the cursor was at the command");
+    }
+
+    /// Run `script` in an 20x8 pane and wait until `ch` shows at `(col,row)`.
+    fn pane_after(script: String, col: i32, row: i32, ch: char) -> AppInstance {
+        let app = AppInstance::spawn("sh", &["-c".into(), script], 20, 8, None).unwrap();
+        let t0 = Instant::now();
+        while !app.snapshot().get(col, row).is_some_and(|c| c.ch == ch) {
+            assert!(t0.elapsed() < Duration::from_secs(5), "no output");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app
+    }
+
+    const PNG1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    /// A picture moves up with the text when the pane scrolls, is cropped at
+    /// the top when partly scrolled off, and comes back in the scrollback view.
+    #[test]
+    fn placement_scrolls_with_text_and_returns_in_scrollback() {
+        // 2x2-cell image on rows 2-3; the cursor ends on row 3, 7 newlines scroll 3 lines.
+        let script = format!(r"printf '\033[3;1H\033_Ga=T,f=100,i=7,c=2,r=2;{PNG1}\033\\\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6\r\nend'; sleep 5");
+        let mut app = pane_after(script, 0, 7, 'e');
+        let p = app.placements();
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].col, p[0].row, p[0].rows, p[0].src_row, p[0].full_rows), (0, 0, 1, 1, 2), "top row scrolled off");
+        app.scroll(1);
+        let p = app.placements();
+        assert_eq!((p[0].row, p[0].rows, p[0].src_row), (0, 2, 0), "whole image in the scrollback view");
+        app.scroll(-1);
+        app.kill();
+    }
+
+    /// Clearing the screen removes the pictures on it, as in kitty.
+    #[test]
+    fn clear_screen_removes_placements() {
+        let script = format!(r"printf '\033_Ga=T,f=100,i=7,c=2,r=1;{PNG1}\033\\'; sleep 0.3; printf '\033[2J\033[Hx'; sleep 5");
+        let mut app = pane_after(script, 0, 0, 'x');
+        assert!(app.placements().is_empty());
+        assert_eq!(app.graphics().placements.len(), 1, "stored, but no longer anchored");
+        app.kill();
+    }
+
+    /// A sixel image (20x30 px = 3x2 cells) is placed at the cursor, which
+    /// ends on the image's last row in the image's column (xterm).
+    #[test]
+    fn sixel_through_the_pty_places_and_moves_cursor_below() {
+        let script = r#"printf '\033[3;5H\033Pq"1;1;20;30#1;2;0;0;100!20~-!20~-!20~-!20~-!20~\033\\x'; sleep 5"#.to_string();
+        let mut app = pane_after(script, 4, 3, 'x');
+        let p = app.placements();
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].col, p[0].row, p[0].cols, p[0].rows), (4, 2, 3, 2));
+        app.kill();
     }
 
     /// Output, resize and scroll mark an app dirty; reading clears it, and a

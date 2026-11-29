@@ -1,12 +1,15 @@
-//! Kitty graphics protocol capture for hosted PTY apps (A2). A streaming tap
-//! separates graphics APC sequences (`ESC _ G … ESC \`) from text so the embedded
-//! emulator only sees text, and decodes transmitted images for our compositor.
+//! Kitty graphics and sixel capture for hosted PTY apps (A2). A streaming tap
+//! separates graphics APC sequences (`ESC _ G … ESC \`) and sixel DCS sequences
+//! (`ESC P … q … ESC \`) from text so the embedded emulator only sees text, and
+//! decodes transmitted images for our compositor.
 
 /// One captured graphics command: control key/value pairs + the raw payload.
 #[derive(Clone, Debug, Default)]
 pub struct GraphicsCmd {
     pub control: Vec<(char, String)>,
     pub payload: Vec<u8>,
+    /// A sixel image: `payload` is the DCS body (`P1;P2;P3 q data`).
+    pub sixel: bool,
 }
 
 impl GraphicsCmd {
@@ -25,7 +28,7 @@ impl GraphicsCmd {
                 Some((kc, v.to_string()))
             })
             .collect();
-        GraphicsCmd { control, payload }
+        GraphicsCmd { control, payload, sixel: false }
     }
 }
 
@@ -51,6 +54,17 @@ enum St {
     GfxEsc,      // inside graphics APC, saw ESC, expecting '\'
     OtherApc,    // a non-graphics APC, pass through, scan for ESC \
     OtherApcEsc, // in OtherApc, saw ESC
+    Dcs,         // inside ESC P, accumulating the body
+    DcsEsc,      // in Dcs, saw ESC, expecting '\'
+}
+
+/// Largest DCS body kept; a longer one is dropped (a sixel bomb or garbage).
+const MAX_DCS: usize = 32 * 1024 * 1024;
+
+/// A DCS body is sixel when its final byte is `q` with only digits and `;`
+/// before it (DECRQSS `$q` and other DCS strings pass through).
+fn is_sixel(body: &[u8]) -> bool {
+    body.iter().position(|b| !(b.is_ascii_digit() || *b == b';')).is_some_and(|i| body[i] == b'q')
 }
 
 /// Streaming graphics separator. Holds partial-APC state across `feed` calls.
@@ -59,6 +73,7 @@ pub struct GraphicsTap {
     control: Vec<u8>,
     payload: Vec<u8>,
     other: Vec<u8>, // buffered non-graphics APC bytes (incl. introducer) to pass through
+    dcs: Vec<u8>,   // DCS body after ESC P
 }
 
 impl Default for GraphicsTap {
@@ -67,7 +82,7 @@ impl Default for GraphicsTap {
 
 impl GraphicsTap {
     pub fn new() -> Self {
-        Self { st: St::Text, control: Vec::new(), payload: Vec::new(), other: Vec::new() }
+        Self { st: St::Text, control: Vec::new(), payload: Vec::new(), other: Vec::new(), dcs: Vec::new() }
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Split {
@@ -78,12 +93,12 @@ impl GraphicsTap {
 
     /// Whether `feed(bytes)` would pass `bytes` through unchanged and leave the
     /// tap in its text state: no sequence is pending and the chunk holds no
-    /// `ESC _` nor a trailing ESC that could start one. The reader then hands
+    /// `ESC _` or `ESC P` nor a trailing ESC that could start one. The reader then hands
     /// the chunk to the emulator directly, skipping the copy.
     pub fn passes_through(&self, bytes: &[u8]) -> bool {
         self.st == St::Text
             && bytes.last() != Some(&0x1b)
-            && !memchr::memchr_iter(0x1b, bytes).any(|i| bytes.get(i + 1) == Some(&b'_'))
+            && !memchr::memchr_iter(0x1b, bytes).any(|i| matches!(bytes.get(i + 1), Some(b'_' | b'P')))
     }
 
     /// [`feed`](Self::feed) into a caller-owned `Split`, cleared first, so a
@@ -116,6 +131,12 @@ impl GraphicsTap {
                     i = e;
                     if i == bytes.len() { break; }
                 }
+                St::Dcs => {
+                    let e = run_to(i);
+                    if self.dcs.len() <= MAX_DCS { self.dcs.extend_from_slice(&bytes[i..e]); }
+                    i = e;
+                    if i == bytes.len() { break; }
+                }
                 _ => {}
             }
             let b = bytes[i];
@@ -126,6 +147,7 @@ impl GraphicsTap {
                 }
                 St::Esc => {
                     if b == b'_' { self.st = St::MaybeApc; }
+                    else if b == b'P' { self.dcs.clear(); self.st = St::Dcs; }
                     else {
                         // not an APC: emit the ESC and this byte as text
                         out.passthrough.push(0x1b);
@@ -176,6 +198,28 @@ impl GraphicsTap {
                         self.st = St::Text;
                     } else if b != 0x1b {
                         self.st = St::OtherApc;
+                    }
+                }
+                St::Dcs => {
+                    if b == 0x1b { self.st = St::DcsEsc; } else if self.dcs.len() <= MAX_DCS { self.dcs.push(b); }
+                }
+                St::DcsEsc => {
+                    if b == b'\\' {
+                        let body = std::mem::take(&mut self.dcs);
+                        if body.len() > MAX_DCS {
+                            // dropped: too large to be a sane image or string
+                        } else if is_sixel(&body) {
+                            out.commands.push(GraphicsCmd { control: Vec::new(), payload: body, sixel: true });
+                            out.at.push(out.passthrough.len());
+                        } else {
+                            out.passthrough.extend_from_slice(b"\x1bP");
+                            out.passthrough.extend_from_slice(&body);
+                            out.passthrough.extend_from_slice(b"\x1b\\");
+                        }
+                        self.st = St::Text;
+                    } else {
+                        self.dcs.push(0x1b);
+                        if b == 0x1b { self.st = St::DcsEsc; } else { self.dcs.push(b); self.st = St::Dcs; }
                     }
                 }
             }
@@ -230,14 +274,58 @@ impl Pending {
 }
 
 /// A placed image on the app's grid (cell coordinates relative to the app PTY).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Stored placements on the normal screen are anchored to their text rows (see
+/// `ptyhost`); a resolved one shows image rows `src_row ..src_row + rows` of
+/// `full_rows` (0 = the whole image, no crop).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Placement {
     pub image_id: u32,
     pub col: u16,
     pub row: u16,
     pub cols: u16,
     pub rows: u16,
+    /// Serial of this placement, the key of its row anchors (0: not anchored,
+    /// shown at its fixed rows).
+    #[serde(default)]
+    pub pid: u32,
+    /// Placed on the alternate screen: fixed rows, shown only there.
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub src_row: u16,
+    #[serde(default)]
+    pub full_rows: u16,
 }
+
+/// Where the cursor goes after an image is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorMove {
+    /// `C=1`: it stays.
+    Stay,
+    /// Kitty: the cell after the image's last column on its last row.
+    PastImage,
+    /// Sixel (xterm, which sixel writers expect): the image's last row, in
+    /// the column it started; the writer's own newline then goes below it.
+    SixelEnd,
+}
+
+/// An image that [`GraphicsState::apply`] placed: the caller moves the
+/// emulator cursor and anchors the placement to the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub pid: u32,
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor: CursorMove,
+}
+
+/// Image ids from here up are synthesized for sixel images (apps pick small ids).
+const SIXEL_BASE: u32 = 0xF000_0000;
+/// Placements kept per app; the oldest go first.
+const MAX_PLACEMENTS: usize = 64;
+/// Cell size the hosted PTY reports and image footprints assume.
+pub const CELL_W: u32 = 8;
+pub const CELL_H: u32 = 16;
 
 /// Captured graphics state for one hosted app.
 pub struct GraphicsState {
@@ -246,6 +334,8 @@ pub struct GraphicsState {
     pub placements: Vec<Placement>,
     pub queries: Vec<Vec<u8>>,        // a=q replies to write back to the PTY
     pub generation: u64,              // bumped on any change (session dirty check)
+    next_pid: u32,
+    next_sixel: u32,
 }
 
 impl Default for GraphicsState {
@@ -260,6 +350,8 @@ impl GraphicsState {
             placements: Vec::new(),
             queries: Vec::new(),
             generation: 0,
+            next_pid: 1,
+            next_sixel: SIXEL_BASE,
         }
     }
     pub fn png(&self, id: u32) -> Option<&[u8]> { self.images.get(&id).map(|v| v.as_slice()) }
@@ -280,13 +372,14 @@ impl GraphicsState {
         cmd.get(k).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
-    /// Apply a command at cursor cell `(col,row)`. Returns `(cols, rows)` when
-    /// the command displayed an image and the cursor must move past it: a
-    /// terminal moves the cursor to the cell after the image's last column on
-    /// its last row unless the command says `C=1`. The embedded emulator never
-    /// sees the image, so the caller moves its cursor, or text written after
-    /// the image would land under it.
-    pub fn apply(&mut self, cmd: &GraphicsCmd, col: u16, row: u16) -> Option<(u16, u16)> {
+    /// Apply a command at cursor cell `(col,row)`. Returns the placement when
+    /// the command displayed an image. The embedded emulator never sees the
+    /// image, so the caller moves its cursor as [`Shown::cursor`] says, or text
+    /// written after the image would land under it.
+    pub fn apply(&mut self, cmd: &GraphicsCmd, col: u16, row: u16) -> Option<Shown> {
+        if cmd.sixel {
+            return self.sixel(&cmd.payload, col, row);
+        }
         let action = cmd.get('a').unwrap_or_else(|| "t".into());
         match action.as_str() {
             "t" | "T" => {
@@ -297,7 +390,8 @@ impl GraphicsState {
                     // Capture the opener's display intent before consuming `pending`.
                     if let Some((display, pc, pr, pcols, prows, stay)) = self.finish_transmit(id) {
                         if display {
-                            moved = self.place_resolved(id, pc, pr, pcols, prows).filter(|_| !stay);
+                            let cursor = if stay { CursorMove::Stay } else { CursorMove::PastImage };
+                            moved = self.place_resolved(id, pc, pr, pcols, prows, cursor);
                         }
                     }
                 }
@@ -306,7 +400,7 @@ impl GraphicsState {
             }
             "p" => {
                 let id = Self::num(cmd, 'i', 0);
-                let moved = self.place(id, col, row, cmd).filter(|_| cmd.get('C').as_deref() != Some("1"));
+                let moved = self.place(id, col, row, cmd);
                 self.generation += 1;
                 moved
             }
@@ -351,16 +445,40 @@ impl GraphicsState {
         Some(intent)
     }
 
-    fn place(&mut self, id: u32, col: u16, row: u16, cmd: &GraphicsCmd) -> Option<(u16, u16)> {
+    fn place(&mut self, id: u32, col: u16, row: u16, cmd: &GraphicsCmd) -> Option<Shown> {
         let cols = Self::num(cmd, 'c', 0) as u16;
         let rows = Self::num(cmd, 'r', 0) as u16;
-        self.place_resolved(id, col, row, cols, rows)
+        let cursor = if cmd.get('C').as_deref() == Some("1") { CursorMove::Stay } else { CursorMove::PastImage };
+        self.place_resolved(id, col, row, cols, rows, cursor)
+    }
+
+    /// Decode a sixel DCS body, store it under a fresh id and place it at the cursor.
+    fn sixel(&mut self, body: &[u8], col: u16, row: u16) -> Option<Shown> {
+        let (rgba, w, h) = decode_sixel(body)?;
+        let png = reencode_raw(&rgba, w, h, true)?;
+        let id = self.next_sixel;
+        self.next_sixel = self.next_sixel.checked_add(1).unwrap_or(SIXEL_BASE);
+        self.images.insert(id, png);
+        let cols = w.div_ceil(CELL_W).clamp(1, u16::MAX as u32) as u16;
+        let rows = h.div_ceil(CELL_H).clamp(1, u16::MAX as u32) as u16;
+        self.generation += 1;
+        self.place_resolved(id, col, row, cols, rows, CursorMove::SixelEnd)
+    }
+
+    /// Mark placement `pid` as made on the alternate screen (fixed rows).
+    pub fn set_alt(&mut self, pid: u32) {
+        if let Some(p) = self.placements.iter_mut().find(|p| p.pid == pid) { p.alt = true; }
+    }
+
+    /// Drop a placement's image when it is a sixel image (nothing else can place it).
+    fn forget(&mut self, p: &Placement) {
+        if p.image_id >= SIXEL_BASE { self.images.remove(&p.image_id); }
     }
 
     /// Place image `id` at `(col,row)` spanning `cols×rows` cells (deriving the
     /// footprint from the pixel size when `cols`/`rows` are unspecified).
     /// Returns the footprint, or `None` when the image is unknown.
-    fn place_resolved(&mut self, id: u32, col: u16, row: u16, cols: u16, rows: u16) -> Option<(u16, u16)> {
+    fn place_resolved(&mut self, id: u32, col: u16, row: u16, cols: u16, rows: u16, cursor: CursorMove) -> Option<Shown> {
         if !self.images.contains_key(&id) {
             return None;
         }
@@ -370,8 +488,14 @@ impl GraphicsState {
             derive_cells(self.images.get(&id))
         };
         self.placements.retain(|pl| pl.image_id != id); // one placement per id (spike)
-        self.placements.push(Placement { image_id: id, col, row, cols, rows });
-        Some((cols, rows))
+        let pid = self.next_pid;
+        self.next_pid = self.next_pid.wrapping_add(1).max(1);
+        self.placements.push(Placement { image_id: id, col, row, cols, rows, pid, ..Default::default() });
+        while self.placements.len() > MAX_PLACEMENTS {
+            let old = self.placements.remove(0);
+            self.forget(&old);
+        }
+        Some(Shown { pid, cols, rows, cursor })
     }
 
     fn delete(&mut self, cmd: &GraphicsCmd) {
@@ -380,7 +504,10 @@ impl GraphicsState {
                 let id = Self::num(cmd, 'i', 0);
                 self.placements.retain(|p| p.image_id != id);
             }
-            _ => self.placements.clear(), // a/A or unspecified → all
+            _ => {
+                // a/A or unspecified → all
+                for p in std::mem::take(&mut self.placements) { self.forget(&p); }
+            }
         }
     }
 }
@@ -466,8 +593,114 @@ fn derive_cells(png: Option<&Vec<u8>>) -> (u16, u16) {
     if let Some(bytes) = png {
         if let Ok(img) = image::load_from_memory(bytes) {
             let (w, h) = img.dimensions();
-            return (((w / 8).max(1)) as u16, ((h / 16).max(1)) as u16);
+            return (((w / CELL_W).max(1)) as u16, ((h / CELL_H).max(1)) as u16);
         }
     }
     (10, 5)
+}
+
+/// Largest sixel canvas side in pixels.
+const SIXEL_MAX: usize = 4096;
+
+/// The VT340 default palette (percent RGB), registers 0 to 15.
+const SIXEL_VT340: [[u32; 3]; 16] = [
+    [0, 0, 0], [20, 20, 80], [80, 13, 13], [20, 80, 20], [80, 20, 80], [20, 80, 80], [80, 80, 20], [53, 53, 53],
+    [26, 26, 26], [33, 33, 60], [60, 26, 26], [33, 60, 33], [60, 33, 60], [33, 60, 60], [60, 60, 33], [80, 80, 80],
+];
+
+fn pct(v: u32) -> u8 { ((v.min(100) * 255 + 50) / 100) as u8 }
+
+/// DEC HLS (hue 0 = blue, 120 = red, 240 = green; lightness and saturation in percent) to RGB.
+fn hls(h: u32, l: u32, s: u32) -> [u8; 3] {
+    let h = ((h % 360 + 240) % 360) as f32;
+    let (l, s) = (l.min(100) as f32 / 100.0, s.min(100) as f32 / 100.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 { 0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x), 3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x) };
+    let m = l - c / 2.0;
+    let f = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    [f(r), f(g), f(b)]
+}
+
+/// One pass over sixel data: calls `paint(x, y, rgb)` for every set pixel and
+/// returns `(width, height)`: the painted extent or the raster size, the larger.
+fn sixel_pass(data: &[u8], mut paint: impl FnMut(usize, usize, [u8; 3])) -> (usize, usize) {
+    let mut pal = [[0u8; 3]; 256];
+    for (i, c) in SIXEL_VT340.iter().enumerate() { pal[i] = [pct(c[0]), pct(c[1]), pct(c[2])]; }
+    let (mut x, mut y, mut color) = (0usize, 0usize, 0usize);
+    let (mut w, mut h, mut rw, mut rh) = (0usize, 0usize, 0usize, 0usize);
+    let params = |i: &mut usize| -> Vec<u32> {
+        let (mut v, mut cur) = (Vec::new(), None::<u32>);
+        while let Some(&b) = data.get(*i) {
+            match b {
+                b'0'..=b'9' => cur = Some(cur.unwrap_or(0).saturating_mul(10).saturating_add((b - b'0') as u32)),
+                b';' => v.push(cur.take().unwrap_or(0)),
+                _ => break,
+            }
+            *i += 1;
+        }
+        v.extend(cur);
+        v
+    };
+    let mut i = 0;
+    while i < data.len() {
+        let b = data[i];
+        i += 1;
+        let (bits, n) = match b {
+            b'"' => {
+                let p = params(&mut i);
+                if p.len() >= 4 { (rw, rh) = (p[2] as usize, p[3] as usize); }
+                continue;
+            }
+            b'#' => {
+                let p = params(&mut i);
+                color = p.first().copied().unwrap_or(0) as usize % 256;
+                if p.len() >= 5 {
+                    pal[color] = if p[1] == 1 { hls(p[2], p[3], p[4]) } else { [pct(p[2]), pct(p[3]), pct(p[4])] };
+                }
+                continue;
+            }
+            b'!' => {
+                let n = params(&mut i).first().copied().unwrap_or(1).max(1) as usize;
+                match data.get(i) {
+                    Some(&s @ 63..=126) => { i += 1; (s - 63, n) }
+                    _ => continue,
+                }
+            }
+            b'$' => { x = 0; continue; }
+            b'-' => { x = 0; y += 6; continue; }
+            63..=126 => (b - 63, 1),
+            _ => continue,
+        };
+        let n = n.min(SIXEL_MAX.saturating_sub(x));
+        if bits != 0 {
+            for dy in 0..6 {
+                if bits >> dy & 1 == 1 && y + dy < SIXEL_MAX {
+                    for dx in 0..n { paint(x + dx, y + dy, pal[color]); }
+                    h = h.max(y + dy + 1);
+                }
+            }
+        }
+        x += n;
+        w = w.max(x);
+    }
+    (w.max(rw).min(SIXEL_MAX), h.max(rh).min(SIXEL_MAX))
+}
+
+/// Decode a sixel DCS body (`P1;P2;P3 q data`, without `ESC P` and ST) to
+/// RGBA `(pixels, width, height)`. Pixels no sixel sets stay transparent, so
+/// the pane background shows (what P2 = 0 asks for as well).
+pub fn decode_sixel(body: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let data = &body[body.iter().position(|&b| b == b'q')? + 1..];
+    let (w, h) = sixel_pass(data, |_, _, _| {});
+    if w == 0 || h == 0 { return None; }
+    let mut buf = vec![0u8; w * h * 4];
+    sixel_pass(data, |x, y, c| {
+        if x < w && y < h {
+            let o = (y * w + x) * 4;
+            buf[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    });
+    Some((buf, w as u32, h as u32))
 }

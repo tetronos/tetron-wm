@@ -1951,6 +1951,43 @@ impl SessionCore {
 
     /// Whether `win`'s content rect is fully unobstructed by any higher window
     /// (used to decide if an image placement is visible).
+    /// A pane image in `area` (the pane's cells on screen): clipped to the area,
+    /// and cropped by source rectangle when only part of it shows (scrolled
+    /// partly off the top, or running past the pane's edge), so the picture
+    /// keeps its aspect instead of being squeezed into the visible cells.
+    fn pane_image(
+        &self,
+        area: crate::geometry::Rect,
+        pl: &crate::kittygfx::Placement,
+        img: crate::imagestore::ImageId,
+        visible: bool,
+    ) -> Option<crate::protocol::ImagePlacement> {
+        let (x, y) = (area.x + pl.col as i32, area.y + pl.row as i32);
+        if x >= area.x + area.w || y >= area.y + area.h || pl.cols == 0 || pl.rows == 0 {
+            return None;
+        }
+        let cols = pl.cols.min((area.x + area.w - x) as u16);
+        let rows = pl.rows.min((area.y + area.h - y) as u16);
+        let full = if pl.full_rows > 0 { pl.full_rows } else { pl.rows };
+        let src = if cols == pl.cols && rows == full && pl.src_row == 0 {
+            None
+        } else {
+            let (iw, ih) = self.images.dimensions(img)?;
+            let part = |n: u32, of: u16, len: u16| ((n as u64 * of as u64 / len as u64) as u32).max(1);
+            let top = (ih as u64 * pl.src_row as u64 / full as u64) as u32;
+            Some([0, top, part(iw, cols, pl.cols), part(ih, rows, full)])
+        };
+        Some(crate::protocol::ImagePlacement {
+            z: None,
+            id: img,
+            rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
+            cols,
+            rows,
+            visible,
+            src,
+        })
+    }
+
     fn fully_unobstructed(&self, win: &crate::window::Window) -> bool {
         let cr = win.content_rect();
         !self.wm.z_ordered().iter().any(|o| {
@@ -6768,22 +6805,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             let vis = self.fully_unobstructed(w);
             for pl in &placements {
                 if let Some(&img) = self.app_image_ids.get(&(w.id, pl.image_id)) {
-                    let x = cr.x + pl.col as i32;
-                    let y = cr.y + pl.row as i32;
-                    if x >= cr.x + cr.w || y >= cr.y + cr.h {
-                        continue;
-                    }
-                    let cols = pl.cols.min((cr.x + cr.w - x).max(1) as u16);
-                    let rows = pl.rows.min((cr.y + cr.h - y).max(1) as u16);
-                    images.push(crate::protocol::ImagePlacement {
-                        z: None,
-                        id: img,
-                        rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
-                        cols,
-                        rows,
-                        visible: vis,
-                        src: None,
-                    });
+                    images.extend(self.pane_image(cr, pl, img, vis));
                 }
             }
         }
@@ -6897,22 +6919,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                     let aid = *aid;
                     for pl in self.apphost.placements(aid) {
                         if let Some(&img) = self.app_image_ids.get(&(fid, pl.image_id)) {
-                            let x = wa.x + pl.col as i32;
-                            let y = wa.y + pl.row as i32;
-                            if x >= wa.x + wa.w || y >= wa.y + wa.h {
-                                continue;
-                            }
-                            let cols = pl.cols.min((wa.x + wa.w - x).max(1) as u16);
-                            let rows = pl.rows.min((wa.y + wa.h - y).max(1) as u16);
-                            images.push(crate::protocol::ImagePlacement {
-                                z: None,
-                                id: img,
-                                rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
-                                cols,
-                                rows,
-                                visible: true,
-                                src: None,
-                            });
+                            images.extend(self.pane_image(wa, &pl, img, true));
                         }
                     }
                 }

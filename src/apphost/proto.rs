@@ -417,7 +417,7 @@ mod tests {
         let evt = HostEvt::Frame {
             app: 5,
             grid: grid.clone(),
-            placements: vec![Placement { image_id: 1, col: 0, row: 0, cols: 2, rows: 1 }],
+            placements: vec![Placement { image_id: 1, col: 0, row: 0, cols: 2, rows: 1, ..Default::default() }],
             images: vec![ImgBlob { image_id: 1, png_b64: "QUJD".into() }],
             alive: true,
             mouse: Default::default(),

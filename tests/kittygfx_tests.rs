@@ -1,4 +1,4 @@
-use tetron_wm::kittygfx::GraphicsTap;
+use tetron_wm::kittygfx::{decode_sixel, CursorMove, GraphicsTap};
 
 /// Build a Kitty graphics APC: ESC _ G <control> ; <payload> ESC \
 fn apc(control: &str, payload: &str) -> Vec<u8> {
@@ -66,13 +66,13 @@ fn non_graphics_apc_passes_through() {
 fn transparency_invariant_for_non_graphics() {
     // For any input WITHOUT a graphics APC, passthrough == input exactly and
     // commands is empty. Covers plain text, CSI (ESC [ … m), OSC (ESC ] … BEL/ST),
-    // and DCS (ESC P … ST) — none are ESC _ G, so all must pass through untouched.
+    // and non-sixel DCS (ESC P … ST): none are graphics, so all pass through untouched.
     let cases: &[&[u8]] = &[
         b"plain text\nwith newlines\t and tabs",
         b"\x1b[0m\x1b[1;31mcolored\x1b[m",          // CSI SGR sequences
         b"\x1b]0;window title\x07rest",              // OSC terminated by BEL
         b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\", // OSC terminated by ST
-        b"\x1bPq#0;2;0;0;0\x1b\\",                   // DCS (sixel-like) terminated by ST
+        b"\x1bP$qm\x1b\\",                            // DCS that is not sixel (DECRQSS)
         b"\x1b_Xnon-graphics apc\x1b\\tail",         // non-graphics APC
     ];
     for case in cases {
@@ -322,11 +322,75 @@ fn display_reports_cursor_move_unless_c1() {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
     let mut st = GraphicsState::new();
-    let one = |st: &mut GraphicsState, c: &str| st.apply(&tetron_wm::kittygfx::parse_one(&apc(c, &b64)), 0, 0);
-    assert_eq!(one(&mut st, "a=T,f=100,i=1,c=5,r=2"), Some((5, 2)));
-    assert_eq!(one(&mut st, "a=T,f=100,i=2,c=5,r=2,C=1"), None);
+    let one = |st: &mut GraphicsState, c: &str| {
+        st.apply(&tetron_wm::kittygfx::parse_one(&apc(c, &b64)), 0, 0).map(|s| (s.cols, s.rows, s.cursor))
+    };
+    assert_eq!(one(&mut st, "a=T,f=100,i=1,c=5,r=2"), Some((5, 2, CursorMove::PastImage)));
+    assert_eq!(one(&mut st, "a=T,f=100,i=2,c=5,r=2,C=1"), Some((5, 2, CursorMove::Stay)));
     assert_eq!(one(&mut st, "a=t,f=100,i=3"), None);
-    let put = |st: &mut GraphicsState, c: &str| st.apply(&tetron_wm::kittygfx::parse_one(format!("\x1b_G{c}\x1b\\").as_bytes()), 0, 0);
-    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1"), Some((2, 1)));
-    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1,C=1"), None);
+    let put = |st: &mut GraphicsState, c: &str| {
+        st.apply(&tetron_wm::kittygfx::parse_one(format!("\x1b_G{c}\x1b\\").as_bytes()), 0, 0).map(|s| (s.cols, s.rows, s.cursor))
+    };
+    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1"), Some((2, 1, CursorMove::PastImage)));
+    assert_eq!(put(&mut st, "a=p,i=3,c=2,r=1,C=1"), Some((2, 1, CursorMove::Stay)));
+}
+
+/// A sixel DCS is taken out of the text and decoded; other DCS strings
+/// (DECRQSS `$q`) pass through to the emulator unchanged.
+#[test]
+fn tap_captures_sixel_and_passes_other_dcs() {
+    let mut tap = GraphicsTap::new();
+    let split = tap.feed(b"ab\x1bPq#0;2;100;0;0~~\x1b\\cd\x1bP$qm\x1b\\e");
+    assert_eq!(split.commands.len(), 1);
+    assert!(split.commands[0].sixel);
+    assert_eq!(split.at, vec![2]);
+    assert_eq!(split.passthrough, b"abcd\x1bP$qm\x1b\\e");
+    // split across reads
+    let mut tap = GraphicsTap::new();
+    let mut n = 0;
+    for chunk in [&b"x\x1bP0;1"[..], b";0q\"1;1;2;6#1~", b"~\x1b", b"\\y"] {
+        n += tap.feed(chunk).commands.len();
+    }
+    assert_eq!(n, 1);
+    assert!(!tap.passes_through(b"\x1bPq"));
+}
+
+/// Colours (RGB percent and DEC HLS), repeats, `$` and `-` bands and the
+/// raster size decode to the expected pixels.
+#[test]
+fn sixel_decodes_colours_repeats_and_bands() {
+    // red 2 px wide full band, then a band below with HLS green (hue 240) one pixel tall
+    let (px, w, h) = decode_sixel(b"q\"1;1;3;8#1;2;100;0;0!2~$#2;1;240;50;100?-@").unwrap();
+    assert_eq!((w, h), (3, 8));
+    let at = |x: u32, y: u32| { let o = ((y * w + x) * 4) as usize; [px[o], px[o + 1], px[o + 2], px[o + 3]] };
+    assert_eq!(at(0, 0), [255, 0, 0, 255]);
+    assert_eq!(at(1, 5), [255, 0, 0, 255]);
+    assert_eq!(at(2, 0)[3], 0, "unset pixels stay transparent");
+    assert_eq!(at(0, 6), [0, 255, 0, 255]);
+    assert_eq!(at(0, 7)[3], 0);
+    assert!(decode_sixel(b"q").is_none());
+}
+
+/// A sixel image is placed at the cursor with its pixel size in 8x16 cells,
+/// and the cursor ends on its last row (xterm).
+#[test]
+fn sixel_places_at_cursor_and_moves_below() {
+    let mut st = GraphicsState::new();
+    // 20 x 30 px: 3 x 2 cells
+    let mut body = b"q\"1;1;20;30#1;2;0;0;100".to_vec();
+    for band in 0..5 { if band > 0 { body.push(b'-'); } body.extend_from_slice(b"!20~"); }
+    let mut tap = GraphicsTap::new();
+    let mut stream = b"\x1bP".to_vec();
+    stream.extend_from_slice(&body);
+    stream.extend_from_slice(b"\x1b\\");
+    let cmd = tap.feed(&stream).commands.remove(0);
+    let shown = st.apply(&cmd, 4, 1).unwrap();
+    assert_eq!((shown.cols, shown.rows, shown.cursor), (3, 2, CursorMove::SixelEnd));
+    let p = &st.placements[0];
+    assert_eq!((p.col, p.row, p.cols, p.rows), (4, 1, 3, 2));
+    assert!(st.png(p.image_id).is_some());
+    // deleting all placements frees the sixel image
+    let id = p.image_id;
+    st.apply(&tetron_wm::kittygfx::parse_one(b"\x1b_Ga=d\x1b\\"), 0, 0);
+    assert!(st.png(id).is_none());
 }
