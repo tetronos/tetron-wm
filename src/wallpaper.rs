@@ -185,7 +185,7 @@ pub fn note(spec: Option<&str>) -> Option<String> {
         return None; // a flat colour or no wallpaper needs neither chafa nor a file
     }
     if !chafa_installed() {
-        return Some("chafa is not installed, so the desktop is plain.".into());
+        return Some(NO_CHAFA_NOTE.into());
     }
     if is_default(spec) {
         return None;
@@ -197,6 +197,9 @@ pub fn note(spec: Option<&str>) -> Option<String> {
     }
     Some(format!("Not found, showing the built-in: {}", p.display()))
 }
+
+/// The note shown when the image wallpaper can not be drawn for lack of chafa.
+pub const NO_CHAFA_NOTE: &str = "chafa is not installed, so the desktop is plain.";
 
 /// Is `chafa` (the wallpaper renderer) on `$PATH`?
 fn chafa_installed() -> bool {

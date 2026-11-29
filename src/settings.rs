@@ -67,6 +67,8 @@ pub enum SettingsAction {
     DownloadDictationModels,
     /// Cast section: install casttui (a window runs the install, like the Apps tab).
     InstallCast,
+    /// Appearance section: install chafa (the image wallpaper renderer), in a window.
+    InstallChafa,
     /// Dictation section: install tetron-stt.
     InstallDictation,
     /// Install the latest version.
@@ -605,6 +607,19 @@ impl Settings {
         !crate::cast::available(&self.cfg)
     }
 
+    /// chafa (the image wallpaper renderer) is not installed: the Appearance
+    /// section then has an Install row. Checked live, like casttui, so the row
+    /// goes away by itself once the install window has done its work.
+    fn chafa_missing(&self) -> bool {
+        !crate::paths::on_path("chafa")
+    }
+
+    /// Re-check the wallpaper problem shown under the Appearance rows (the
+    /// session calls it when chafa turns up after an install).
+    pub fn refresh_wallpaper_note(&mut self) {
+        self.wallpaper_note = crate::wallpaper::note(self.cfg.wallpaper.as_deref());
+    }
+
     /// tetron-stt is not installed (and no provider command is configured): the
     /// Dictation section then has an Install row. Independent of the on/off switch.
     fn dictation_missing(&self) -> bool {
@@ -621,7 +636,7 @@ impl Settings {
     fn item_count(&self) -> usize {
         match self.section {
             WINDOWS => 10,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service
-            APPEARANCE => 9,                            // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop icons, launcher label, colors, get more themes
+            APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop icons, launcher label, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
             LAUNCHER => self.cfg.launcher.len() + 2,  // custom apps, "＋ Add app…", Power menu
             CONFIG_EDIT => 4,                          // open in editor, create or reset, reload, log level
@@ -931,6 +946,7 @@ impl Settings {
                 let next = if dir == -1 { (cur + n - 1) % n } else { (cur + 1) % n };
                 self.cfg.colors = COLOR_CHOICES[next].0.to_string();
             }
+            (APPEARANCE, 9) if dir == 0 && self.chafa_missing() => self.action = Some(SettingsAction::InstallChafa),
             (APPEARANCE, 8) if dir == 0 && !self.themes_busy => {
                 self.themes_busy = true;
                 self.themes_status = "Starting".into();
@@ -1430,8 +1446,15 @@ impl Settings {
                 // A wallpaper problem goes on the spacer line under the rows,
                 // in the accent colour so it is not mistaken for a hint.
                 let theme_note = (!crate::theme::known(&self.cfg.theme)).then(|| format!("Theme '{}' not found, using midnight.", self.cfg.theme));
-                if let Some(n) = self.wallpaper_note.as_ref().or(theme_note.as_ref()) {
-                    buf.write_str(cx, 12, n, pal_accent(), pal_bg());
+                if self.chafa_missing() {
+                    // Takes the note line: it says why the desktop is plain.
+                    self.row(&mut buf, cx, 12, 9, "Install chafa", "Enter or click (no image wallpaper without it)".into());
+                } else {
+                    // A cached "chafa is not installed" is stale once it is: drop it.
+                    let wall = self.wallpaper_note.as_ref().filter(|n| n.as_str() != crate::wallpaper::NO_CHAFA_NOTE);
+                    if let Some(n) = wall.or(theme_note.as_ref()) {
+                        buf.write_str(cx, 12, n, pal_accent(), pal_bg());
+                    }
                 }
                 buf.write_str(cx, 13, "Wallpaper: default (follows the theme), black, #rrggbb,", pal_dim(), pal_bg());
                 buf.write_str(cx, 14, "none, a file in ~/.config/tetron-wm/themes/, or a full path.", pal_dim(), pal_bg());
@@ -2039,6 +2062,31 @@ mod tests {
         s.prev_section();
         assert_eq!(s.section, APP_COLLECTIONS, "PageUp and PageDown scroll the dialog, they do not switch section");
         assert!(s.apps_dlg.is_some());
+    }
+
+    #[test]
+    fn appearance_offers_install_chafa_only_when_it_is_missing() {
+        let mut s = Settings::new(Config::default());
+        s.enter_section(APPEARANCE);
+        let line = |s: &Settings| {
+            let buf = s.render(100, 30);
+            (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, 12).map_or(' ', |c| c.ch)).collect::<String>()
+        };
+        if s.chafa_missing() {
+            assert_eq!(s.item_count(), 10, "the nine rows and Install chafa");
+            assert!(line(&s).contains("Install chafa"), "{}", line(&s));
+            s.sel = 9;
+            s.toggle();
+            assert!(matches!(s.take_action(), Some(SettingsAction::InstallChafa)));
+        } else {
+            assert_eq!(s.item_count(), 9, "no install row with chafa installed");
+            assert!(!line(&s).contains("Install chafa"));
+            // A note cached before chafa was installed is not shown any more.
+            s.wallpaper_note = Some(crate::wallpaper::NO_CHAFA_NOTE.into());
+            assert!(!line(&s).contains("chafa is not installed"), "{}", line(&s));
+            s.refresh_wallpaper_note();
+            assert_ne!(s.wallpaper_note.as_deref(), Some(crate::wallpaper::NO_CHAFA_NOTE));
+        }
     }
 
     #[test]

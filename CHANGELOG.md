@@ -7,6 +7,7 @@ carry user-visible feature work and the occasional breaking config change.
 ## [Unreleased]
 
 ### Added
+- Settings > Appearance: when chafa (the image wallpaper renderer) is missing, an **Install chafa** row (Enter or click) opens a window that installs it with apt; on Nix, Fedora, Arch or openSUSE it shows the line to run. Once chafa is there the desktop draws its image wallpaper and the row and the "chafa is not installed" note go away, without a reload.
 - Files: a **Network** section in the left pane, below Drives, lists the saved systems. A click browses the system over ssh in the current tab (the path shows `name:/path`); a place (Home, a drive) brings the tab back to this machine. Remote access > Remote files > Files on name now opens the Files window on that system (the tab already on it, else a new tab) instead of a separate window.
 - Files: right-click a system for **Mount (sshfs) and open**: it is mounted under `~/Network/<name>` (key auth, reconnect, keepalive), becomes a local folder, and local apps open its files. A mounted system opens its mount folder on click; its menu has Open, Browse over ssh, Unmount (a stale mount is detached lazily) and Copy path. Needs sshfs (a tetron-wm Suggests, a tetron-wm-desktop Recommends).
 

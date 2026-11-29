@@ -274,6 +274,28 @@ else {fallback}; fi",
     )
 }
 
+/// The terminal command that installs the distribution package `pkg` (chafa
+/// for the image wallpaper): apt runs it (sudo asks for the password in the
+/// window); on Nix, Fedora, Arch or openSUSE it prints the line to run, since
+/// those are untested here. Meant for `run_in_window`.
+pub fn package_install_command(pkg: &str) -> String {
+    let q = crate::systems::sh_quote(pkg);
+    if crate::paths::running_from_nix() {
+        return format!(
+            "clear; echo 'tetron-wm runs from Nix: add {pkg} to your configuration (environment.systemPackages = [ pkgs.{pkg} ];),'; \
+echo 'or for this user: nix profile install nixpkgs#{pkg}'; false"
+        );
+    }
+    format!(
+        "clear; echo 'Installing {pkg}…'; echo; \
+if command -v apt-get >/dev/null; then sudo apt-get install -y {q}; \
+elif command -v dnf >/dev/null; then echo 'Run: sudo dnf install {pkg}'; false; \
+elif command -v pacman >/dev/null; then echo 'Run: sudo pacman -S {pkg}'; false; \
+elif command -v zypper >/dev/null; then echo 'Run: sudo zypper install {pkg}'; false; \
+else echo 'No known package manager here: install {pkg} with your system tools.'; false; fi"
+    )
+}
+
 /// The git tag of this binary's release (`v0.15.6`).
 pub fn release_tag() -> String {
     format!("v{}", env!("CARGO_PKG_VERSION"))
@@ -661,6 +683,17 @@ rm -rf \"$d\"; echo; fi; fi; "
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn package_install_command_runs_apt_or_says_what_to_run() {
+        let c = package_install_command("chafa");
+        if crate::paths::running_from_nix() {
+            assert!(c.contains("pkgs.chafa") && c.contains("nixpkgs#chafa") && !c.contains("apt-get"));
+        } else {
+            assert!(c.contains("sudo apt-get install -y 'chafa'"), "{c}");
+            assert!(c.contains("sudo dnf install chafa") && c.contains("sudo pacman -S chafa"), "{c}");
+        }
+    }
+
     #[test]
     fn addon_install_uses_apt_when_it_has_the_package_else_the_release() {
         let c = addon_install_command(Addon::Casttui);

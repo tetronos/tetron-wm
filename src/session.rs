@@ -631,6 +631,9 @@ pub struct SessionCore {
     /// The store window's id, if open (so it can be re-focused, not re-opened).
     /// The settings window's id, if open.
     settings_win: Option<WindowId>,
+    /// Settings ran Install chafa: (started, last checked) while waiting for
+    /// it to appear (see `poll_chafa_install`).
+    chafa_wait: Option<(std::time::Instant, std::time::Instant)>,
     /// The file-manager window's id, if open.
     filemanager_win: Option<WindowId>,
     /// Cross-window file clipboard for system↔system transfers: the source
@@ -814,6 +817,7 @@ impl SessionCore {
             clip_persist_path: None,
             clip: crate::clipboard::new_shared(Self::clip_limits(&cfg), cfg.clipboard_history),
             settings_win: None,
+            chafa_wait: None,
             filemanager_win: None,
             transfer: None,
             compat_dialog: false,
@@ -1503,6 +1507,12 @@ impl SessionCore {
                 let dir = dirs::home_dir().unwrap_or_default();
                 self.run_in_window(format!("Install {}", a.package()), crate::packaging::addon_install_command(a), dir);
             }
+            Some(crate::settings::SettingsAction::InstallChafa) => {
+                let dir = dirs::home_dir().unwrap_or_default();
+                self.run_in_window("Install chafa".into(), crate::packaging::package_install_command("chafa"), dir);
+                let now = std::time::Instant::now();
+                self.chafa_wait = Some((now, now));
+            }
             Some(crate::settings::SettingsAction::InstallDictation) => {
                 let a = crate::packaging::Addon::TetronStt;
                 let dir = dirs::home_dir().unwrap_or_default();
@@ -1582,6 +1592,29 @@ impl SessionCore {
         for c in self.contents.values_mut() {
             if let WinContent::Settings(s) = c {
                 s.set_update_status(msg.clone());
+            }
+        }
+    }
+
+    /// After Settings > Appearance > Install chafa: about once a second, look
+    /// for chafa; once it is there, draw the image wallpaper and clear the
+    /// Settings note. Gives up after 30 minutes (call once per daemon tick).
+    pub fn poll_chafa_install(&mut self) {
+        let Some((started, checked)) = self.chafa_wait else { return };
+        let now = std::time::Instant::now();
+        if now.duration_since(checked) < std::time::Duration::from_secs(1) {
+            return;
+        }
+        if !crate::paths::on_path("chafa") {
+            self.chafa_wait = (now.duration_since(started) < std::time::Duration::from_secs(1800)).then_some((started, now));
+            return;
+        }
+        self.chafa_wait = None;
+        crate::dbg_log("wallpaper: chafa installed, redrawing the desktop");
+        self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+        for c in self.contents.values_mut() {
+            if let WinContent::Settings(s) = c {
+                s.refresh_wallpaper_note();
             }
         }
     }
