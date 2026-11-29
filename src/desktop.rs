@@ -621,6 +621,7 @@ impl<F: FsOps> DesktopIcons<F> {
                 let tile = self.tile_rect(icon.cell);
                 let r = self.icon_image_rect(icon.cell);
                 out.push(crate::protocol::ImagePlacement {
+                    z: None,
                     id,
                     rect: r,
                     cols: r.w.max(1) as u16,

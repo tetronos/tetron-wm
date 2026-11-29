@@ -60,8 +60,37 @@ impl Caps {
         } else {
             (false, crate::fullscreen::Hw::default(), false)
         };
-        ClientCaps { colors: self.depth, vt: self.vt, kitty_graphics: self.kitty_graphics, packed_cells: false, fb_console: fb_console(), vt_console, fb_device: hw.fb, drm_device: hw.drm, fullscreen_waiter: waiter, colors_forced: colors_forced() }
+        ClientCaps { colors: self.depth, vt: self.vt, kitty_graphics: self.kitty_graphics, image_layers: self.kitty_graphics && image_layers_env(), cell_px: cell_px(), packed_cells: false, fb_console: fb_console(), vt_console, fb_device: hw.fb, drm_device: hw.drm, fullscreen_waiter: waiter, colors_forced: colors_forced() }
     }
+}
+
+/// Whether the terminal draws Kitty images placed below cell backgrounds under
+/// them (the spec's z bands): VTium, kitty and Ghostty do. WezTerm is left out
+/// until tested. `TETRON_WM_IMAGE_LAYERS=1` or `0` overrides the detection.
+pub fn image_layers_terminal(term_program: &str, term: &str) -> bool {
+    matches!(term_program, "kitty" | "ghostty" | "vtium")
+        || ["ghostty", "kitty", "vtium"].iter().any(|t| term.contains(t))
+}
+
+fn image_layers_env() -> bool {
+    match std::env::var("TETRON_WM_IMAGE_LAYERS").ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => image_layers_terminal(
+            &std::env::var("TERM_PROGRAM").unwrap_or_default(),
+            &std::env::var("TERM").unwrap_or_default(),
+        ),
+    }
+}
+
+/// One cell's pixel size from TIOCGWINSZ on stdout, (0, 0) when unknown.
+pub fn cell_px() -> (u16, u16) {
+    // SAFETY: TIOCGWINSZ fills a winsize; a zeroed one is a valid starting value.
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } != 0 || ws.ws_col == 0 || ws.ws_row == 0 {
+        return (0, 0);
+    }
+    (ws.ws_xpixel / ws.ws_col, ws.ws_ypixel / ws.ws_row)
 }
 
 /// Whether `TERM_PROGRAM` or `TERM` names a terminal with Kitty graphics,
@@ -211,7 +240,11 @@ fn push_colors(fg: Rgba, bg: Rgba, caps: &Caps, sgr: &mut String) {
             } else {
                 fg
             };
-            let _ = write!(sgr, ";38;2;{};{};{};48;2;{};{};{}", fg.r, fg.g, fg.b, bg.r, bg.g, bg.b);
+            if bg == Rgba::TERM_BG {
+                let _ = write!(sgr, ";38;2;{};{};{};49", fg.r, fg.g, fg.b);
+            } else {
+                let _ = write!(sgr, ";38;2;{};{};{};48;2;{};{};{}", fg.r, fg.g, fg.b, bg.r, bg.g, bg.b);
+            }
         }
         ColorDepth::Ansi256 => {
             let (mut fi, mut bi) = (ansi256(fg), ansi256(bg));
@@ -616,6 +649,23 @@ mod tests {
         assert!(!known_graphics_terminal("", "xterm-256color"), "kmscon, GNOME Terminal");
         assert!(!known_graphics_terminal("tmux", "tmux-256color"));
         assert!(!known_graphics_terminal("", "linux"));
+    }
+
+    #[test]
+    fn image_layers_only_for_terminals_that_draw_the_below_background_band() {
+        assert!(image_layers_terminal("vtium", "xterm-vtium"));
+        assert!(image_layers_terminal("", "xterm-kitty"));
+        assert!(image_layers_terminal("", "xterm-ghostty"));
+        assert!(!image_layers_terminal("WezTerm", "xterm-256color"), "untested");
+        assert!(!image_layers_terminal("", "xterm-256color"));
+    }
+
+    #[test]
+    fn term_bg_becomes_sgr_49_in_truecolor() {
+        let caps = Caps { depth: ColorDepth::TrueColor, vt: false, pixel_mouse: true, kitty_graphics: true };
+        let mut s = String::new();
+        push_colors(Rgba::rgb(1, 2, 3), Rgba::TERM_BG, &caps, &mut s);
+        assert_eq!(s, ";38;2;1;2;3;49");
     }
 
     #[test]

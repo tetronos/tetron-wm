@@ -66,6 +66,11 @@ impl ImageStore {
         self.by_id.get(&id).map(|e| e.png.as_slice())
     }
 
+    /// Forget image `id` (a replaced wallpaper).
+    pub fn remove(&mut self, id: ImageId) {
+        self.by_id.remove(&id);
+    }
+
     pub fn dimensions(&self, id: ImageId) -> Option<(u32, u32)> {
         self.by_id.get(&id).map(|e| (e.w, e.h))
     }

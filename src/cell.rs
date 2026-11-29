@@ -5,6 +5,11 @@ impl Rgba {
     pub fn new(r: u8, g: u8, b: u8, a: u8) -> Self { Self { r, g, b, a } }
     pub fn rgb(r: u8, g: u8, b: u8) -> Self { Self { r, g, b, a: 255 } }
     pub const TRANSPARENT: Rgba = Rgba { r: 0, g: 0, b: 0, a: 0 };
+    /// The terminal's own default background (SGR 49), not a colour: cells with it
+    /// let a Kitty image placed below cell backgrounds show through (the picture
+    /// wallpaper). An opaque value no theme uses, so it survives compositing; a
+    /// translucent layer over it blends with near-black.
+    pub const TERM_BG: Rgba = Rgba { r: 3, g: 1, b: 4, a: 255 };
 
     /// Porter-Duff "over": self composited on top of `dst`. Result is opaque.
     pub fn over(self, dst: Rgba) -> Rgba {

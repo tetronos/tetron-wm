@@ -515,6 +515,7 @@ impl<F: FsOps> FileManager<F> {
             let tile = icon_tile_rect(content.x + area_x, content.y + eff_top, cols, idx);
             let rect = icon_image_rect(tile);
             out.push(crate::protocol::ImagePlacement {
+                z: None,
                 id,
                 rect,
                 cols: rect.w.max(1) as u16,

@@ -756,9 +756,13 @@ pub struct SessionCore {
     images: crate::imagestore::ImageStore,
     /// The wallpaper-level desktop icons (merged `~/Desktop` + pins).
     desktop: crate::desktop::DesktopIcons,
-    /// PROTOTYPE image wallpaper (cells via chafa), built from the
-    /// `TETRON_WM_WALLPAPER=<image>` env var. `None` = normal solid/icon desktop.
+    /// The wallpaper layer (config `wallpaper`, or `TETRON_WM_WALLPAPER`): chafa
+    /// cells, a solid colour, or TERM_BG cells over the picture. `None` = the
+    /// theme's plain desktop.
     wallpaper: Option<crate::buffer::CellBuffer>,
+    /// The picture wallpaper's image id when it is drawn as a Kitty image below
+    /// the cell backgrounds (`wallpaper` is then a layer of `Rgba::TERM_BG`).
+    pixel_wall: Option<crate::imagestore::ImageId>,
     /// When [`poll_desktop_dir`](Self::poll_desktop_dir) last actually stat'd
     /// the desktop folder (throttle so every tick doesn't hit the filesystem).
     desktop_last_poll: std::time::Instant,
@@ -869,6 +873,7 @@ impl SessionCore {
             saver: None,
             simple: false,
             images: crate::imagestore::ImageStore::new(),
+            pixel_wall: None,
             desktop: crate::desktop::DesktopIcons::new(desktop_dir),
             wallpaper,
             desktop_last_poll: std::time::Instant::now(),
@@ -1611,7 +1616,7 @@ impl SessionCore {
         }
         self.chafa_wait = None;
         crate::dbg_log("wallpaper: chafa installed, redrawing the desktop");
-        self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+        self.rebuild_wallpaper();
         for c in self.contents.values_mut() {
             if let WinContent::Settings(s) = c {
                 s.refresh_wallpaper_note();
@@ -2403,7 +2408,7 @@ impl SessionCore {
     fn apply_display(&mut self) {
         if crate::display::set(self.effective_caps()) {
             crate::iconset::refresh();
-            self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+            self.rebuild_wallpaper();
             self.repaint = true;
         }
     }
@@ -2543,7 +2548,7 @@ impl SessionCore {
         if let Err(e) = self.cfg.save() {
             crate::log_warn(&format!("config: save failed: {e}"));
         }
-        self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+        self.rebuild_wallpaper();
     }
 
     /// Right-click "Copy path": into the clipboard (and history), and out to
@@ -3600,7 +3605,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 self.wm.set_work_area(Rect::new(0, 1, w, h - 1));
                 // Rebuild the wallpaper at the new size (a tty never resizes, so
                 // this only fires on a GUI terminal / SSH).
-                self.wallpaper = Self::build_wallpaper(w, h, &self.cfg);
+                self.rebuild_wallpaper();
                 // Re-fit the desktop grid so icons stay anchored top-right.
                 self.desktop.layout(w, h);
                 // Re-fit any maximized window and its app to the new work area.
@@ -4281,7 +4286,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                     && crate::wallpaper::theme_key(&self.cfg.theme) != crate::wallpaper::theme_key(&name);
                 self.cfg.theme = name;
                 if new_picture {
-                    self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+                    self.rebuild_wallpaper();
                 }
                 self.push_terminal_colors();
                 if changed {
@@ -4429,6 +4434,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             let colors_changed_depth = cfg.colors != self.cfg.colors;
             // `default` shows the theme's own picture, so a theme change redraws it.
             let wallpaper_changed = cfg.wallpaper_enabled != self.cfg.wallpaper_enabled
+                || cfg.wallpaper_mode != self.cfg.wallpaper_mode
                 || cfg.wallpaper != self.cfg.wallpaper
                 || (crate::wallpaper::is_default(cfg.wallpaper.as_deref())
                     && crate::wallpaper::theme_key(&cfg.theme) != crate::wallpaper::theme_key(&self.cfg.theme));
@@ -4455,7 +4461,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 self.apply_clipboard_config();
             }
             if wallpaper_changed {
-                self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+                self.rebuild_wallpaper();
             }
             if colors_changed_depth {
                 crate::dbg_log(&format!("display: colors setting -> {}", self.cfg.colors));
@@ -6438,6 +6444,60 @@ or a remote-side error — its authorized_keys was left untouched)",
         vec![Layer { z: 2000, origin: Point::new(title_start, r.y), buf: row, opacity: 1.0, scissor: None }]
     }
 
+    /// Whether the picture wallpaper is drawn as a Kitty image below the cell
+    /// backgrounds (`wallpaper_mode`, see the config).
+    fn wallpaper_pixels(&self) -> bool {
+        let c = self.effective_caps();
+        let graphics = c.kitty_graphics && !c.vt && c.colors == crate::display::ColorDepth::TrueColor;
+        match self.cfg.wallpaper_mode.trim() {
+            "cells" => false,
+            "graphics" => graphics,
+            _ => graphics && c.image_layers,
+        }
+    }
+
+    /// Rebuild the wallpaper for the current size, config and display: a picture
+    /// below the cells where the terminal can, else the cell version.
+    fn rebuild_wallpaper(&mut self) {
+        if let Some(old) = self.pixel_wall.take() {
+            self.images.remove(old);
+        }
+        if self.wallpaper_pixels() {
+            if let Some(path) = Self::wallpaper_picture(&self.cfg) {
+                let cell = self.client_caps.cell_px;
+                match crate::wallpaper::pixel_png(&path, self.w, self.h, cell) {
+                    Some((png, pw, ph)) => {
+                        crate::log_changed("wallpaper", &format!("{} {pw}x{ph}px", path.display()), &format!("wallpaper: picture {} ({pw}x{ph} px, below the cells)", path.display()));
+                        self.pixel_wall = Some(self.images.store_png(png, pw, ph));
+                        self.wallpaper = Some(crate::wallpaper::solid(crate::cell::Rgba::TERM_BG, self.w, self.h));
+                        return;
+                    }
+                    None => crate::log_warn(&format!("wallpaper: cannot decode {} as a picture, using cells", path.display())),
+                }
+            }
+        }
+        self.wallpaper = Self::build_wallpaper(self.w, self.h, &self.cfg);
+    }
+
+    /// The picture file the wallpaper shows, or `None` when it is off, solid or
+    /// the display is black and white (same choice as [`Self::build_wallpaper`]).
+    fn wallpaper_picture(cfg: &Config) -> Option<std::path::PathBuf> {
+        if crate::display::depth() == crate::display::ColorDepth::Mono {
+            return None;
+        }
+        let env = std::env::var("TETRON_WM_WALLPAPER").ok().filter(|p| !p.is_empty());
+        if env.is_none() && !cfg.wallpaper_enabled {
+            return None;
+        }
+        let themed = env.is_none() && crate::wallpaper::is_default(cfg.wallpaper.as_deref());
+        let theme_spec = if themed { crate::theme::wallpaper_for(&cfg.theme) } else { None };
+        let spec = theme_spec.as_deref().or(env.as_deref()).or(cfg.wallpaper.as_deref());
+        if let crate::wallpaper::Source::Solid(_) = crate::wallpaper::draw_for(spec, themed, crate::display::depth())? {
+            return None;
+        }
+        crate::wallpaper::choose(spec, &cfg.theme).path
+    }
+
     /// Build a complete [`Frame`] from the current session state.
     ///
     /// The frame contains (bottom to top):
@@ -6506,7 +6566,8 @@ or a remote-side error — its authorized_keys was left untouched)",
         let mut layers: Vec<Layer> = Vec::new();
         let focused = self.wm.focused();
 
-        // PROTOTYPE: the chafa wallpaper is the opaque base at z=0 (pushed first).
+        // The wallpaper is the opaque base at z=0 (pushed first): chafa cells, or
+        // TERM_BG cells over the picture placed below them (`pixel_wall`).
         if let Some(wp) = &self.wallpaper {
             layers.push(Layer { z: 0, origin: Point::new(0, 0), buf: wp.clone(), opacity: 1.0, scissor: None });
         }
@@ -6652,6 +6713,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             };
             if let Some((id, rect, src)) = place {
                 images.push(crate::protocol::ImagePlacement {
+                    z: None,
                     id,
                     rect,
                     cols: rect.w.max(1) as u16,
@@ -6714,6 +6776,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                     let cols = pl.cols.min((cr.x + cr.w - x).max(1) as u16);
                     let rows = pl.rows.min((cr.y + cr.h - y).max(1) as u16);
                     images.push(crate::protocol::ImagePlacement {
+                        z: None,
                         id: img,
                         rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
                         cols,
@@ -6739,6 +6802,20 @@ or a remote-side error — its authorized_keys was left untouched)",
             images.retain(|p| menu_rects.iter().all(|o| o.intersect(p.rect).is_none()));
         }
         sanitize_images(&mut images, self.w, self.h);
+        // The picture wallpaper: below every cell background, so windows, bars and
+        // menus cover it and only TERM_BG desktop cells show it. Not subject to
+        // the overlay pass above.
+        if let Some(id) = self.pixel_wall {
+            images.push(crate::protocol::ImagePlacement {
+                id,
+                rect: Rect::new(0, 0, self.w, self.h),
+                cols: self.w.max(1) as u16,
+                rows: self.h.max(1) as u16,
+                visible: true,
+                src: None,
+                z: Some(crate::kitty::Z_BELOW_BG),
+            });
+        }
 
         layers.extend(self.dictation_overlay());
         Frame { layers, cursor: Some(self.cursor), images }
@@ -6828,6 +6905,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                             let cols = pl.cols.min((wa.x + wa.w - x).max(1) as u16);
                             let rows = pl.rows.min((wa.y + wa.h - y).max(1) as u16);
                             images.push(crate::protocol::ImagePlacement {
+                                z: None,
                                 id: img,
                                 rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
                                 cols,
@@ -6841,6 +6919,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 Some(WinContent::ImageView(v)) => {
                     if let Some((id, rect, src)) = v.placement(wa) {
                         images.push(crate::protocol::ImagePlacement {
+                            z: None,
                             id,
                             rect,
                             cols: rect.w.max(1) as u16,
@@ -7858,6 +7937,7 @@ mod tests {
 
     fn placement(x: i32, y: i32) -> crate::protocol::ImagePlacement {
         crate::protocol::ImagePlacement {
+            z: None,
             id: 1,
             rect: Rect::new(x, y, 4, 3),
             cols: 4,

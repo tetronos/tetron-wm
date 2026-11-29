@@ -123,6 +123,10 @@ pub struct ImagePlacement {
     /// `None` shows the whole image. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub src: Option<[u32; 4]>,
+    /// Kitty z-index; `None` is 0 (over text). The picture wallpaper uses
+    /// [`crate::kitty::Z_BELOW_BG`]. Older clients ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<i32>,
 }
 
 /// PNG bytes for image `id`, base64-encoded, sent once per attach.

@@ -74,6 +74,15 @@ pub struct ClientCaps {
     /// The terminal accepts Kitty graphics (image icons, image viewer).
     #[serde(default)]
     pub kitty_graphics: bool,
+    /// The terminal draws Kitty images placed below cell backgrounds (z under
+    /// -1073741824) under them, as the spec says: VTium, kitty, Ghostty. Lets the
+    /// wallpaper be a real picture behind the desktop cells.
+    #[serde(default)]
+    pub image_layers: bool,
+    /// One cell's size in pixels (width, height) from TIOCGWINSZ; 0 when the
+    /// terminal does not say. Sizes the picture wallpaper to the screen.
+    #[serde(default)]
+    pub cell_px: (u16, u16),
     /// The client reads `FrameMsg::spans`, so the daemon may send cells packed
     /// instead of in `changes`. A wire fact, not a display one: the daemon
     /// takes it out before the caps reach the session.

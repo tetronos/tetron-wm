@@ -1,7 +1,8 @@
-//! PROTOTYPE image wallpaper via chafa (cell-art). Experimental / throwaway:
-//! gated behind the `TETRON_WM_WALLPAPER=<image>` env var so it changes nothing
-//! unless asked. Converts an image to a w×h grid of colored cells (works on any
-//! terminal incl. a kmscon console, since the output is cells, not graphics).
+//! The desktop wallpaper. Two ways to draw a picture: [`pixel_png`] makes a
+//! screen-sized PNG that the client places as a Kitty image below the cell
+//! backgrounds (VTium, kitty, Ghostty; `wallpaper_mode`), and [`from_image`]
+//! turns it into a w×h grid of coloured cells with chafa, which works on any
+//! terminal (kmscon, GNOME Terminal, a bare VT).
 
 use crate::buffer::CellBuffer;
 use crate::cell::{Cell, Rgba};
@@ -310,6 +311,25 @@ fn color_mode(caps: crate::display::ClientCaps) -> &'static str {
         ColorDepth::Ansi256 => "240",
         ColorDepth::TrueColor => "full",
     }
+}
+
+/// The picture wallpaper as a PNG of the screen's pixel size: `w × h` cells of
+/// `cell` pixels (10×20 assumed when the terminal does not say), cropped to
+/// fill (the cell version stretches; a picture would show the distortion), at
+/// most 3840 pixels wide. Decoded and scaled once here so the terminal does not
+/// scale a large photo.
+pub fn pixel_png(path: &std::path::Path, w: i32, h: i32, cell: (u16, u16)) -> Option<(Vec<u8>, u32, u32)> {
+    let (cw, ch) = if cell.0 > 0 && cell.1 > 0 { (cell.0 as u32, cell.1 as u32) } else { (10, 20) };
+    let (mut pw, mut ph) = (w.max(1) as u32 * cw, h.max(1) as u32 * ch);
+    if pw > 3840 {
+        ph = ph * 3840 / pw;
+        pw = 3840;
+    }
+    let img = image::open(path).ok()?;
+    let img = img.resize_to_fill(pw, ph.max(1), image::imageops::FilterType::CatmullRom);
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.to_rgb8().write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some((png.into_inner(), pw, ph.max(1)))
 }
 
 /// Build a `w`×`h` cell wallpaper from `path` using chafa's symbol output,
@@ -626,6 +646,21 @@ mod tests {
         assert_eq!(buf.get(0, 0).unwrap().bg, Rgba::rgb(6, 9, 50), "inverse space shows the fg colour");
         let c = buf.get(1, 0).unwrap();
         assert_eq!((c.fg, c.bg), (Rgba::rgb(1, 2, 3), Rgba::rgb(4, 5, 6)), "reset ends inverse");
+    }
+
+    #[test]
+    fn pixel_png_fills_the_screen_in_pixels() {
+        let dir = std::env::temp_dir().join(format!("tw-pixwall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("m.jpg");
+        std::fs::write(&p, embedded("midnight")).unwrap();
+        let (png, w, h) = pixel_png(&p, 80, 24, (12, 24)).unwrap();
+        assert_eq!((w, h), (960, 576));
+        let img = image::load_from_memory(&png).unwrap();
+        assert_eq!((img.width(), img.height()), (960, 576));
+        // Unknown cell size: 10x20 assumed; very wide screens are capped.
+        assert_eq!(pixel_png(&p, 500, 100, (0, 0)).map(|(_, w, h)| (w, h)), Some((3840, 1536)));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

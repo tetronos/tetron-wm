@@ -739,7 +739,7 @@ fn image_key(code: KeyCode) -> Option<crate::imageview::ImageKey> {
 }
 
 /// A placement the terminal holds: image id, cell origin, size and source crop.
-type Placed = (u64, i32, i32, u16, u16, Option<[u32; 4]>);
+type Placed = (u64, i32, i32, u16, u16, Option<[u32; 4]>, Option<i32>);
 
 /// Build the Kitty graphics escapes for a frame: transmit not-yet-seen image
 /// blobs, (re)place images whose geometry changed, and delete placements that are
@@ -765,7 +765,10 @@ fn reconcile_images(
         // a 0/negative parameter aborts the escape, dropping the image at the
         // current cursor position — i.e. painted at an arbitrary screen spot.
         if p.visible && p.rect.x >= 0 && p.rect.y >= 0 {
-            now.insert(place_key(p.rect.x, p.rect.y), (p.id, p.rect.x, p.rect.y, p.cols, p.rows, p.src));
+            // A layered placement (the wallpaper) gets its own key, so an icon at
+            // the same cell does not replace it.
+            let key = if p.z.is_some() { LAYER_KEY } else { place_key(p.rect.x, p.rect.y) };
+            now.insert(key, (p.id, p.rect.x, p.rect.y, p.cols, p.rows, p.src, p.z));
         }
     }
     let mut ops = String::new();
@@ -777,10 +780,10 @@ fn reconcile_images(
         }
     }
     // (Re)place new or moved/changed placements.
-    for (&pk, &(img, x, y, c, r, src)) in now.iter() {
-        if active.get(&pk) != Some(&(img, x, y, c, r, src)) {
+    for (&pk, &(img, x, y, c, r, src, z)) in now.iter() {
+        if active.get(&pk) != Some(&(img, x, y, c, r, src, z)) {
             let _ = write!(ops, "\x1b[{};{}H", y + 1, x + 1);
-            ops.push_str(&crate::kitty::place_src(img, pk, c, r, src));
+            ops.push_str(&crate::kitty::place_z(img, pk, c, r, src, z));
         }
     }
     if !ops.is_empty() {
@@ -791,6 +794,10 @@ fn reconcile_images(
     *active = now;
     g
 }
+
+/// Placement id of the layered placement (the picture wallpaper): outside the
+/// range `place_key` gives (its low half is a row, under 0xffff).
+const LAYER_KEY: u32 = 0xffff_ffff;
 
 /// A stable per-position placement id (Kitty `p=`), unique per cell coordinate.
 fn place_key(x: i32, y: i32) -> u32 {
@@ -1071,6 +1078,7 @@ mod tests {
     #[test]
     fn places_visible_placement_with_cup_and_place_ops() {
         let msg = frame_with(vec![ImagePlacement {
+            z: None,
             id: 7,
             rect: Rect::new(2, 3, 4, 2),
             cols: 4,
@@ -1087,10 +1095,26 @@ mod tests {
     }
 
     #[test]
+    fn layered_placement_has_its_own_key_and_z() {
+        // The picture wallpaper and a desktop icon at the same cell both stay.
+        let wall = ImagePlacement { z: Some(crate::kitty::Z_BELOW_BG), id: 9, rect: Rect::new(0, 0, 80, 24), cols: 80, rows: 24, visible: true, src: None };
+        let icon = ImagePlacement { z: None, id: 7, rect: Rect::new(0, 0, 4, 2), cols: 4, rows: 2, visible: true, src: None };
+        let msg = frame_with(vec![wall, icon]);
+        let mut transmitted = std::collections::HashSet::new();
+        let mut active = std::collections::HashMap::new();
+        let g = reconcile_images(&msg, &mut transmitted, &mut active);
+        assert_eq!(active.len(), 2);
+        assert!(g.contains(&format!("p={LAYER_KEY},c=80,r=24,z=-1073741825,C=1")), "{g:?}");
+        // An unchanged frame re-places nothing.
+        assert!(reconcile_images(&msg, &mut transmitted, &mut active).is_empty());
+    }
+
+    #[test]
     fn skips_placement_with_negative_origin() {
         // A CUP with a 0/negative parameter aborts the escape and the image
         // would land at the current cursor position — never emit one.
         let msg = frame_with(vec![ImagePlacement {
+            z: None,
             id: 7,
             rect: Rect::new(-3, 5, 4, 2),
             cols: 4,
@@ -1109,7 +1133,7 @@ mod tests {
     fn deletes_placement_that_disappeared() {
         let mut transmitted = std::collections::HashSet::new();
         let mut active = std::collections::HashMap::new();
-        active.insert(place_key(2, 3), (7u64, 2, 3, 4u16, 2u16, None));
+        active.insert(place_key(2, 3), (7u64, 2, 3, 4u16, 2u16, None, None));
         let g = reconcile_images(&frame_with(Vec::new()), &mut transmitted, &mut active);
         assert!(g.contains("a=d,d=i,i=7"), "stale placement deleted: {g:?}");
         assert!(active.is_empty());

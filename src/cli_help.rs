@@ -22,6 +22,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("truecolor", "auto", "force 24-bit color on/off"),
     ("wallpaper", "default", "desktop picture: default (the theme's own), black, #rrggbb, none (the theme desktop colour), a file in themes/, or a full path (pictures need chafa)"),
     ("wallpaper_enabled", "true", "master wallpaper toggle"),
+    ("wallpaper_mode", "auto", "how a picture wallpaper draws: auto (a real picture on VTium, kitty, Ghostty; else cells) | graphics | cells (chafa cell art)"),
     ("colors", "auto", "color depth: auto | mono (no color) | 16 | 256 | truecolor (Settings > Appearance; TETRON_WM_COLORS wins)"),
     ("cast_device", "", "Chromecast for right-click Cast to Chromecast: a name or IP for catt -d; empty = catt's default device"),
     ("cast_command", "", "program that serves and casts the desktop (needs --cells, see docs); empty = casttui"),

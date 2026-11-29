@@ -55,12 +55,23 @@ pub fn place(id: u64, place: u32, cols: u16, rows: u16) -> String {
     place_src(id, place, cols, rows, None)
 }
 
+/// Kitty z-index band drawn below cell backgrounds (the spec: z under
+/// -1073741824). Cells with the default background (SGR 49) show it.
+pub const Z_BELOW_BG: i32 = -1_073_741_825;
+
 /// [`place`] showing only the `src` crop (x, y, w, h in image pixels).
 pub fn place_src(id: u64, place: u32, cols: u16, rows: u16, src: Option<[u32; 4]>) -> String {
+    place_z(id, place, cols, rows, src, None)
+}
+
+/// [`place_src`] at Kitty z-index `z` (`None` = 0, over text). `C=1` keeps the
+/// cursor where it is.
+pub fn place_z(id: u64, place: u32, cols: u16, rows: u16, src: Option<[u32; 4]>, z: Option<i32>) -> String {
     let id = id as u32; // Kitty image ids are 32-bit
+    let z = z.map(|z| format!(",z={z},C=1")).unwrap_or_default();
     match src {
-        Some([x, y, w, h]) => format!("\x1b_Ga=p,i={id},p={place},x={x},y={y},w={w},h={h},c={cols},r={rows},q=2\x1b\\"),
-        None => format!("\x1b_Ga=p,i={id},p={place},c={cols},r={rows},q=2\x1b\\"),
+        Some([x, y, w, h]) => format!("\x1b_Ga=p,i={id},p={place},x={x},y={y},w={w},h={h},c={cols},r={rows}{z},q=2\x1b\\"),
+        None => format!("\x1b_Ga=p,i={id},p={place},c={cols},r={rows}{z},q=2\x1b\\"),
     }
 }
 
