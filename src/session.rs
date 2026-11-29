@@ -633,8 +633,6 @@ pub struct SessionCore {
     settings_win: Option<WindowId>,
     /// The file-manager window's id, if open.
     filemanager_win: Option<WindowId>,
-    /// Remote file-manager windows: window → (system name, ssh target, port).
-    remote_fms: HashMap<WindowId, (String, String, Option<u16>)>,
     /// Cross-window file clipboard for system↔system transfers: the source
     /// window's ssh backend (`None` = local disk) and the copied paths.
     transfer: Option<(FmBackend, Vec<std::path::PathBuf>)>,
@@ -817,7 +815,6 @@ impl SessionCore {
             clip: crate::clipboard::new_shared(Self::clip_limits(&cfg), cfg.clipboard_history),
             settings_win: None,
             filemanager_win: None,
-            remote_fms: HashMap::new(),
             transfer: None,
             compat_dialog: false,
             apphost_outdated: false,
@@ -925,7 +922,7 @@ impl SessionCore {
     pub fn poll_drives(&mut self) {
         for c in self.contents.values_mut() {
             if let WinContent::FileManager(f) = c {
-                f.poll_drives();
+                f.poll();
             }
         }
     }
@@ -2820,6 +2817,7 @@ impl SessionCore {
                 if let Err(e) = crate::systems::save(&self.systems) {
                     crate::log_warn(&format!("systems: save failed: {e}"));
                 }
+                self.sync_fm_systems();
                 self.switch_to = Some(spec);
                 self.quit = true;
             }
@@ -2829,6 +2827,7 @@ impl SessionCore {
                 if let Err(e) = crate::systems::save(&self.systems) {
                     crate::log_warn(&format!("systems: save failed: {e}"));
                 }
+                self.sync_fm_systems();
                 // Optionally strip our key from the remote — best-effort, on a
                 // background thread so an unreachable host can't stall the UI.
                 if let Some(sys) = revoke {
@@ -3752,7 +3751,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 if let Some(f) = self.focused_filemanager_mut() {
                     match f.overlay() {
                         Some(crate::filemanager::Overlay::ConfirmDelete { .. }) => f.confirm_delete(),
-                        Some(crate::filemanager::Overlay::Context { .. }) | Some(crate::filemanager::Overlay::DriveMenu { .. }) => f.context_menu_commit(),
+                        Some(crate::filemanager::Overlay::Context { .. }) | Some(crate::filemanager::Overlay::DriveMenu { .. }) | Some(crate::filemanager::Overlay::NetMenu { .. }) => f.context_menu_commit(),
                         _ => f.overlay_commit(),
                     }
                 }
@@ -3942,6 +3941,8 @@ or a remote-side error — its authorized_keys was left untouched)",
                                     Some(crate::filemanager::Target::Entry(i)) => f.begin_context_at(i, local),
                                     // A drive in the left pane: Mount, Unmount, Eject, Properties.
                                     Some(crate::filemanager::Target::Drive(j)) => f.begin_drive_menu(j, local),
+                                    // A saved system under Network: Browse, Mount, Unmount.
+                                    Some(crate::filemanager::Target::Net(k)) => f.begin_net_menu(k, local),
                                     // The empty part of the listing: Paste, New Folder, ….
                                     None if local.x >= f.sidebar_w() && local.y >= f.listing_top() => f.begin_background_context(local),
                                     _ => {}
@@ -4874,6 +4875,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         self.app_keys.insert(id, "Files".into());
         let mut fm = crate::filemanager::DynFileManager::new_local(root, self.cfg.default_apps.clone());
         fm.set_code_dir(crate::assistant::code_dir(&self.cfg));
+        fm.set_systems(self.net_systems());
         self.contents.insert(id, WinContent::FileManager(Box::new(fm)));
         self.titles.push((id, "Files".into()));
         self.filemanager_win = Some(id);
@@ -4892,53 +4894,45 @@ or a remote-side error — its authorized_keys was left untouched)",
         self.open_filemanager_root(dir);
     }
 
-    /// Open (or re-focus) a remote file browser for the saved system `name`.
-    /// Resolving the remote home blocks briefly (one capped ssh call); failures
-    /// open nothing and log the reason.
+    /// Remote access > Remote files > Files on `name`: the Files window shows
+    /// the system (its Network section): the tab already on it, else a new
+    /// tab; a new window browses it in its first tab. The ssh calls run in the
+    /// background, so an offline system never stalls the desktop.
     fn open_remote_files(&mut self, name: &str) {
-        // Re-focus an existing browser for this system.
-        if let Some((&id, _)) = self.remote_fms.iter().find(|(_, (n, _, _))| n == name) {
-            if self.contents.contains_key(&id) {
-                self.wm.unminimize(id);
-                return;
-            }
-        }
-        let Some(sys) = self.systems.iter().find(|s| s.name == name).cloned() else {
+        if !self.systems.iter().any(|s| s.name == name) {
             crate::dbg_log(&format!("rfiles: unknown system '{name}'"));
             return;
-        };
-        crate::dbg_log(&format!("rfiles: opening {} ({})", sys.name, sys.host));
-        let fs = crate::fileops::SshFs::new(sys.host.clone(), sys.port);
-        let Some(home) = fs.remote_home() else {
-            crate::dbg_log(&format!(
-                "rfiles: {} unreachable (no key auth / offline) — set it up via Systems → Add Remote",
-                sys.host
-            ));
-            return;
-        };
-        let w = 90.min((self.w - 4).max(40));
-        let h = 30.min((self.h - 4).max(12));
-        let rect = Rect::new((self.w - w) / 2, 2, w, h);
-        let title = format!("Files on {}", sys.name);
-        let id = self.wm.add_window(title.clone(), rect);
-        self.app_keys.insert(id, title.clone());
-        self.contents.insert(
-            id,
-            WinContent::FileManager(Box::new(crate::filemanager::DynFileManager::new_remote(
-                sys.host.clone(),
-                sys.port,
-                home,
-                self.cfg.default_apps.clone(),
-            ))),
-        );
-        self.titles.push((id, title));
-        self.remote_fms.insert(id, (sys.name.clone(), sys.host, sys.port));
+        }
+        let existed = self.filemanager_win.is_some_and(|id| self.contents.contains_key(&id));
+        self.open_filemanager();
+        let Some(id) = self.filemanager_win else { return };
+        self.wm.raise(id);
+        if let Some(WinContent::FileManager(f)) = self.contents.get_mut(&id) {
+            if existed { f.open_system_tab(name) } else { f.open_system(name) };
+        }
+    }
+
+    /// The saved Systems as Files Network entries.
+    fn net_systems(&self) -> Vec<crate::filemanager::NetSystem> {
+        self.systems.iter().map(|s| crate::filemanager::NetSystem::ssh(s.name.clone(), s.host.clone(), s.port)).collect()
+    }
+
+    /// Give every Files window the current saved Systems.
+    fn sync_fm_systems(&mut self) {
+        let nets = self.net_systems();
+        for c in self.contents.values_mut() {
+            if let WinContent::FileManager(f) = c {
+                f.set_systems(nets.clone());
+            }
+        }
     }
 
     /// The ssh backend of the focused file-manager window (`None` = local).
     fn focused_fm_backend(&self) -> FmBackend {
-        let id = self.wm.focused()?;
-        self.remote_fms.get(&id).map(|(_, target, port)| (target.clone(), *port))
+        match self.contents.get(&self.wm.focused()?)? {
+            WinContent::FileManager(f) => f.remote_target(),
+            _ => None,
+        }
     }
 
     /// `true` when the focused window hosts the file manager.
@@ -6087,7 +6081,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
             A::Minimize | A::Maximize | A::MoveWindow | A::RenameWindow | A::CloseWindow
             | A::DictationShow | A::DictationToggle | A::DictationMode | A::DictationSettings
-            | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties => self.desktop.cancel_overlay(),
+            | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties | A::NetBrowse | A::NetMountOpen => self.desktop.cancel_overlay(),
         }
     }
 
@@ -6338,7 +6332,6 @@ or a remote-side error — its authorized_keys was left untouched)",
         if self.activity_win == Some(id) {
             self.activity_win = None;
         }
-        self.remote_fms.remove(&id);
         self.titles.retain(|(i, _)| *i != id);
         self.app_keys.remove(&id);
         // Close popup if its group no longer exists after this window closes.

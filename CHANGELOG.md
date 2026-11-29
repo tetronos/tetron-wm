@@ -6,6 +6,15 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- Files: a **Network** section in the left pane, below Drives, lists the saved systems. A click browses the system over ssh in the current tab (the path shows `name:/path`); a place (Home, a drive) brings the tab back to this machine. Remote access > Remote files > Files on name now opens the Files window on that system (the tab already on it, else a new tab) instead of a separate window.
+- Files: right-click a system for **Mount (sshfs) and open**: it is mounted under `~/Network/<name>` (key auth, reconnect, keepalive), becomes a local folder, and local apps open its files. A mounted system opens its mount folder on click; its menu has Open, Browse over ssh, Unmount (a stale mount is detached lazily) and Copy path. Needs sshfs (a tetron-wm Suggests, a tetron-wm-desktop Recommends).
+
+### Fixed
+- Files: remote file operations (listing, new folder, rename, Trash, paste) run on a worker thread; an offline or slow system no longer freezes the desktop (up to 8 s per click before). The Columns view no longer runs ssh on every frame for a remote folder.
+- Files: a remote folder no longer previews or thumbnails a local file of the same path, and Get Info shows the remote entry instead of a local lookup; opening a remote file says to mount the system rather than handing a path that does not exist here to a local app.
+- Files: a remote backend now reports itself as remote through the boxed backend (`is_local` was not forwarded), so menus offer the remote set of actions.
+
 ## [0.15.25] — 2026-11-24
 
 ### Added

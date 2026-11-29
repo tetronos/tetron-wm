@@ -87,6 +87,10 @@ pub enum MenuAction {
     /// Unmount every filesystem of the disk, then power it off.
     DriveEject,
     DriveProperties,
+    /// Files left pane, a saved system: browse it over ssh in this tab.
+    NetBrowse,
+    /// Files left pane, a saved system: mount it with sshfs under ~/Network, then open it.
+    NetMountOpen,
     // Window (title bar) actions.
     Minimize,
     Maximize,
@@ -108,6 +112,8 @@ impl MenuAction {
             MenuAction::DriveUnmount => "Unmount".into(),
             MenuAction::DriveEject => "Eject (safe to unplug)".into(),
             MenuAction::DriveProperties => "Properties".into(),
+            MenuAction::NetBrowse => "Browse over ssh".into(),
+            MenuAction::NetMountOpen => "Mount (sshfs) and open".into(),
             MenuAction::Open => "Open".into(),
             MenuAction::OpenWith => "Open with\u{2026}".into(),
             MenuAction::OpenWithApp(cmd) if cmd == "@image" => "Image viewer".into(),

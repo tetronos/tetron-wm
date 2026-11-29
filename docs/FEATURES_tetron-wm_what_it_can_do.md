@@ -46,7 +46,7 @@ Keys below are leader sequences: press `Ctrl+Space`, release, then the key. The 
 - **Open with.** A file-type to app map (Settings → Default Apps) decides what opens each file: images in the built-in viewer, text and code in your `$EDITOR`.
 - **Desktop icons.** Clickable icons on the wallpaper, from your `~/Desktop` folder plus pinned shortcuts. They refresh within a couple of seconds when the folder changes, and drag to rearrange.
 - **Image viewing.** Real raster images in windows on terminals that speak the Kitty graphics protocol (Kitty, Ghostty, WezTerm), with a cell fallback elsewhere.
-- **Remote files.** Each saved system gets a "Files on name" entry. Browse its disk over ssh and copy between machines with Ctrl+C in one window and Ctrl+V in another.
+- **Remote files.** Saved systems are listed under **Network** in the Files left pane, and each gets a "Files on name" entry (Remote access > Remote files) that opens Files on it. A click browses the system over ssh in the current tab, in the background, so an offline system never freezes the desktop. Right-click for **Mount (sshfs) and open**: the system appears under `~/Network/<name>` and local apps open its files; Unmount from the same menu. Copy between machines with Ctrl+C in one window or tab and Ctrl+V in another.
 
 ## Look and feel
 

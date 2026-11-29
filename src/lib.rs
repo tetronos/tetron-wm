@@ -60,6 +60,7 @@ pub mod imageview;
 pub mod openwith;
 pub mod fileops;
 pub mod filemanager;
+pub mod netmount;
 pub mod desktop;
 pub mod mouse;
 pub mod gpm;

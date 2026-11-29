@@ -6,6 +6,58 @@ use crate::geometry::{Point, Rect};
 use crate::openwith::{resolve, OpenAction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
+
+/// A remote backend shared with the worker threads that run its ssh calls.
+pub type NetFs = Arc<dyn FsOps + Send + Sync>;
+
+/// A saved system in the left pane's Network section.
+#[derive(Clone)]
+pub struct NetSystem {
+    pub name: String,
+    /// `user@host` (or bare host).
+    pub target: String,
+    pub port: Option<u16>,
+    pub fs: NetFs,
+}
+
+impl NetSystem {
+    /// A system browsed with ssh commands ([`crate::fileops::SshFs`]).
+    pub fn ssh(name: String, target: String, port: Option<u16>) -> Self {
+        let fs: NetFs = Arc::new(crate::fileops::SshFs::new(target.clone(), port));
+        NetSystem { name, target, port, fs }
+    }
+
+    /// Where Mount puts it: `~/Network/<name>`.
+    pub fn mount_dir(&self) -> PathBuf {
+        crate::netmount::mount_dir(&self.name)
+    }
+}
+
+impl std::fmt::Debug for NetSystem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "NetSystem({} {} {:?})", self.name, self.target, self.port)
+    }
+}
+
+/// A finished remote listing, sent back from its thread.
+struct Loaded {
+    dir: PathBuf,
+    /// The listing started at the remote home (the tab's folder was unknown).
+    home: bool,
+    result: Result<Vec<Entry>, String>,
+    /// The parent folder's listing, for the Columns view.
+    parent: Option<Vec<Entry>>,
+}
+
+/// A finished Network job (a remote file operation, a mount or an unmount).
+enum NetDone {
+    /// A file operation on the active remote tab: the status line text.
+    Op(Result<String, String>),
+    Mounted { name: String, open: bool, result: Result<PathBuf, String> },
+    Unmounted { name: String, result: Result<(), String> },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewMode {
@@ -57,6 +109,8 @@ pub enum Overlay {
     DriveInfo { dev: String },
     /// The passphrase of a locked encrypted drive (shown masked).
     Passphrase { dev: String, text: String },
+    /// The menu of a system in the left pane's Network section (by name).
+    NetMenu { name: String, menu: crate::contextmenu::ContextMenu },
 }
 
 /// What a drive action in the background does.
@@ -81,12 +135,16 @@ enum PaneRow {
     Place(usize),
     Header,
     Drive(usize),
+    NetHeader,
+    Net(usize),
 }
 
 #[derive(Clone, Debug)]
 struct Clipboard {
     paths: Vec<PathBuf>,
     cut: bool,
+    /// The system the paths are on.
+    system: String,
 }
 
 /// Per-folder state for one open tab.
@@ -104,6 +162,12 @@ struct Tab {
     thumbs: std::collections::HashMap<usize, u64>,
     /// Whether the right-hand preview pane is open.
     preview: bool,
+    /// The system this tab browses over ssh (`None`: this machine).
+    remote: Option<NetSystem>,
+    /// The remote listing running in the background.
+    loading: Option<Receiver<Loaded>>,
+    /// The parent listing of a remote tab (Columns view), loaded with it.
+    parent_entries: Vec<Entry>,
 }
 
 impl Tab {
@@ -120,6 +184,9 @@ impl Tab {
             scroll: 0,
             thumbs: std::collections::HashMap::new(),
             preview: false,
+            remote: None,
+            loading: None,
+            parent_entries: Vec::new(),
         }
     }
 }
@@ -157,6 +224,13 @@ pub struct FileManager<F: FsOps = StdFs> {
     /// (places first, then drives).
     pane_focus: bool,
     pane_cursor: usize,
+    /// The left pane's Network section (saved systems; empty hides it).
+    systems: Vec<NetSystem>,
+    /// sshfs mount points, re-read at most once a second.
+    net_mounts: Vec<PathBuf>,
+    net_checked: Option<std::time::Instant>,
+    /// The Network job running in the background: its system and result channel.
+    net_job: Option<(String, Receiver<NetDone>)>,
 }
 
 /// A cached preview: path, size, mtime, line budget, body.
@@ -180,11 +254,6 @@ impl FileManager<DynFs> {
         Self::with_fs(Box::new(StdFs), cwd, handlers)
     }
 
-    /// A boxed-backend file manager browsing `target` over ssh, rooted at `cwd`
-    /// (normally the remote home from [`crate::fileops::SshFs::remote_home`]).
-    pub fn new_remote(target: String, port: Option<u16>, cwd: PathBuf, handlers: BTreeMap<String, String>) -> Self {
-        Self::with_fs(Box::new(crate::fileops::SshFs::new(target, port)), cwd, handlers)
-    }
 }
 
 impl<F: FsOps> FileManager<F> {
@@ -208,6 +277,10 @@ impl<F: FsOps> FileManager<F> {
             drive_job: None,
             pane_focus: false,
             pane_cursor: 0,
+            systems: Vec::new(),
+            net_mounts: Vec::new(),
+            net_checked: None,
+            net_job: None,
         };
         me.reload();
         me
@@ -215,6 +288,34 @@ impl<F: FsOps> FileManager<F> {
 
     fn tab(&self) -> &Tab { &self.tabs[self.active] }
     fn tab_mut(&mut self) -> &mut Tab { &mut self.tabs[self.active] }
+
+    /// The active tab's backend: its remote system, else this machine.
+    fn fs(&self) -> &dyn FsOps {
+        match &self.tab().remote {
+            Some(r) => &*r.fs,
+            None => &self.fs,
+        }
+    }
+
+    /// The system the active tab browses over ssh (`None`: this machine).
+    pub fn remote_name(&self) -> Option<&str> {
+        self.tab().remote.as_ref().map(|r| r.name.as_str())
+    }
+
+    /// The ssh target and port of the active tab (`None`: this machine).
+    pub fn remote_target(&self) -> Option<(String, Option<u16>)> {
+        self.tab().remote.as_ref().map(|r| (r.target.clone(), r.port))
+    }
+
+    /// A remote listing of the active tab is still running.
+    pub fn loading(&self) -> bool {
+        self.tab().loading.is_some()
+    }
+
+    /// A remote listing (any tab) or a Network job is still running.
+    pub fn net_busy(&self) -> bool {
+        self.net_job.is_some() || self.tabs.iter().any(|t| t.loading.is_some())
+    }
 
     pub fn cwd(&self) -> &Path { &self.tab().cwd }
     pub fn entries(&self) -> &[Entry] { &self.tab().entries }
@@ -239,10 +340,17 @@ impl<F: FsOps> FileManager<F> {
     /// Open a new tab rooted at the active tab's current folder and focus it.
     pub fn new_tab(&mut self) {
         let cwd = self.tab().cwd.clone();
+        let remote = self.tab().remote.clone();
         let mut t = Tab::new(cwd);
-        t.entries = self.fs.list(&t.cwd, t.show_hidden).unwrap_or_default();
+        if remote.is_none() {
+            t.entries = self.fs.list(&t.cwd, t.show_hidden).unwrap_or_default();
+        }
+        t.remote = remote;
         self.tabs.push(t);
         self.active = self.tabs.len() - 1;
+        if self.tab().remote.is_some() {
+            self.reload();
+        }
     }
 
     /// Close the active tab (no-op when only one remains).
@@ -262,6 +370,10 @@ impl<F: FsOps> FileManager<F> {
 
     /// Re-list the current directory, clamping cursor/selection.
     pub fn reload(&mut self) {
+        if self.tab().remote.is_some() {
+            self.start_remote_list(false, true);
+            return;
+        }
         let (cwd, show) = { let t = self.tab(); (t.cwd.clone(), t.show_hidden) };
         let listed = self.fs.list(&cwd, show);
         match listed {
@@ -296,6 +408,10 @@ impl<F: FsOps> FileManager<F> {
             ViewMode::Columns => ViewMode::Icon,
         };
         self.tab_mut().view = next;
+        // A remote tab loads its parent folder with the listing.
+        if next == ViewMode::Columns && self.tab().remote.is_some() {
+            self.start_remote_list(false, false);
+        }
     }
 
     pub fn preview_open(&self) -> bool { self.tab().preview }
@@ -311,7 +427,8 @@ impl<F: FsOps> FileManager<F> {
         let t = self.tab();
         let Some(e) = t.entries.get(t.cursor) else { return vec![]; };
         use crate::openwith::Role::*;
-        if matches!(e.role, Text | Code | Pdf) {
+        // A remote file is not on this disk: no content preview.
+        if matches!(e.role, Text | Code | Pdf) && t.remote.is_none() {
             if let Some((p, size, modified, m, lines)) = self.preview_cache.borrow().as_deref() {
                 if *p == e.path && *size == e.size && *modified == e.modified && *m == max {
                     return lines.clone();
@@ -337,6 +454,9 @@ impl<F: FsOps> FileManager<F> {
 
     /// Image entries (index, path) in the current view that should have a thumbnail.
     pub fn thumbnail_requests(&self) -> Vec<(usize, std::path::PathBuf)> {
+        if self.tab().remote.is_some() {
+            return Vec::new();
+        }
         self.tab()
             .entries
             .iter()
@@ -523,6 +643,12 @@ impl<F: FsOps> FileManager<F> {
         let Some(entry) = self.tab().entries.get(cursor) else { return; };
         let path = entry.path.clone();
         let is_dir = entry.is_dir;
+        if !is_dir {
+            if let Some(r) = &self.tab().remote {
+                self.status = format!("On {}: right-click it under Network, Mount and open, to open files with local apps", r.name);
+                return;
+            }
+        }
         match resolve(&path, is_dir, &self.handlers) {
             OpenAction::Navigate => self.navigate_to(path),
             OpenAction::Builtin("@image") => {
@@ -546,7 +672,10 @@ impl<F: FsOps> FileManager<F> {
     pub fn go_parent(&mut self) {
         if self.dialog_open() { return; }
         if let Some(parent) = self.tab().cwd.parent() {
-            self.navigate_to(parent.to_path_buf());
+            // A remote tab still finding its home shows "~", which has no parent.
+            if !parent.as_os_str().is_empty() {
+                self.navigate_to(parent.to_path_buf());
+            }
         }
     }
 
@@ -590,9 +719,16 @@ impl<F: FsOps> FileManager<F> {
     /// anchored at its tile/row so it appears right where the entry is.
     pub fn begin_context(&mut self) {
         if self.pane_focus {
-            if let Some(PaneRow::Drive(j)) = self.pane_selected() {
-                let at = self.drive_anchor(j);
-                self.begin_drive_menu(j, at);
+            match self.pane_selected() {
+                Some(PaneRow::Drive(j)) => {
+                    let at = self.drive_anchor(j);
+                    self.begin_drive_menu(j, at);
+                }
+                Some(PaneRow::Net(k)) => {
+                    let at = self.row_anchor(PaneRow::Net(k));
+                    self.begin_net_menu(k, at);
+                }
+                _ => {}
             }
             return;
         }
@@ -623,7 +759,7 @@ impl<F: FsOps> FileManager<F> {
         let items = crate::contextmenu::actions_for(
             crate::contextmenu::Surface::Files,
             crate::contextmenu::Target::Background,
-            if self.fs.is_local() { can } else { can.remote() },
+            if self.fs().is_local() { can } else { can.remote() },
         );
         // An index past the entries marks the background: no entry is the target.
         let idx = self.tab().entries.len();
@@ -642,7 +778,7 @@ impl<F: FsOps> FileManager<F> {
         let items = crate::contextmenu::actions_for(
             crate::contextmenu::Surface::Files,
             crate::contextmenu::Target::Entry { is_dir, pinned: false, role },
-            if self.fs.is_local() { can } else { can.remote() },
+            if self.fs().is_local() { can } else { can.remote() },
         );
         self.overlay = Some(Overlay::Context { idx, menu: crate::contextmenu::ContextMenu::new(at, items) });
     }
@@ -667,12 +803,12 @@ impl<F: FsOps> FileManager<F> {
 
     /// Whether the context menu overlay is open.
     pub fn context_menu_open(&self) -> bool {
-        matches!(self.overlay, Some(Overlay::Context { .. }) | Some(Overlay::DriveMenu { .. }))
+        matches!(self.overlay, Some(Overlay::Context { .. }) | Some(Overlay::DriveMenu { .. }) | Some(Overlay::NetMenu { .. }))
     }
 
     fn menu_mut(&mut self) -> Option<&mut crate::contextmenu::ContextMenu> {
         match &mut self.overlay {
-            Some(Overlay::Context { menu, .. }) | Some(Overlay::DriveMenu { menu, .. }) => Some(menu),
+            Some(Overlay::Context { menu, .. }) | Some(Overlay::DriveMenu { menu, .. }) | Some(Overlay::NetMenu { menu, .. }) => Some(menu),
             _ => None,
         }
     }
@@ -711,6 +847,11 @@ impl<F: FsOps> FileManager<F> {
                     self.run_drive_action(&dev, action);
                 }
             }
+            Some(Overlay::NetMenu { name, menu }) => {
+                if let Some(action) = menu.selected().cloned() {
+                    self.run_net_action(&name, action);
+                }
+            }
             other => self.overlay = other,
         }
     }
@@ -732,6 +873,12 @@ impl<F: FsOps> FileManager<F> {
             Some(Overlay::DriveMenu { dev, menu }) => {
                 if let Some(action) = menu.item_at(p, bounds).cloned() {
                     self.run_drive_action(&dev, action);
+                }
+                true
+            }
+            Some(Overlay::NetMenu { name, menu }) => {
+                if let Some(action) = menu.item_at(p, bounds).cloned() {
+                    self.run_net_action(&name, action);
                 }
                 true
             }
@@ -808,7 +955,7 @@ impl<F: FsOps> FileManager<F> {
             A::Unpin | A::CleanUp => {}
             A::Minimize | A::Maximize | A::MoveWindow | A::RenameWindow | A::CloseWindow
             | A::DictationShow | A::DictationToggle | A::DictationMode | A::DictationSettings
-            | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties => {}
+            | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties | A::NetBrowse | A::NetMountOpen => {}
         }
     }
 
@@ -837,6 +984,10 @@ impl<F: FsOps> FileManager<F> {
         match self.overlay.take() {
             Some(Overlay::NewFolder { name }) if !name.trim().is_empty() => {
                 let cwd = self.tab().cwd.clone();
+                let (c, n) = (cwd.clone(), name.trim().to_string());
+                if self.net_op(None, move |fs| fs.mkdir(&c, &n).map(|_| String::new()).map_err(|e| format!("New folder failed: {e}"))) {
+                    return;
+                }
                 if let Err(e) = self.fs.mkdir(&cwd, name.trim()) {
                     self.status = format!("New folder failed: {e}");
                 }
@@ -845,6 +996,10 @@ impl<F: FsOps> FileManager<F> {
             Some(Overlay::Rename { idx, name }) if !name.trim().is_empty() => {
                 let path = self.tab().entries.get(idx).map(|e| e.path.clone());
                 if let Some(path) = path {
+                    let (p, n) = (path.clone(), name.trim().to_string());
+                    if self.net_op(None, move |fs| fs.rename(&p, &n).map(|_| String::new()).map_err(|e| format!("Rename failed: {e}"))) {
+                        return;
+                    }
                     if let Err(e) = self.fs.rename(&path, name.trim()) {
                         self.status = format!("Rename failed: {e}");
                     }
@@ -879,10 +1034,9 @@ impl<F: FsOps> FileManager<F> {
         let paths = self.selected_paths();
         if paths.is_empty() { return; }
         let n = paths.len();
-        if self.fs.is_local() {
-            crate::fileops::clip_set(paths, cut);
-        } else {
-            self.clipboard = Some(Clipboard { paths, cut });
+        match self.remote_name() {
+            None => crate::fileops::clip_set(paths, cut),
+            Some(sys) => self.clipboard = Some(Clipboard { paths, cut, system: sys.to_string() }),
         }
         let what = if n == 1 { "1 item".to_string() } else { format!("{n} items") };
         self.status = format!("{} {what}; Paste with Ctrl+V or the right-click menu", if cut { "Cut" } else { "Copied" });
@@ -896,16 +1050,23 @@ impl<F: FsOps> FileManager<F> {
 
     /// Paste into `dir`. Name clashes get " copy", " copy 2", …
     pub fn paste_to(&mut self, dir: &Path) {
-        let (done, err) = if self.fs.is_local() {
-            crate::fileops::paste_clip_into(dir)
-        } else {
+        if let Some(sys) = self.remote_name().map(str::to_string) {
             let Some(cb) = self.clipboard.clone() else { return; };
-            let fs: &dyn crate::fileops::FsOps = &self.fs;
-            let clip = crate::fileops::FileClip { paths: cb.paths, cut: cb.cut };
-            let r = crate::fileops::paste_into(fs, &clip, dir);
+            if cb.system != sys {
+                self.status = format!("The copied items are on {}; copy them again here", cb.system);
+                return;
+            }
             if cb.cut { self.clipboard = None; }
-            r
-        };
+            let clip = crate::fileops::FileClip { paths: cb.paths, cut: cb.cut };
+            let dir = dir.to_path_buf();
+            self.net_op(Some(format!("Pasting on {sys}\u{2026}")), move |fs| match crate::fileops::paste_into(fs, &clip, &dir) {
+                (_, Some(e)) => Err(format!("Paste failed: {e}")),
+                (0, None) => Ok(String::new()),
+                (done, None) => Ok(format!("Pasted {}", if done == 1 { "1 item".to_string() } else { format!("{done} items") })),
+            });
+            return;
+        }
+        let (done, err) = crate::fileops::paste_clip_into(dir);
         self.status = match err {
             Some(e) => format!("Paste failed: {e}"),
             None if done == 0 => String::new(),
@@ -968,7 +1129,17 @@ impl<F: FsOps> FileManager<F> {
             self.reload();
             return;
         }
-        for src in self.selected_paths() {
+        let paths = self.selected_paths();
+        let remote = paths.clone();
+        if self.net_op(Some("Moving to the Trash\u{2026}".into()), move |fs| {
+            for src in &remote {
+                fs.trash(src).map_err(|e| format!("Trash failed: {e}"))?;
+            }
+            Ok(String::new())
+        }) {
+            return;
+        }
+        for src in paths {
             if let Err(e) = self.fs.trash(&src) { self.status = format!("Trash failed: {e}"); }
         }
         self.reload();
@@ -1127,6 +1298,8 @@ pub enum Target {
     Sidebar(usize),
     /// A drive in the left pane (index into [`FileManager::drives`]).
     Drive(usize),
+    /// A system in the left pane's Network section (index into its systems).
+    Net(usize),
     Back,
     Forward,
     Up,
@@ -1181,7 +1354,10 @@ impl<F: FsOps> FileManager<F> {
 
         // Toolbar: back/forward/up + breadcrumb + view toggle.
         buf.write_str(0, TOOLBAR_Y, "\u{25C2} \u{25B8} \u{25B2}", pal_accent(), pal_bg()); // ◂ ▸ ▲
-        let crumb = t.cwd.to_string_lossy().to_string();
+        let crumb = match &t.remote {
+            Some(r) => format!("{}:{}", r.name, t.cwd.to_string_lossy()),
+            None => t.cwd.to_string_lossy().to_string(),
+        };
         buf.write_str(8, TOOLBAR_Y, &crumb, pal_fg(), pal_bg());
         let toggle = match t.view {
             ViewMode::Icon => "[grid]",
@@ -1203,7 +1379,10 @@ impl<F: FsOps> FileManager<F> {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| "/".to_string());
-                let label = format!(" {name} ");
+                let label = match &tb.remote {
+                    Some(r) => format!(" {}:{name} ", r.name),
+                    None => format!(" {name} "),
+                };
                 let active = i == self.active;
                 let (fg, bg) = if active { (pal_accent(), pal_sel()) } else { (pal_dim(), pal_bg()) };
                 buf.write_str(x, TOOLBAR_Y + 1, &label, fg, bg);
@@ -1332,7 +1511,9 @@ impl<F: FsOps> FileManager<F> {
 
         // Left: parent directory listing, the current folder highlighted.
         if let Some(parent) = t.cwd.parent() {
-            if let Ok(es) = self.fs.list(parent, t.show_hidden) {
+            // A remote tab shows the parent listing loaded with it (no ssh per frame).
+            let listed = if t.remote.is_some() { Ok(t.parent_entries.clone()) } else { self.fs.list(parent, t.show_hidden) };
+            if let Ok(es) = listed {
                 for (i, e) in es.iter().enumerate() {
                     let y = top + i as i32;
                     if y >= h - 1 { break; }
@@ -1391,6 +1572,7 @@ impl<F: FsOps> FileManager<F> {
             return match self.pane_rows().into_iter().find(|(dy, _)| top + dy == p.y).map(|(_, r)| r) {
                 Some(PaneRow::Place(i)) => Some(Target::Sidebar(i)),
                 Some(PaneRow::Drive(j)) => Some(Target::Drive(j)),
+                Some(PaneRow::Net(k)) => Some(Target::Net(k)),
                 _ => None,
             };
         }
@@ -1444,9 +1626,14 @@ impl<F: FsOps> FileManager<F> {
             Some(Target::ToggleHidden) => { self.toggle_hidden(); true }
             Some(Target::Sidebar(i)) => {
                 self.pane_cursor = i;
-                if let Some((_, path)) = self.sidebar().get(i) {
-                    if path.is_dir() { self.navigate_to(path.clone()); }
+                if let Some((_, path)) = self.sidebar().get(i).cloned() {
+                    if path.is_dir() { self.open_local(path); }
                 }
+                true
+            }
+            Some(Target::Net(k)) => {
+                self.pane_cursor = self.sidebar().len() + self.drives.len() + k;
+                self.activate_net(k);
                 true
             }
             Some(Target::Drive(j)) => {
@@ -1498,7 +1685,7 @@ impl<F: FsOps> FileManager<F> {
             Overlay::Error { message } => {
                 self.draw_box(buf, w, h, "Error", std::slice::from_ref(message));
             }
-            Overlay::DriveMenu { menu, .. } => {
+            Overlay::DriveMenu { menu, .. } | Overlay::NetMenu { menu, .. } => {
                 menu.render(buf, crate::geometry::Rect::new(0, 0, w, h));
             }
             Overlay::DriveInfo { dev } => {
@@ -1515,7 +1702,11 @@ impl<F: FsOps> FileManager<F> {
             Overlay::GetInfo { idx } => {
                 let Some(e) = self.tab().entries.get(*idx) else { return; };
                 let mut lines = vec![format!("Name: {}", e.name)];
-                if let Ok(info) = crate::fileops::info(&e.path) {
+                if let Some(r) = &self.tab().remote {
+                    lines.push(format!("Path: {}:{}", r.name, e.path.display()));
+                    lines.push(format!("Size: {} bytes", e.size));
+                    lines.push(format!("Kind: {}", if e.is_dir { "Folder" } else { e.role.label() }));
+                } else if let Ok(info) = crate::fileops::info(&e.path) {
                     lines.push(format!("Path: {}", info.path.display()));
                     lines.push(format!("Size: {} bytes", info.size));
                     let kind = if info.is_dir { "Folder" } else { e.role.label() };
@@ -1596,7 +1787,7 @@ impl<F: FsOps> FileManager<F> {
 
     /// Width of the left pane: wider when it lists drives.
     pub fn sidebar_w(&self) -> i32 {
-        if self.drives.is_empty() { SIDEBAR_W } else { SIDEBAR_W_DRIVES }
+        if self.drives.is_empty() && self.systems.is_empty() { SIDEBAR_W } else { SIDEBAR_W_DRIVES }
     }
 
     pub fn pane_focused(&self) -> bool { self.pane_focus }
@@ -1609,8 +1800,8 @@ impl<F: FsOps> FileManager<F> {
         self.pane_focus = !self.pane_focus;
     }
 
-    /// Selectable rows: the places, then the drives.
-    fn pane_len(&self) -> usize { self.sidebar().len() + self.drives.len() }
+    /// Selectable rows: the places, the drives, then the systems.
+    fn pane_len(&self) -> usize { self.sidebar().len() + self.drives.len() + self.systems.len() }
 
     /// Every row of the pane with its offset below the listing top.
     fn pane_rows(&self) -> Vec<(i32, PaneRow)> {
@@ -1619,6 +1810,11 @@ impl<F: FsOps> FileManager<F> {
         if !self.drives.is_empty() {
             v.push((n as i32 + 1, PaneRow::Header));
             v.extend((0..self.drives.len()).map(|j| ((n + 2 + j) as i32, PaneRow::Drive(j))));
+        }
+        if !self.systems.is_empty() {
+            let y = v.last().map_or(0, |(dy, _)| *dy) + 2;
+            v.push((y, PaneRow::NetHeader));
+            v.extend((0..self.systems.len()).map(|k| (y + 1 + k as i32, PaneRow::Net(k))));
         }
         v
     }
@@ -1629,6 +1825,8 @@ impl<F: FsOps> FileManager<F> {
             Some(PaneRow::Place(self.pane_cursor))
         } else if self.pane_cursor - n < self.drives.len() {
             Some(PaneRow::Drive(self.pane_cursor - n))
+        } else if self.pane_cursor - n - self.drives.len() < self.systems.len() {
+            Some(PaneRow::Net(self.pane_cursor - n - self.drives.len()))
         } else {
             None
         }
@@ -1647,12 +1845,13 @@ impl<F: FsOps> FileManager<F> {
             Some(PaneRow::Place(i)) => {
                 if let Some((_, path)) = self.sidebar().get(i).cloned() {
                     if path.is_dir() {
-                        self.navigate_to(path);
+                        self.open_local(path);
                         self.pane_focus = false;
                     }
                 }
             }
             Some(PaneRow::Drive(j)) => self.activate_drive(j),
+            Some(PaneRow::Net(k)) => self.activate_net(k),
             _ => {}
         }
     }
@@ -1662,7 +1861,7 @@ impl<F: FsOps> FileManager<F> {
         let Some(d) = self.drives.get(j) else { return };
         match d.mountpoint.clone() {
             Some(mp) if mp.is_dir() => {
-                self.navigate_to(mp);
+                self.open_local(mp);
                 self.pane_focus = false;
             }
             _ => {
@@ -1674,7 +1873,12 @@ impl<F: FsOps> FileManager<F> {
 
     /// The content-local point under drive row `j`, for a keyboard-opened menu.
     fn drive_anchor(&self, j: usize) -> Point {
-        let dy = self.pane_rows().into_iter().find(|(_, r)| *r == PaneRow::Drive(j)).map_or(0, |(dy, _)| dy);
+        self.row_anchor(PaneRow::Drive(j))
+    }
+
+    /// The content-local point under pane row `row`, for a keyboard-opened menu.
+    fn row_anchor(&self, row: PaneRow) -> Point {
+        let dy = self.pane_rows().into_iter().find(|(_, r)| *r == row).map_or(0, |(dy, _)| dy);
         Point::new(1, self.content_top() + dy + 1)
     }
 
@@ -1706,7 +1910,7 @@ impl<F: FsOps> FileManager<F> {
         match action {
             A::Open => {
                 if let Some(mp) = d.mountpoint.filter(|m| m.is_dir()) {
-                    self.navigate_to(mp);
+                    self.open_local(mp);
                     self.pane_focus = false;
                 }
             }
@@ -1737,7 +1941,7 @@ impl<F: FsOps> FileManager<F> {
     fn leave(&mut self, at: &Path) {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         for i in 0..self.tabs.len() {
-            if self.tabs[i].cwd.starts_with(at) {
+            if self.tabs[i].remote.is_none() && self.tabs[i].cwd.starts_with(at) {
                 let show = self.tabs[i].show_hidden;
                 let t = &mut self.tabs[i];
                 t.cwd = home.clone();
@@ -1825,10 +2029,10 @@ impl<F: FsOps> FileManager<F> {
         match (done.job, done.result) {
             (DriveJob::Mount { open: true } | DriveJob::Unlock, Ok(Some(mp))) => {
                 if mp.is_dir() {
-                    self.navigate_to(mp.clone());
+                    self.open_local(mp.clone());
                     self.pane_focus = false;
                 }
-                // After navigate_to: its reload clears the status line.
+                // After open_local: its reload clears the status line.
                 self.status = format!("Mounted {t} at {}", mp.display());
             }
             (_, Ok(Some(mp))) => self.status = format!("Mounted {t} at {}", mp.display()),
@@ -1872,11 +2076,18 @@ impl<F: FsOps> FileManager<F> {
                     let d = &self.drives[j];
                     (self.drive_row(d, w), if d.mounted() { pal_fg() } else { pal_dim() })
                 }
+                PaneRow::NetHeader => ("Network".to_string(), pal_accent()),
+                PaneRow::Net(k) => {
+                    let sys = &self.systems[k];
+                    let here = self.remote_name() == Some(sys.name.as_str());
+                    (self.net_row(sys, w), if here || self.net_mounted(sys) { pal_fg() } else { pal_dim() })
+                }
             };
             let cursor = match row {
                 PaneRow::Place(i) => i,
                 PaneRow::Drive(j) => places.len() + j,
-                PaneRow::Header => usize::MAX,
+                PaneRow::Net(k) => places.len() + self.drives.len() + k,
+                PaneRow::Header | PaneRow::NetHeader => usize::MAX,
             };
             let text: String = text.chars().take(w).collect();
             if self.pane_focus && cursor == self.pane_cursor {
@@ -1885,6 +2096,344 @@ impl<F: FsOps> FileManager<F> {
                 buf.write_str(0, y, &text, fg, pal_bg());
             }
         }
+    }
+}
+
+impl<F: FsOps> FileManager<F> {
+    // ---- Network section: saved systems, over ssh or mounted with sshfs ----
+
+    /// The systems the Network section lists.
+    pub fn systems(&self) -> &[NetSystem] { &self.systems }
+
+    /// Replace the listed systems (the session's saved Systems, and tests).
+    /// Tabs on a system that is gone keep browsing it until they leave.
+    pub fn set_systems(&mut self, systems: Vec<NetSystem>) {
+        self.systems = systems;
+        let n = self.pane_len();
+        self.pane_cursor = self.pane_cursor.min(n.saturating_sub(1));
+    }
+
+    fn net_mounted(&self, sys: &NetSystem) -> bool {
+        let d = sys.mount_dir();
+        self.net_mounts.contains(&d)
+    }
+
+    /// Set the sshfs mount points (the poll below, and tests).
+    pub fn set_net_mounts(&mut self, mounts: Vec<PathBuf>) {
+        self.net_mounts = mounts;
+    }
+
+    /// The text of system row: name, then a mark: busy, mounted, or browsed here.
+    fn net_row(&self, sys: &NetSystem, w: usize) -> String {
+        let busy = self.net_job.as_ref().is_some_and(|(n, _)| *n == sys.name);
+        let here = self.remote_name() == Some(sys.name.as_str());
+        let mark = if busy { '\u{2026}' } else if self.net_mounted(sys) { '\u{25B2}' } else if here { '\u{25C2}' } else { ' ' };
+        let nw = w.saturating_sub(3);
+        let name: String = sys.name.chars().take(nw).collect();
+        format!(" {name:<nw$} {mark}")
+    }
+
+    /// Point the active tab at `dir` on this machine, leaving a remote system.
+    fn open_local(&mut self, dir: PathBuf) {
+        if self.tab().remote.is_some() {
+            self.switch_backend(None, Some(dir));
+        } else {
+            self.navigate_to(dir);
+        }
+    }
+
+    /// Point the active tab at `remote` (`None`: this machine), at `dir`, or at
+    /// the remote home when `dir` is `None` (resolved in the background).
+    fn switch_backend(&mut self, remote: Option<NetSystem>, dir: Option<PathBuf>) {
+        let start = dir.clone().unwrap_or_else(|| PathBuf::from("~"));
+        let t = self.tab_mut();
+        t.remote = remote;
+        t.loading = None;
+        t.cwd = start.clone();
+        t.history = vec![start];
+        t.hpos = 0;
+        t.cursor = 0;
+        t.entries.clear();
+        t.parent_entries.clear();
+        if dir.is_none() {
+            self.start_remote_list(true, true);
+        } else {
+            self.reload();
+        }
+    }
+
+    /// Browse system `k` over ssh in the active tab, from its home folder.
+    pub fn browse_system(&mut self, k: usize) {
+        let Some(sys) = self.systems.get(k).cloned() else { return };
+        self.pane_focus = false;
+        if self.remote_name() == Some(sys.name.as_str()) {
+            return;
+        }
+        self.switch_backend(Some(sys), None);
+    }
+
+    /// Browse the system called `name` in the active tab. `false`: no such system.
+    pub fn open_system(&mut self, name: &str) -> bool {
+        match self.systems.iter().position(|s| s.name == name) {
+            Some(k) => {
+                self.browse_system(k);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Show the system called `name`: the tab already on it, else a new tab.
+    /// `false`: no such system.
+    pub fn open_system_tab(&mut self, name: &str) -> bool {
+        if !self.systems.iter().any(|s| s.name == name) {
+            return false;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.remote.as_ref().is_some_and(|r| r.name == name)) {
+            self.active = i;
+            return true;
+        }
+        self.new_tab();
+        self.open_system(name)
+    }
+
+    /// A click or Enter on system `k`: mounted opens the mount folder (local
+    /// apps open its files); otherwise it is browsed over ssh.
+    pub fn activate_net(&mut self, k: usize) {
+        let Some(sys) = self.systems.get(k).cloned() else { return };
+        if self.net_mounted(&sys) {
+            self.open_local(sys.mount_dir());
+            self.pane_focus = false;
+        } else {
+            self.browse_system(k);
+        }
+    }
+
+    /// The menu of system `k` at `at`.
+    pub fn begin_net_menu(&mut self, k: usize, at: Point) {
+        use crate::contextmenu::MenuAction as A;
+        let Some(sys) = self.systems.get(k) else { return };
+        self.pane_cursor = self.sidebar().len() + self.drives.len() + k;
+        let items = if self.net_mounted(sys) {
+            vec![A::Open, A::NetBrowse, A::DriveUnmount, A::CopyPath]
+        } else {
+            vec![A::NetBrowse, A::NetMountOpen]
+        };
+        self.overlay = Some(Overlay::NetMenu { name: sys.name.clone(), menu: crate::contextmenu::ContextMenu::new(at, items) });
+    }
+
+    fn run_net_action(&mut self, name: &str, action: crate::contextmenu::MenuAction) {
+        use crate::contextmenu::MenuAction as A;
+        let Some(k) = self.systems.iter().position(|s| s.name == name) else { return };
+        let sys = self.systems[k].clone();
+        match action {
+            A::Open => {
+                self.open_local(sys.mount_dir());
+                self.pane_focus = false;
+            }
+            A::NetBrowse => self.browse_system(k),
+            A::NetMountOpen => {
+                let (n, target, port, dir) = (sys.name.clone(), sys.target.clone(), sys.port, sys.mount_dir());
+                let status = format!("Mounting {} at {}\u{2026}", sys.name, dir.display());
+                self.start_net_job(&sys.name, status, move || NetDone::Mounted { name: n, open: true, result: crate::netmount::mount(&target, port, &dir) });
+            }
+            A::DriveUnmount => {
+                let dir = sys.mount_dir();
+                self.leave(&dir);
+                let n = sys.name.clone();
+                self.start_net_job(&sys.name, format!("Unmounting {}\u{2026}", sys.name), move || NetDone::Unmounted { name: n, result: crate::netmount::unmount(&dir) });
+            }
+            A::CopyPath => self.action = Some(FileManagerAction::CopyPath(sys.mount_dir())),
+            _ => {}
+        }
+    }
+
+    /// Run `job` on a thread; `poll` picks up the result. One at a time.
+    fn start_net_job(&mut self, name: &str, status: String, job: impl FnOnce() -> NetDone + Send + 'static) -> bool {
+        if let Some((busy, _)) = &self.net_job {
+            self.status = format!("Wait: {busy} is still busy");
+            return false;
+        }
+        self.status = status;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.net_job = Some((name.to_string(), rx));
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+        });
+        true
+    }
+
+    /// On a remote tab, run the file operation `op` on a thread and reload
+    /// when it is done; `false` on this machine (the caller does it here).
+    fn net_op(&mut self, status: Option<String>, op: impl FnOnce(&dyn FsOps) -> Result<String, String> + Send + 'static) -> bool {
+        let Some(sys) = self.tab().remote.clone() else { return false };
+        let fs = sys.fs.clone();
+        let status = status.unwrap_or_else(|| format!("Working on {}\u{2026}", sys.name));
+        self.start_net_job(&sys.name, status, move || NetDone::Op(op(&*fs)));
+        true
+    }
+
+    /// List the active (remote) tab's folder, or its remote home (`home`), on
+    /// a thread; `poll` picks up the result. `announce` shows "Loading…".
+    fn start_remote_list(&mut self, home: bool, announce: bool) {
+        let Some(sys) = self.tab().remote.clone() else { return };
+        let (dir, show, columns) = { let t = self.tab(); (t.cwd.clone(), t.show_hidden, t.view == ViewMode::Columns) };
+        if announce {
+            self.status = format!("Loading {}:{}\u{2026}", sys.name, if home { "~".into() } else { dir.display().to_string() });
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let t = self.tab_mut();
+            t.loading = Some(rx);
+            t.selection.clear();
+            t.thumbs.clear();
+        }
+        let fs = sys.fs.clone();
+        std::thread::spawn(move || {
+            let dir = if home {
+                match fs.home() {
+                    Some(h) => h,
+                    None => {
+                        let err = "can not connect (is the system online and its key installed?)".to_string();
+                        let _ = tx.send(Loaded { dir, home, result: Err(err), parent: None });
+                        return;
+                    }
+                }
+            } else {
+                dir
+            };
+            let result = fs.list(&dir, show).map_err(|e| e.to_string());
+            let parent = (columns && result.is_ok()).then(|| dir.parent().and_then(|p| fs.list(p, show).ok()).unwrap_or_default());
+            let _ = tx.send(Loaded { dir, home, result, parent });
+        });
+    }
+
+    /// Store a finished remote listing in tab `i`.
+    fn loaded(&mut self, i: usize, l: Loaded) {
+        let active = i == self.active;
+        let name = self.tabs[i].remote.as_ref().map_or(String::new(), |r| r.name.clone());
+        let t = &mut self.tabs[i];
+        t.loading = None;
+        if l.home {
+            if l.result.is_ok() {
+                t.cwd = l.dir.clone();
+                t.history = vec![l.dir.clone()];
+                t.hpos = 0;
+            }
+        } else if t.cwd != l.dir {
+            return;
+        }
+        t.parent_entries = l.parent.unwrap_or_default();
+        let msg = match l.result {
+            Ok(es) => {
+                t.entries = es;
+                None
+            }
+            Err(e) => {
+                t.entries.clear();
+                Some(format!("Cannot read {name}:{}: {e}", if l.home { "~".into() } else { l.dir.display().to_string() }))
+            }
+        };
+        t.cursor = t.cursor.min(t.entries.len().saturating_sub(1));
+        t.scroll = 0;
+        if active {
+            match msg {
+                Some(m) => self.status = m,
+                None if self.status.starts_with("Loading ") => self.status.clear(),
+                None => {}
+            }
+        }
+    }
+
+    fn net_done(&mut self, done: NetDone) {
+        match done {
+            NetDone::Op(r) => {
+                self.status = match r {
+                    Ok(m) => m,
+                    Err(e) => e,
+                };
+                if self.tab().remote.is_some() {
+                    self.start_remote_list(false, self.status.is_empty());
+                }
+            }
+            NetDone::Mounted { name, open, result } => {
+                self.net_mounts = crate::netmount::sshfs_mounts();
+                match result {
+                    Ok(dir) => {
+                        if open && dir.is_dir() {
+                            self.open_local(dir.clone());
+                            self.pane_focus = false;
+                        }
+                        self.status = format!("Mounted {name} at {}", dir.display());
+                    }
+                    Err(e) => {
+                        self.status.clear();
+                        self.overlay = Some(Overlay::Error { message: format!("Can not mount {name}: {e}") });
+                    }
+                }
+            }
+            NetDone::Unmounted { name, result } => {
+                self.net_mounts = crate::netmount::sshfs_mounts();
+                match result {
+                    Ok(()) => self.status = format!("Unmounted {name}"),
+                    Err(e) => {
+                        self.status.clear();
+                        self.overlay = Some(Overlay::Error { message: format!("Can not unmount {name}: {e}") });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Called every tick by the session: finished remote listings and Network
+    /// jobs, the sshfs mounts (at most once a second), and the drives.
+    /// Returns true when something changed.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        for i in 0..self.tabs.len() {
+            let got = match &self.tabs[i].loading {
+                Some(rx) => match rx.try_recv() {
+                    Ok(l) => Some(Some(l)),
+                    Err(TryRecvError::Disconnected) => Some(None),
+                    Err(TryRecvError::Empty) => None,
+                },
+                None => None,
+            };
+            match got {
+                Some(Some(l)) => {
+                    self.loaded(i, l);
+                    changed = true;
+                }
+                Some(None) => {
+                    self.tabs[i].loading = None;
+                    changed = true;
+                }
+                None => {}
+            }
+        }
+        if let Some((_, rx)) = &self.net_job {
+            match rx.try_recv() {
+                Ok(done) => {
+                    self.net_job = None;
+                    self.net_done(done);
+                    changed = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.net_job = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if !self.systems.is_empty() && !self.net_checked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            self.net_checked = Some(std::time::Instant::now());
+            let now = crate::netmount::sshfs_mounts();
+            if now != self.net_mounts {
+                self.net_mounts = now;
+                changed = true;
+            }
+        }
+        self.poll_drives() || changed
     }
 }
 

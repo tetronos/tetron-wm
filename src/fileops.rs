@@ -40,6 +40,11 @@ pub trait FsOps {
     fn is_local(&self) -> bool {
         true
     }
+    /// The starting folder: the local home, or the remote one over ssh
+    /// (`None` when the remote can not be reached).
+    fn home(&self) -> Option<PathBuf> {
+        dirs::home_dir()
+    }
 }
 
 /// The production filesystem implementation.
@@ -391,11 +396,18 @@ impl FsOps for Box<dyn FsOps + Send> {
     fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
         (**self).set_mode(path, mode)
     }
+    fn is_local(&self) -> bool {
+        (**self).is_local()
+    }
+    fn home(&self) -> Option<PathBuf> {
+        (**self).home()
+    }
 }
 
 /// `FsOps` on a remote machine, via non-interactive ssh commands (`BatchMode`,
 /// so a system without key auth fails fast instead of hanging on a prompt).
 /// Every call is timeout-guarded by [`crate::system::run_capped`].
+#[derive(Clone, Debug)]
 pub struct SshFs {
     /// `user@host` (or bare host).
     pub target: String,
@@ -408,14 +420,8 @@ impl SshFs {
     }
 
     /// Run `cmd` through `sh -c` on the remote; `None` on failure/timeout.
-    ///
-    /// NOTE: these calls currently run synchronously on the daemon's render
-    /// loop (via `FileManager` inside `core.apply`), so an unreachable remote
-    /// briefly freezes the desktop — bounded by `ConnectTimeout` (3s) plus the
-    /// per-op `secs` budget. The frequent navigation ops (list/home) use short
-    /// budgets to keep that hitch small; copy/move keep a generous budget for
-    /// large transfers. The proper fix is to move remote FsOps off the render
-    /// loop (like the scp paste already is) — tracked as a follow-up.
+    /// Blocks up to `ConnectTimeout` (3s) plus `secs`: the Files widget calls
+    /// these on a worker thread, never on the render loop.
     fn ssh(&self, cmd: &str, secs: u64) -> Option<String> {
         let port = self.port.map(|p| p.to_string());
         let mut args: Vec<&str> = vec!["-o", "BatchMode=yes", "-o", "ConnectTimeout=3"];
@@ -451,6 +457,10 @@ impl SshFs {
 impl FsOps for SshFs {
     fn is_local(&self) -> bool {
         false
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        self.remote_home()
     }
 
     fn list(&self, dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
