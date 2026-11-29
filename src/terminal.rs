@@ -28,10 +28,7 @@ impl Caps {
         let ct = std::env::var("COLORTERM").unwrap_or_default();
         let term_program = std::env::var("TERM_PROGRAM").unwrap_or_default();
         let term = std::env::var("TERM").unwrap_or_default();
-        let known = matches!(term_program.as_str(), "kitty" | "WezTerm" | "ghostty")
-            || term.contains("ghostty")
-            || term.contains("kitty")
-            || term.contains("wezterm");
+        let known = known_graphics_terminal(&term_program, &term);
         // Manual override: `TETRON_WM_GRAPHICS=1` forces graphics on when detection
         // can't see the terminal (e.g. SSH with TERM stripped to xterm-256color).
         let force = std::env::var("TETRON_WM_GRAPHICS").map(|v| v != "0").unwrap_or(false);
@@ -65,6 +62,14 @@ impl Caps {
         };
         ClientCaps { colors: self.depth, vt: self.vt, kitty_graphics: self.kitty_graphics, packed_cells: false, fb_console: fb_console(), vt_console, fb_device: hw.fb, drm_device: hw.drm, fullscreen_waiter: waiter, colors_forced: colors_forced() }
     }
+}
+
+/// Whether `TERM_PROGRAM` or `TERM` names a terminal with Kitty graphics,
+/// SGR 1016 pixel mouse and truecolor: kitty, WezTerm, Ghostty, and VTium (the
+/// DRM console, `TERM_PROGRAM=vtium`, `TERM=xterm-vtium`).
+pub fn known_graphics_terminal(term_program: &str, term: &str) -> bool {
+    matches!(term_program, "kitty" | "WezTerm" | "ghostty" | "vtium")
+        || ["ghostty", "kitty", "wezterm", "vtium"].iter().any(|t| term.contains(t))
 }
 
 /// Whether `TETRON_WM_COLORS` names a depth (it then wins over the setting).
@@ -601,6 +606,17 @@ impl Drop for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_graphics_terminals_include_vtium() {
+        assert!(known_graphics_terminal("vtium", "xterm-vtium"));
+        assert!(known_graphics_terminal("", "xterm-vtium"), "TERM alone (ssh strips TERM_PROGRAM)");
+        assert!(known_graphics_terminal("ghostty", "xterm-256color"));
+        assert!(known_graphics_terminal("", "xterm-kitty"));
+        assert!(!known_graphics_terminal("", "xterm-256color"), "kmscon, GNOME Terminal");
+        assert!(!known_graphics_terminal("tmux", "tmux-256color"));
+        assert!(!known_graphics_terminal("", "linux"));
+    }
 
     #[test]
     fn truecolor_env_override_wins_and_parses() {
