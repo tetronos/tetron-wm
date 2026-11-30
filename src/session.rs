@@ -2038,7 +2038,7 @@ impl SessionCore {
         let bound_w = (self.w.max(1) as u32) * 8;
         let bound_h = (self.h.max(1) as u32) * 16;
         for (win, kitty_id, version, png) in needed {
-            if let Some(img) = self.images.load_bytes(&png, bound_w, bound_h) {
+            if let Some(img) = crate::imgstats::time("daemon load", || self.images.load_bytes(&png, bound_w, bound_h), |_| png.len()) {
                 if let Some((old, _)) = self.app_image_ids.insert((win, kitty_id), (img, version)) {
                     // Free the replaced pixels (a video frame) unless another
                     // window shows the same picture.

@@ -253,6 +253,7 @@ fn notice_frame(notice: &str) -> Vec<u8> {
         notice: Some(notice.to_string()),
         fullscreen: None,
         dictate: None,
+        frees_images: true,
     })
     .unwrap_or_default();
     buf.push(b'\n');
@@ -553,6 +554,9 @@ fn serve_client_inner(
                 }
             }
         }
+        // An image no visible placement shows is forgotten (the client frees
+        // it, see FrameMsg::frees_images); its data goes again if it returns.
+        sent_image_ids.retain(|id| frame.images.iter().any(|p| p.visible && p.id == *id));
         let clipboard = core.take_clipboard();
         // A message carrying nothing one-shot (cells, wipe, image bytes, clipboard)
         // is fully described by its bytes; one identical to the last such is not
@@ -576,6 +580,7 @@ fn serve_client_inner(
             notice: None,
             fullscreen: core.fullscreen_spec(),
             dictate: core.take_dictate_request(),
+            frees_images: true,
         })
             .unwrap_or_default();
         buf.push(b'\n');
