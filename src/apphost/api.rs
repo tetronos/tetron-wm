@@ -102,6 +102,12 @@ pub trait AppHost: Send {
         let _ = (theme, terminal_bg, terminal_fg, ansi);
     }
 
+    /// The real terminal's cell size in pixels: hosted PTYs report it (and
+    /// apps get `SIGWINCH`), image footprints use it. Default no-op.
+    fn set_cell_px(&mut self, w: u16, h: u16) {
+        let _ = (w, h);
+    }
+
     /// Stop the underlying app host process, if any (default no-op for the
     /// in-process host). The frontend calls this on full shutdown.
     fn shutdown_host(&mut self) {}

@@ -4345,6 +4345,10 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
             ClientMsg::Caps(caps) => {
                 self.client_caps = caps;
+                let (w, h) = caps.cell_px;
+                if w > 0 && h > 0 {
+                    self.apphost.set_cell_px(w, h);
+                }
                 self.apply_display();
             }
             ClientMsg::SetTheme(name) => {

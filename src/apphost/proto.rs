@@ -43,6 +43,9 @@ pub enum HostReq {
     /// Sent only to apphosts reporting proto >= 5 (an older one would log and
     /// skip the unknown variant); a frontend that never says gets JSON grids.
     Hello { proto: u32 },
+    /// The real terminal's cell size in pixels (protocol v7+), so hosted
+    /// PTYs report it and apps paint pictures at the size they are shown.
+    SetCellPx { w: u16, h: u16 },
 }
 
 /// An app asked to READ a clipboard through OSC 52 (`ESC ] 52 ; c ; ? ST`).
@@ -87,7 +90,11 @@ pub struct ImgBlob {
 /// v6 — `HostReq::SetColors` gained an optional `ansi` list (the theme's 16 ANSI
 /// colours). `#[serde(default)]` both ways: an older apphost ignores the field
 /// and keeps its palette, an older frontend omits it. Do NOT bump `MIN_COMPAT`.
-pub const PROTO_VERSION: u32 = 6;
+///
+/// v7 — `HostReq::SetCellPx`: the real cell size in pixels for hosted PTYs and
+/// image footprints. Sent only to apphosts reporting proto >= 7; an older one
+/// keeps 8 x 16. Do NOT bump `MIN_COMPAT`.
+pub const PROTO_VERSION: u32 = 7;
 
 /// v3 — added `clip_reqs` to `HostEvt::Frame`: OSC 52 clipboard READ queries
 /// from the app, so the frontend can answer them. `#[serde(default)]`; an old
@@ -338,6 +345,15 @@ mod tests {
         }
         // Then clean EOF.
         assert!(recv::<HostEvt, _>(&mut r).unwrap().is_none());
+    }
+
+    #[test]
+    fn set_cell_px_round_trips() {
+        let mut buf: Vec<u8> = Vec::new();
+        send(&mut buf, &HostReq::SetCellPx { w: 11, h: 20 }).unwrap();
+        let mut r = std::io::BufReader::new(&buf[..]);
+        assert!(matches!(recv::<HostReq, _>(&mut r).unwrap().unwrap(), HostReq::SetCellPx { w: 11, h: 20 }));
+        assert!(PROTO_VERSION >= 7);
     }
 
     #[test]

@@ -276,6 +276,13 @@ impl AppHost for RemoteAppHost {
         });
     }
 
+    fn set_cell_px(&mut self, w: u16, h: u16) {
+        // An older apphost logs and skips it; it keeps 8 x 16.
+        if self.proto_version() >= 7 {
+            let _ = send(&mut self.writer, &HostReq::SetCellPx { w, h });
+        }
+    }
+
     fn kill(&mut self, id: AppId) {
         let _ = send(&mut self.writer, &HostReq::Kill { app: id.0 });
     }
