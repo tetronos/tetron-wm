@@ -2439,6 +2439,11 @@ impl SessionCore {
         }
     }
 
+    /// The console text size setting (sent in every frame's flags).
+    pub fn console_text_size(&self) -> crate::display::ConsoleTextSize {
+        crate::display::ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default()
+    }
+
     /// The depth the client must render with, when the setting overrides its
     /// own detection (sent in every frame's flags).
     pub fn colors_override(&self) -> Option<crate::display::ColorDepth> {

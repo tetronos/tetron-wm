@@ -233,6 +233,9 @@ pub struct Flags {
     /// The colour depth the user chose (Settings / `colors`), when it differs
     /// from detection: the client renders with it. `None` = its own detection.
     pub colors: Option<crate::display::ColorDepth>,
+    /// The console text size setting; the client asks VTium for it when it
+    /// changes. `None` from an older daemon: the client leaves the size alone.
+    pub console_text_size: Option<crate::display::ConsoleTextSize>,
     /// The activity monitor is the focused window; the client routes
     /// navigation / kill keys to it.
     pub activity_focused: bool,

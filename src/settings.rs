@@ -645,7 +645,7 @@ impl Settings {
             CLIPBOARD => 10,                           // clipboard: history, disk, selections, size, shims, osc52 read, fake display, expiry, max item, clear
             TERMINAL => 6,                            // terminal: preset, background, foreground, preview, save, revert
             SOUND => 4,                        // sound: volume, mute, output, mixer
-            DISPLAY => self.brightness.is_some() as usize, // brightness, when there is a backlight
+            DISPLAY => self.brightness.is_some() as usize + 1, // [brightness, when there is a backlight,] console text size
             APP_COLLECTIONS => 1,                      // the collections dialog
             CAST => 2 + self.cast_missing() as usize,           // cast: device, updates per second [, install casttui]
             DICTATION => 6 + self.dictation_missing() as usize, // dictation: on/off, mode, pause, enter word, threads, download models [, install tetron-stt]
@@ -1093,6 +1093,16 @@ impl Settings {
                 self.action = Some(SettingsAction::SetOutput(self.outputs[next].id));
             }
             (SOUND, 3) if dir == 0 => self.action = Some(SettingsAction::OpenMixer),
+            // Console text size: the last row (after Brightness when there is
+            // a backlight); Enter steps forward like Right.
+            (DISPLAY, k) if k == self.brightness.is_some() as usize => {
+                use crate::display::ConsoleTextSize;
+                let all = ConsoleTextSize::ALL;
+                let cur = ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default();
+                let i = all.iter().position(|v| *v == cur).unwrap_or(0);
+                let next = if dir == -1 { (i + all.len() - 1) % all.len() } else { (i + 1) % all.len() };
+                self.cfg.console_text_size = all[next].name().to_string();
+            }
             (DISPLAY, 0) if dir != 0 => {
                 if let Some(p) = self.brightness {
                     let next = crate::brightness::step(p, dir > 0);
@@ -1643,16 +1653,29 @@ impl Settings {
     }
 
         fn render_display(&self, buf: &mut CellBuffer, cx: i32) {
+        // Rows: [Brightness,] Console text size; notes under them.
+        let size_row = self.brightness.is_some() as usize;
+        if let Some(p) = self.brightness {
+            self.row(buf, cx, 3, 0, "Brightness", format!("\u{25C2} {p}% \u{25B8}"));
+        }
+        let size = crate::display::ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default();
+        self.row(buf, cx, 3 + size_row as i32, size_row, "Console text size", format!("\u{25C2} {} \u{25B8}", size.label()));
+        let mut y = 5 + size_row as i32;
         match self.brightness {
-            Some(p) => {
-                self.row(buf, cx, 3, 0, "Brightness", format!("\u{25C2} {p}% \u{25B8}"));
-                buf.write_str(cx, 5, "Left / Right change it in 5% steps; leader - opens", pal_dim(), pal_bg());
-                buf.write_str(cx, 6, "the same control from anywhere.", pal_dim(), pal_bg());
+            Some(_) => {
+                buf.write_str(cx, y, "Brightness: Left / Right change it in 5% steps; leader -", pal_dim(), pal_bg());
+                buf.write_str(cx, y + 1, "opens the same control from anywhere.", pal_dim(), pal_bg());
             }
             None => {
-                buf.write_str(cx, 3, "No backlight on this machine (an external monitor", pal_fg(), pal_bg());
-                buf.write_str(cx, 4, "or a virtual machine): use the monitor's own buttons.", pal_fg(), pal_bg());
+                buf.write_str(cx, y, "No backlight on this machine (an external monitor", pal_fg(), pal_bg());
+                buf.write_str(cx, y + 1, "or a virtual machine): use the monitor's own buttons.", pal_fg(), pal_bg());
             }
+        }
+        y += 3;
+        buf.write_str(cx, y, "Console text size: Default is the size in /etc/vtium/vtium.conf", pal_dim(), pal_bg());
+        buf.write_str(cx, y + 1, "(as kmscon); the others follow the screen's resolution.", pal_dim(), pal_bg());
+        if !crate::display::get().console_zoom {
+            buf.write_str(cx, y + 2, "This console is not VTium: the size applies on VTium only.", pal_accent(), pal_bg());
         }
     }
 
@@ -2987,8 +3010,31 @@ mod tests {
         s.toggle();
         assert_eq!(s.take_action(), None, "Enter does nothing");
         s.brightness = None;
-        assert_eq!(s.item_count(), 0);
+        assert_eq!(s.item_count(), 1, "console text size only");
         assert!(screen(&s).contains("No backlight"));
+    }
+
+    #[test]
+    fn display_console_text_size_cycles_every_size_after_brightness() {
+        let mut s = Settings::new(Config::default());
+        s.enter_section(DISPLAY);
+        s.brightness = Some(50);
+        assert_eq!(s.item_count(), 2);
+        assert!(screen(&s).contains("Console text size"));
+        assert!(screen(&s).contains("Default"));
+        s.sel = 1;
+        for want in ["small", "medium", "large", "xlarge", "default"] {
+            s.right();
+            assert_eq!(s.config().console_text_size, want);
+        }
+        s.left();
+        assert_eq!(s.config().console_text_size, "xlarge", "Left wraps back");
+        assert!(screen(&s).contains("Extra large"));
+        assert_eq!(s.take_action(), None, "a config change, no brightness action");
+        s.brightness = None;
+        s.sel = 0;
+        s.toggle();
+        assert_eq!(s.config().console_text_size, "default", "Enter steps forward; the only row without a backlight");
     }
 
     #[test]

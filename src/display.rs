@@ -111,6 +111,83 @@ pub struct ClientCaps {
     /// setting does not override it.
     #[serde(default)]
     pub colors_forced: bool,
+    /// The client runs on VTium and knows the display's size in pixels and
+    /// the base cell (`CSI 15 t`, `CSI 16 t`), so it can set the console text
+    /// size (Settings > Display > Console text size).
+    #[serde(default)]
+    pub console_zoom: bool,
+}
+
+/// Console text size (Settings > Display, config `console_text_size`): how
+/// big VTium draws text. `Default` keeps the size `/etc/vtium/vtium.conf`
+/// sets (TetronOS: DejaVu Sans Mono 14, as kmscon); the others follow the
+/// display's resolution. The client asks VTium for it with `CSI 8 ; rows ; 0 t`
+/// (needs `allow-window-ops`, which tetronos-console turns on).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConsoleTextSize {
+    #[default]
+    Default,
+    Small,
+    Medium,
+    Large,
+    XLarge,
+}
+
+impl ConsoleTextSize {
+    /// Every size, in the order the Settings row cycles them.
+    pub const ALL: [ConsoleTextSize; 5] = [Self::Default, Self::Small, Self::Medium, Self::Large, Self::XLarge];
+
+    /// Read a config value; unknown values are `None` (the caller uses Default).
+    pub fn parse(s: &str) -> Option<ConsoleTextSize> {
+        Self::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(s.trim()))
+    }
+
+    /// The config value.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+            Self::XLarge => "xlarge",
+        }
+    }
+
+    /// The Settings label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+            Self::XLarge => "Extra large",
+        }
+    }
+
+    /// Cell height in pixels on a 1080-line display; `None` for Default.
+    fn cell_h_1080(self) -> Option<u32> {
+        match self {
+            Self::Default => None,
+            Self::Small => Some(12),
+            Self::Medium => Some(16),
+            Self::Large => Some(20),
+            Self::XLarge => Some(24),
+        }
+    }
+
+    /// The rows to ask VTium for on a display `display_h` pixels tall whose
+    /// base cell (the vtium.conf size) is `base_h` pixels tall. Named sizes
+    /// grow with taller displays (a 4K panel gets twice the pixels of 1080p)
+    /// and never shrink below their 1080p size, so text stays readable on
+    /// small screens; Default asks for the base grid, which undoes a zoom.
+    pub fn rows(self, display_h: u32, base_h: u32) -> u32 {
+        let cell = match self.cell_h_1080() {
+            Some(c) => c * display_h.max(1080) / 1080,
+            None => base_h,
+        };
+        (display_h / cell.max(6)).max(10)
+    }
 }
 
 /// The 16 ANSI colours as the Linux console (VGA text mode) renders them. The
@@ -154,6 +231,27 @@ pub fn set(caps: ClientCaps) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_text_size_rows_follow_the_display() {
+        use ConsoleTextSize::*;
+        // ThinkpadP1: 1920x1080, vtium.conf cell 7x14 (77 rows, as kmscon).
+        assert_eq!(Default.rows(1080, 14), 77);
+        assert_eq!(Small.rows(1080, 14), 90);
+        assert_eq!(Medium.rows(1080, 14), 67);
+        assert_eq!(Large.rows(1080, 14), 54);
+        assert_eq!(XLarge.rows(1080, 14), 45);
+        // A 4K panel: twice the pixels per cell, the same rows.
+        assert_eq!(Medium.rows(2160, 14), 67);
+        // Small displays keep the 1080p cell (the VM's 800 lines: 16 px), never fewer than 10 rows.
+        assert_eq!(Medium.rows(800, 14), 50);
+        assert_eq!(XLarge.rows(100, 14), 10);
+        for v in ConsoleTextSize::ALL {
+            assert_eq!(ConsoleTextSize::parse(v.name()), Some(v));
+        }
+        assert_eq!(ConsoleTextSize::parse(" Large "), Some(Large));
+        assert_eq!(ConsoleTextSize::parse("huge"), None);
+    }
 
     #[test]
     fn parse_accepts_the_documented_spellings() {

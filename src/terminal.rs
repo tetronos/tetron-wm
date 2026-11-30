@@ -60,7 +60,7 @@ impl Caps {
         } else {
             (false, crate::fullscreen::Hw::default(), false)
         };
-        ClientCaps { colors: self.depth, vt: self.vt, kitty_graphics: self.kitty_graphics, image_layers: self.kitty_graphics && image_layers_env(), cell_px: cell_px(), packed_cells: false, fb_console: fb_console(), vt_console, fb_device: hw.fb, drm_device: hw.drm, fullscreen_waiter: waiter, colors_forced: colors_forced() }
+        ClientCaps { colors: self.depth, vt: self.vt, kitty_graphics: self.kitty_graphics, image_layers: self.kitty_graphics && image_layers_env(), cell_px: cell_px(), packed_cells: false, fb_console: fb_console(), vt_console, fb_device: hw.fb, drm_device: hw.drm, fullscreen_waiter: waiter, colors_forced: colors_forced(), console_zoom: false }
     }
 }
 
@@ -541,6 +541,91 @@ fn probe_graphics(out: &mut Stdout) -> bool {
     has(&buf, b"\x1b_G") && has(&buf, b"OK")
 }
 
+/// The display and base cell of a VTium console, in pixels: what the console
+/// text size setting needs to pick the rows it asks VTium for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConsoleGeom {
+    /// The display the grid fills (`CSI 15 t`).
+    pub display_px: (u32, u32),
+    /// The cell at the vtium.conf size (`CSI 16 t`; VTium keeps reporting it
+    /// while zoomed).
+    pub base_cell_px: (u32, u32),
+}
+
+/// Whether `TERM_PROGRAM` or `TERM` names VTium.
+pub fn is_vtium(term_program: &str, term: &str) -> bool {
+    term_program == "vtium" || term.contains("vtium")
+}
+
+/// Parse the answers to `CSI 15 t` (`CSI 5 ; h ; w t`) and `CSI 16 t`
+/// (`CSI 6 ; h ; w t`). Both must be there, non-zero.
+pub fn parse_console_geom(buf: &[u8]) -> Option<ConsoleGeom> {
+    let text = String::from_utf8_lossy(buf);
+    let report = |kind: &str| -> Option<(u32, u32)> {
+        let start = text.find(&format!("\x1b[{kind};"))? + 2 + kind.len() + 1;
+        let end = start + text[start..].find('t')?;
+        let mut it = text[start..end].split(';').map(|v| v.parse::<u32>().ok());
+        let (h, w) = (it.next()??, it.next()??);
+        (h > 0 && w > 0).then_some((w, h))
+    };
+    Some(ConsoleGeom { display_px: report("5")?, base_cell_px: report("6")? })
+}
+
+/// Ask a VTium console for its display and base cell size (`CSI 15 t`,
+/// `CSI 16 t`, then DA1 as a sentinel), with a 300 ms budget like
+/// [`probe_graphics`]. Must run in raw mode, before any other stdin reader.
+fn probe_console_geom(out: &mut Stdout) -> Option<ConsoleGeom> {
+    use std::io::Read;
+    let _ = out.write_all(b"\x1b[15t\x1b[16t\x1b[c");
+    let _ = out.flush();
+    let start = std::time::Instant::now();
+    let budget = std::time::Duration::from_millis(300);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 256];
+    while start.elapsed() < budget {
+        let remaining_ms = (budget - start.elapsed()).as_millis() as libc::c_int;
+        let mut pfd = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+        // SAFETY: a single valid pollfd on stdin with a finite timeout.
+        if unsafe { libc::poll(&mut pfd, 1, remaining_ms) } <= 0 {
+            break;
+        }
+        match std::io::stdin().lock().read(&mut tmp) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+        // The DA1 reply (`CSI ? ... c`) comes last.
+        if String::from_utf8_lossy(&buf).contains("\x1b[?") && buf.ends_with(b"c") {
+            break;
+        }
+    }
+    parse_console_geom(&buf).map(|g| remember_console_base(g, std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from)))
+}
+
+/// The geometry at the vtium.conf size. VTium reports the zoomed cell to
+/// `CSI 16 t` once a program zoomed, so a client that attaches after a zoom
+/// (a reload) can not measure the base itself: the first probe of the login
+/// session writes it to `$XDG_RUNTIME_DIR/tetron-wm-console-base` (gone at
+/// logout, when VTium also drops the zoom) and later ones read it back.
+fn remember_console_base(probed: ConsoleGeom, runtime: Option<std::path::PathBuf>) -> ConsoleGeom {
+    let Some(path) = runtime.map(|d| d.join("tetron-wm-console-base")) else { return probed };
+    if let Some(g) = std::fs::read_to_string(&path).ok().as_deref().and_then(parse_console_base) {
+        return g;
+    }
+    let (dw, dh) = probed.display_px;
+    let (cw, ch) = probed.base_cell_px;
+    let _ = std::fs::write(&path, format!("{dw} {dh} {cw} {ch}\n"));
+    probed
+}
+
+/// Read `display_w display_h cell_w cell_h` as `remember_console_base` writes it.
+fn parse_console_base(text: &str) -> Option<ConsoleGeom> {
+    let v: Vec<u32> = text.split_whitespace().map(|t| t.parse().ok()).collect::<Option<_>>()?;
+    match v[..] {
+        [dw, dh, cw, ch] if dw > 0 && dh > 0 && cw > 0 && ch > 0 => Some(ConsoleGeom { display_px: (dw, dh), base_cell_px: (cw, ch) }),
+        _ => None,
+    }
+}
+
 // ── Terminal lifecycle ────────────────────────────────────────────────────────
 
 /// Owns the raw-mode / alternate-screen / mouse-capture lifecycle.
@@ -556,6 +641,8 @@ pub struct Terminal {
     out: Stdout,
     /// Detected terminal capabilities (truecolor, pixel mouse).
     pub caps: Caps,
+    /// A VTium console's display and base cell, for the console text size.
+    pub console: Option<ConsoleGeom>,
 }
 
 impl Terminal {
@@ -588,6 +675,13 @@ impl Terminal {
                 caps.depth = ColorDepth::TrueColor;
             }
         }
+        let term = std::env::var("TERM").unwrap_or_default();
+        let console = if is_vtium(&std::env::var("TERM_PROGRAM").unwrap_or_default(), &term) {
+            probe_console_geom(&mut out)
+        } else {
+            None
+        };
+        crate::dbg_log(&format!("console geometry: {console:?}"));
         crate::dbg_log(&format!(
             "caps: kitty_graphics={} colors={} vt={} term={} term_program={}",
             caps.kitty_graphics,
@@ -596,7 +690,7 @@ impl Terminal {
             std::env::var("TERM").unwrap_or_default(),
             std::env::var("TERM_PROGRAM").unwrap_or_default(),
         ));
-        Ok(Terminal { out, caps })
+        Ok(Terminal { out, caps, console })
     }
 
     /// Return the current terminal size as `(columns, rows)`.
@@ -639,6 +733,33 @@ impl Drop for Terminal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_geom_parses_vtium_reports_in_any_order() {
+        let g = parse_console_geom(b"\x1b[6;14;7t\x1b[5;1080;1920t\x1b[?62;4c").unwrap();
+        assert_eq!(g, ConsoleGeom { display_px: (1920, 1080), base_cell_px: (7, 14) });
+        assert_eq!(parse_console_geom(b"\x1b[?62;4c"), None, "no reports (not VTium)");
+        assert_eq!(parse_console_geom(b"\x1b[5;1080;1920t\x1b[?62c"), None, "cell missing");
+        assert_eq!(parse_console_geom(b"\x1b[5;0;0t\x1b[6;14;7t"), None, "zero size");
+        assert!(is_vtium("vtium", "xterm-256color"));
+        assert!(is_vtium("", "xterm-vtium"));
+        assert!(!is_vtium("", "xterm-256color"), "kmscon");
+    }
+
+    #[test]
+    fn console_base_is_kept_from_the_first_probe_of_the_session() {
+        let dir = std::env::temp_dir().join(format!("tetron-wm-console-base-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = ConsoleGeom { display_px: (1274, 798), base_cell_px: (7, 14) };
+        let zoomed = ConsoleGeom { display_px: (1278, 782), base_cell_px: (9, 17) };
+        assert_eq!(remember_console_base(base, Some(dir.clone())), base, "first probe: written");
+        assert_eq!(remember_console_base(zoomed, Some(dir.clone())), base, "after a zoom: the base read back");
+        assert_eq!(remember_console_base(zoomed, None), zoomed, "no runtime dir: the probe");
+        std::fs::write(dir.join("tetron-wm-console-base"), "garbage").unwrap();
+        assert_eq!(remember_console_base(zoomed, Some(dir.clone())), zoomed, "unreadable file: the probe");
+        assert_eq!(parse_console_base("1 2 0 4"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn known_graphics_terminals_include_vtium() {

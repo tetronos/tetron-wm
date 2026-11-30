@@ -532,6 +532,7 @@ fn serve_client_inner(
             logs_focused: core.focused_is_logs(),
             image_focused: core.focused_is_image(),
             colors: core.colors_override(),
+            console_text_size: Some(core.console_text_size()),
             activity_focused: core.focused_is_activity(),
             activity_confirming: core.activity_confirming(),
             detach: core.quit_requested(),

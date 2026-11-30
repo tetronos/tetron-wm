@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- Settings > Display > Console text size (config `console_text_size`): Default (the size in /etc/vtium/vtium.conf, as kmscon on TetronOS), Small, Medium, Large, Extra large, following the screen's resolution. Applies live on the VTium console (tetron-wm asks VTium for the grid; needs `allow-window-ops`, on in tetronos-console 0.15.0-4); elsewhere the row notes it is VTium only.
+
 ## [0.15.27] — 2026-11-29
 
 ### Added

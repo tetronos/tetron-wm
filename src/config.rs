@@ -124,6 +124,10 @@ pub struct Config {
     /// Colour depth: "auto" (what the terminal reports), "mono" (black and
     /// white), "16", "256" or "truecolor". `TETRON_WM_COLORS` overrides it.
     pub colors: String,
+    /// Console text size on VTium: "default" (the size /etc/vtium/vtium.conf
+    /// sets), "small", "medium", "large", "xlarge" (follow the display's
+    /// resolution). Settings > Display. No effect on other terminals.
+    pub console_text_size: String,
     /// How a picture wallpaper draws: "auto" (a real picture behind the desktop
     /// cells where the terminal draws Kitty images below cell backgrounds, else
     /// chafa cell art), "graphics" (the picture whenever Kitty graphics work),
@@ -401,6 +405,7 @@ impl Default for Config {
             scrollback: DEFAULT_SCROLLBACK,
             image_viewer: "auto".into(),
             colors: "auto".into(),
+            console_text_size: "default".into(),
             wallpaper_mode: "auto".into(),
             cast_device: String::new(),
             cast_command: String::new(),

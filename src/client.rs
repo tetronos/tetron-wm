@@ -29,10 +29,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The sequence that asks VTium for the console text size `want`, when it
+/// differs from what this client asked for last (`applied`). VTium meets
+/// `CSI 8 ; rows ; 0 t` with the largest font size whose grid has that many
+/// rows, and fills the width. Nothing on other terminals (no `console`), from
+/// an older daemon (`want` is `None`), or for Default on a fresh client whose
+/// grid already has the base rows (`cur_rows`): VTium draws the vtium.conf
+/// size, unless an earlier client (before a reload) zoomed it.
+pub fn console_size_seq(
+    console: Option<crate::terminal::ConsoleGeom>,
+    applied: Option<crate::display::ConsoleTextSize>,
+    want: Option<crate::display::ConsoleTextSize>,
+    cur_rows: u32,
+) -> Option<String> {
+    use crate::display::ConsoleTextSize;
+    let (g, want) = (console?, want?);
+    let rows = want.rows(g.display_px.1, g.base_cell_px.1);
+    if applied == Some(want) || (applied.is_none() && want == ConsoleTextSize::Default && cur_rows == rows) {
+        return None;
+    }
+    Some(format!("\x1b[8;{rows};0t"))
+}
+
 /// Attach to the daemon over `stream` and run until the user detaches.
 pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
     let term = Terminal::enter()?;
     let caps = term.caps;
+    let console = term.console;
     let (w, h) = Terminal::size()?;
 
     let mut out_stream = stream.try_clone()?;
@@ -40,7 +63,8 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
     // Tell the daemon what this display can show, so it adapts the theme and
     // wallpaper (an older daemon ignores the message), and that this client
     // reads packed cells (an older daemon ignores the field and sends `changes`).
-    send(&mut out_stream, &ClientMsg::Caps(crate::display::ClientCaps { packed_cells: true, ..caps.client_caps() }))?;
+    let mut sent_caps = crate::display::ClientCaps { packed_cells: true, console_zoom: console.is_some(), ..caps.client_caps() };
+    send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
 
     // A per-system theme rides over ssh as TETRON_WM_THEME: apply it to this
     // daemon's config as soon as we attach.
@@ -98,6 +122,8 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
             // (Settings / `colors`) arrives in the flags and replaces it.
             let detected = caps.depth;
             let mut caps = caps;
+            // The console text size this client last asked VTium for.
+            let mut text_size: Option<crate::display::ConsoleTextSize> = None;
             loop {
                 line.clear();
                 match r.read_line(&mut line) {
@@ -113,6 +139,14 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             }
                             if let Some(text) = msg.notice.take() {
                                 *notice.lock().unwrap() = Some(text);
+                            }
+                            let cur_rows = if text_size.is_none() { Terminal::size().map_or(0, |(_, h)| h as u32) } else { 0 };
+                            if let Some(seq) = console_size_seq(console, text_size, msg.flags.console_text_size, cur_rows) {
+                                crate::dbg_log(&format!("client: console text size {:?}: {seq:?}", msg.flags.console_text_size));
+                                frame.push_str(&seq);
+                            }
+                            if msg.flags.console_text_size.is_some() {
+                                text_size = msg.flags.console_text_size;
                             }
                             if let Some(text) = msg.clipboard.take() {
                                 // OSC 52: set the host terminal's clipboard
@@ -676,7 +710,18 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                         route_mouse(&mut out_stream, &f, ev, &mut last_click, &mut grab)?;
                     }
                 }
-                Event::Resize(nc, nr) => send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false })?,
+                Event::Resize(nc, nr) => {
+                    // A VTium zoom (console text size) changes the cell, not
+                    // only the grid: report it, so the picture wallpaper and
+                    // images are sized for the new cell.
+                    let px = crate::terminal::cell_px();
+                    if px != sent_caps.cell_px {
+                        crate::dbg_log(&format!("client: cell size {:?} -> {px:?}", sent_caps.cell_px));
+                        sent_caps.cell_px = px;
+                        send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
+                    }
+                    send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false })?
+                }
                 _ => {}
             }
         }
@@ -1016,6 +1061,20 @@ fn encode_key(code: KeyCode, mods: KeyModifiers, app_cursor: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn console_size_seq_asks_vtium_only_on_a_change() {
+        use crate::display::ConsoleTextSize::*;
+        use crate::terminal::ConsoleGeom;
+        let p1 = Some(ConsoleGeom { display_px: (1920, 1080), base_cell_px: (7, 14) });
+        assert_eq!(console_size_seq(p1, None, Some(Large), 77).as_deref(), Some("\x1b[8;54;0t"));
+        assert_eq!(console_size_seq(p1, Some(Large), Some(Large), 54), None, "unchanged");
+        assert_eq!(console_size_seq(p1, None, Some(Default), 77), None, "fresh client on the base grid: nothing to undo");
+        assert_eq!(console_size_seq(p1, None, Some(Default), 54).as_deref(), Some("\x1b[8;77;0t"), "a reload after a zoom: back to the base grid");
+        assert_eq!(console_size_seq(p1, Some(Large), Some(Default), 54).as_deref(), Some("\x1b[8;77;0t"), "back to the base grid");
+        assert_eq!(console_size_seq(None, None, Some(Large), 77), None, "not VTium (kmscon, a GUI terminal)");
+        assert_eq!(console_size_seq(p1, None, None, 77), None, "an older daemon");
+    }
 
     /// xterm key encoding to apps: Alt sends ESC first, modified cursor/F/~
     /// keys carry the modifier parameter, and the keys that sent nothing

@@ -24,6 +24,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("wallpaper_enabled", "true", "master wallpaper toggle"),
     ("wallpaper_mode", "auto", "how a picture wallpaper draws: auto (a real picture on VTium, kitty, Ghostty; else cells) | graphics | cells (chafa cell art)"),
     ("colors", "auto", "color depth: auto | mono (no color) | 16 | 256 | truecolor (Settings > Appearance; TETRON_WM_COLORS wins)"),
+    ("console_text_size", "default", "VTium console text size: default (vtium.conf, as kmscon) | small | medium | large | xlarge, following the display resolution (Settings > Display)"),
     ("cast_device", "", "Chromecast for right-click Cast to Chromecast: a name or IP for catt -d; empty = catt's default device"),
     ("cast_command", "", "program that serves and casts the desktop (needs --cells, see docs); empty = casttui"),
     ("cast_fps", "15", "desktop cast updates per second (1 to 60)"),

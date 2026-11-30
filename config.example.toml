@@ -101,6 +101,11 @@ wallpaper_mode = "auto"
 ## "16", "256" or "truecolor". Settings > Appearance > Colors switches it live.
 ## TETRON_WM_COLORS overrides it.
 colors = "auto"
+## Console text size on the VTium console: "default" (the size in
+## /etc/vtium/vtium.conf; TetronOS: DejaVu Sans Mono 14, as kmscon), "small",
+## "medium", "large" or "xlarge", which follow the screen's resolution.
+## Settings > Display > Console text size switches it live. No effect elsewhere.
+console_text_size = "default"
 ## Chromecast for the right-click "Cast to Chromecast" (video, audio, images; needs
 ## catt installed): a device name or IP, as catt -d takes it. "" = catt's default.
 cast_device = ""
