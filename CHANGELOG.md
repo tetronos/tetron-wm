@@ -6,6 +6,20 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.32] — 2026-11-30
+
+### Added
+- `TETRON_WM_IMAGE_STATS=1` logs per-second counts, sizes and times of the image steps (app decode, daemon store or load, client transmit, place, delete, free) to the debug log.
+
+### Changed
+- Windows report the terminal's real cell size in pixels to their apps (app host protocol v7), so apps such as tetron-ladybird draw pictures at the size they are shown and VTium no longer scales them. At VTium's Large text size pictures were scaled up and looked broken. An app host from an older version keeps 8 x 16 until it restarts.
+- A picture replaced at the same spot (a video frame) is placed before the old one is removed, so the text cells under it no longer flash between frames.
+- A picture's data is freed in the terminal as soon as no window shows it, so video no longer fills VTium's image memory with old frames (VTium then dropped pictures still on screen).
+- An app's picture that fits the screen is kept as it is instead of being decoded and encoded again for every video frame; the size bound uses the real cell size.
+
+### Fixed
+- mpv with `--vo=kitty` in a window (tetron-ladybird's Play in video player) shows its picture: mpv ends each picture's data with a NUL byte, and every frame was dropped.
+
 ## [0.15.31] — 2026-11-30
 
 ### Fixed
