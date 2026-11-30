@@ -6,6 +6,13 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.30] — 2026-11-30
+
+### Fixed
+- Kitty images from apps sent in several chunks with the image id only on the first chunk (as kitty's spec allows, and as tetron-ladybird sends them) now show: the chunks joined image 0, so photos and video in tetron-ladybird never appeared.
+- An image of the wrong size no longer stops a window's output (the PNG encoder panicked and the pane stopped reading); the image is dropped.
+- Images an app places inside a synchronized update (`?2026h`) show at their cells instead of where the previous update left the cursor.
+
 ## [0.15.29] — 2026-11-30
 
 ### Added
