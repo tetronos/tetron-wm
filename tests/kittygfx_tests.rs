@@ -477,3 +477,16 @@ fn sending_an_image_again_gives_its_placement_a_new_version() {
     st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=t,f=24,i=5,s=2,v=2", &b64.encode([3u8; 12]))), 0, 0);
     assert!(st.placements[0].version > v2);
 }
+
+#[test]
+fn a_nul_after_the_base64_is_skipped_as_mpv_sends_it() {
+    // mpv --vo=kitty: no image id, chunks, and a NUL ending the last chunk.
+    use base64::Engine;
+    let raw: Vec<u8> = (0..2 * 2 * 3).map(|i| i as u8).collect();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+    let (first, rest) = b64.split_at(8);
+    let mut st = GraphicsState::new();
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=24,s=2,v=2,C=1,q=2,m=1", first)), 0, 0);
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("m=0", &format!("{rest}\0"))), 0, 0);
+    assert!(st.png(0).is_some());
+}
