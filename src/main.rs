@@ -467,7 +467,7 @@ fn run_switch(spec: &tetron_wm::systems::SwitchSpec) {
 fn spawn_daemon() -> std::io::Result<()> {
     let exe = tetron_wm::self_exe()?;
     tetron_wm::dbg_log(&format!("daemon: spawning {} --daemon", exe.display()));
-    std::process::Command::new(exe)
+    let mut child = std::process::Command::new(exe)
         .arg("--daemon")
         .env("TETRON_WM_SESSION", tetron_wm::protocol::session_name())
         .stdin(std::process::Stdio::null())
@@ -475,6 +475,14 @@ fn spawn_daemon() -> std::io::Result<()> {
         .stderr(std::process::Stdio::null())
         .process_group(0)
         .spawn()?;
+    // The daemon is this client's child: wait on it, so that when it exits (a
+    // reload starts a fresh one) it does not stay behind as a zombie while the
+    // client lives on.
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let status = child.wait();
+        tetron_wm::dbg_log(&format!("daemon: {pid} ended ({status:?}), reaped"));
+    });
     Ok(())
 }
 
