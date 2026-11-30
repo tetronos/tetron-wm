@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.29] — 2026-11-30
+
 ### Added
 - `install-vtium.sh`: installs the VTium console (Debian 13+ and Ubuntu 24.04+ amd64 from the tetronos apt repo or the TetronOS release .deb, SHA256 checked; Arch from the AUR) and configures it as TetronOS does: DejaVu Sans Mono 14 at 72 DPI (the kmscon grid), agetty login, `allow-window-ops` for Console text size, DejaVu in batch.conf, kmscon as the fallback when vtium fails. A vtium.conf you wrote is kept. `--supported` and `--check` change nothing. Like install-kmscon.sh it changes no login or VT.
 - `install-tetron-wm-suite.sh`: `--console-program vtium|kmscon|auto` and `--vtium`; by default the console is vtium where install-vtium.sh supports the system, else kmscon (`--kmscon` keeps kmscon). The console step sets up `vtium@ttyN` (with autologin), autostart recognises vtium, `--uninstall` gives the VT back to getty.
