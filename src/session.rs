@@ -6081,6 +6081,9 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
             if menubar_brand_region().contains(p) {
                 self.power_menu.close();
+                // Rescan like the keyboard path, so an app installed since the
+                // launcher was built shows up when it is opened with the mouse.
+                self.refresh_launcher_if_closed();
                 self.launcher.toggle_menu();
                 return;
             }
