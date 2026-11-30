@@ -360,7 +360,7 @@ fn tap_captures_sixel_and_passes_other_dcs() {
 #[test]
 fn sixel_decodes_colours_repeats_and_bands() {
     // red 2 px wide full band, then a band below with HLS green (hue 240) one pixel tall
-    let (px, w, h) = decode_sixel(b"q\"1;1;3;8#1;2;100;0;0!2~$#2;1;240;50;100?-@").unwrap();
+    let (px, w, h, _) = decode_sixel(b"q\"1;1;3;8#1;2;100;0;0!2~$#2;1;240;50;100?-@").unwrap();
     assert_eq!((w, h), (3, 8));
     let at = |x: u32, y: u32| { let o = ((y * w + x) * 4) as usize; [px[o], px[o + 1], px[o + 2], px[o + 3]] };
     assert_eq!(at(0, 0), [255, 0, 0, 255]);
@@ -372,7 +372,7 @@ fn sixel_decodes_colours_repeats_and_bands() {
 }
 
 /// A sixel image is placed at the cursor with its pixel size in 8x16 cells,
-/// and the cursor ends on its last row (xterm).
+/// and the cursor ends on the text row of the final sixel band (xterm).
 #[test]
 fn sixel_places_at_cursor_and_moves_below() {
     let mut st = GraphicsState::new();
@@ -385,7 +385,8 @@ fn sixel_places_at_cursor_and_moves_below() {
     stream.extend_from_slice(b"\x1b\\");
     let cmd = tap.feed(&stream).commands.remove(0);
     let shown = st.apply(&cmd, 4, 1).unwrap();
-    assert_eq!((shown.cols, shown.rows, shown.cursor), (3, 2, CursorMove::SixelEnd));
+    // bands at 0..24: the cursor ends on band 24, text row 1 (the last image row)
+    assert_eq!((shown.cols, shown.rows, shown.cursor), (3, 2, CursorMove::SixelDown(1)));
     let p = &st.placements[0];
     assert_eq!((p.col, p.row, p.cols, p.rows), (4, 1, 3, 2));
     assert!(st.png(p.image_id).is_some());
@@ -393,4 +394,40 @@ fn sixel_places_at_cursor_and_moves_below() {
     let id = p.image_id;
     st.apply(&tetron_wm::kittygfx::parse_one(b"\x1b_Ga=d\x1b\\"), 0, 0);
     assert!(st.png(id).is_none());
+}
+
+/// A trailing `-` (chafa 1.14.0 ends with one and no newline) moves the text
+/// cursor to the row below a 30 px image; without it the cursor stays on its last row.
+#[test]
+fn sixel_trailing_graphics_newline_moves_text_cursor_below() {
+    let body = |tail: &str| {
+        let mut b = b"q\"1;1;8;30#1;2;0;0;100~".to_vec();
+        for _ in 0..4 { b.extend_from_slice(b"-~"); }
+        b.extend_from_slice(tail.as_bytes());
+        b
+    };
+    assert_eq!(decode_sixel(&body("")).unwrap().3, 24);
+    assert_eq!(decode_sixel(&body("-")).unwrap().3, 30);
+    let mut st = GraphicsState::new();
+    let cmd = |b: Vec<u8>| tetron_wm::kittygfx::GraphicsCmd { control: vec![], payload: b, sixel: true };
+    assert_eq!(st.apply(&cmd(body("")), 0, 0).unwrap().cursor, CursorMove::SixelDown(1));
+    assert_eq!(st.apply(&cmd(body("-")), 0, 0).unwrap().cursor, CursorMove::SixelDown(2));
+}
+
+/// chafa 1.14.0 pads every 512-byte chunk and leaves stray bits in the last
+/// base64 character; the image must still decode.
+#[test]
+fn chunk_padding_with_stray_bits_decodes() {
+    use base64::Engine;
+    let raw = [7u8; 2 * 2 * 4];
+    let mut a = base64::engine::general_purpose::STANDARD.encode(&raw[..8]).into_bytes();
+    // 8 bytes -> "BwcHBwcHBwc=": 'c' to 'd' sets a stray low bit before the '='
+    let k = a.len() - 2;
+    assert_eq!(a[k], b'c');
+    a[k] = b'd';
+    let b = base64::engine::general_purpose::STANDARD.encode(&raw[8..]);
+    let mut st = GraphicsState::new();
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=32,s=2,v=2,i=3,c=1,r=1,m=1", std::str::from_utf8(&a).unwrap())), 0, 0);
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("i=3,m=0", &b)), 0, 0);
+    assert!(st.png(3).is_some(), "image decoded despite stray bits");
 }

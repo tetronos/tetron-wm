@@ -265,7 +265,15 @@ impl Pending {
         self.b64.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace()));
         let n = if self.b64.last() == Some(&b'=') { self.b64.len() } else { self.b64.len() / 4 * 4 };
         if n == 0 { return; }
-        match base64::engine::general_purpose::STANDARD.decode(&self.b64[..n]) {
+        // Lenient: chafa 1.14.0 pads each 512-byte chunk and leaves stray bits
+        // in its last character, which kitty accepts and a strict decoder rejects.
+        const LENIENT: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            base64::engine::GeneralPurposeConfig::new()
+                .with_decode_allow_trailing_bits(true)
+                .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+        );
+        match LENIENT.decode(&self.b64[..n]) {
             Ok(v) => self.data.extend_from_slice(&v),
             Err(_) => self.bad = true,
         }
@@ -304,9 +312,11 @@ pub enum CursorMove {
     Stay,
     /// Kitty: the cell after the image's last column on its last row.
     PastImage,
-    /// Sixel (xterm, which sixel writers expect): the image's last row, in
-    /// the column it started; the writer's own newline then goes below it.
-    SixelEnd,
+    /// Sixel: down this many rows from the image's top, to the text row
+    /// holding the bottom of the sixel cursor's final band (the last image
+    /// row, or the row below after a trailing `-`), in the column the image
+    /// started. chafa 1.14.5 ends with a newline, 1.14.0 with `-` and none.
+    SixelDown(u16),
 }
 
 /// An image that [`GraphicsState::apply`] placed: the caller moves the
@@ -454,7 +464,7 @@ impl GraphicsState {
 
     /// Decode a sixel DCS body, store it under a fresh id and place it at the cursor.
     fn sixel(&mut self, body: &[u8], col: u16, row: u16) -> Option<Shown> {
-        let (rgba, w, h) = decode_sixel(body)?;
+        let (rgba, w, h, end_y) = decode_sixel(body)?;
         let png = reencode_raw(&rgba, w, h, true)?;
         let id = self.next_sixel;
         self.next_sixel = self.next_sixel.checked_add(1).unwrap_or(SIXEL_BASE);
@@ -462,7 +472,9 @@ impl GraphicsState {
         let cols = w.div_ceil(CELL_W).clamp(1, u16::MAX as u32) as u16;
         let rows = h.div_ceil(CELL_H).clamp(1, u16::MAX as u32) as u16;
         self.generation += 1;
-        self.place_resolved(id, col, row, cols, rows, CursorMove::SixelEnd)
+        // the text row holding the bottom pixel of the band the sixel cursor ends on
+        let down = ((end_y + 5) / CELL_H).min(u16::MAX as u32) as u16;
+        self.place_resolved(id, col, row, cols, rows, CursorMove::SixelDown(down))
     }
 
     /// Mark placement `pid` as made on the alternate screen (fixed rows).
@@ -624,8 +636,9 @@ fn hls(h: u32, l: u32, s: u32) -> [u8; 3] {
 }
 
 /// One pass over sixel data: calls `paint(x, y, rgb)` for every set pixel and
-/// returns `(width, height)`: the painted extent or the raster size, the larger.
-fn sixel_pass(data: &[u8], mut paint: impl FnMut(usize, usize, [u8; 3])) -> (usize, usize) {
+/// returns `(width, height, end_y)`: the painted extent or the raster size, the
+/// larger, and the top of the band the sixel cursor ends on.
+fn sixel_pass(data: &[u8], mut paint: impl FnMut(usize, usize, [u8; 3])) -> (usize, usize, usize) {
     let mut pal = [[0u8; 3]; 256];
     for (i, c) in SIXEL_VT340.iter().enumerate() { pal[i] = [pct(c[0]), pct(c[1]), pct(c[2])]; }
     let (mut x, mut y, mut color) = (0usize, 0usize, 0usize);
@@ -685,15 +698,16 @@ fn sixel_pass(data: &[u8], mut paint: impl FnMut(usize, usize, [u8; 3])) -> (usi
         x += n;
         w = w.max(x);
     }
-    (w.max(rw).min(SIXEL_MAX), h.max(rh).min(SIXEL_MAX))
+    (w.max(rw).min(SIXEL_MAX), h.max(rh).min(SIXEL_MAX), y)
 }
 
 /// Decode a sixel DCS body (`P1;P2;P3 q data`, without `ESC P` and ST) to
-/// RGBA `(pixels, width, height)`. Pixels no sixel sets stay transparent, so
-/// the pane background shows (what P2 = 0 asks for as well).
-pub fn decode_sixel(body: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+/// RGBA `(pixels, width, height, end_y)`, `end_y` being the top of the band
+/// the sixel cursor ends on. Pixels no sixel sets stay transparent, so the
+/// pane background shows (what P2 = 0 asks for as well).
+pub fn decode_sixel(body: &[u8]) -> Option<(Vec<u8>, u32, u32, u32)> {
     let data = &body[body.iter().position(|&b| b == b'q')? + 1..];
-    let (w, h) = sixel_pass(data, |_, _, _| {});
+    let (w, h, end_y) = sixel_pass(data, |_, _, _| {});
     if w == 0 || h == 0 { return None; }
     let mut buf = vec![0u8; w * h * 4];
     sixel_pass(data, |x, y, c| {
@@ -702,5 +716,5 @@ pub fn decode_sixel(body: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
             buf[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
     });
-    Some((buf, w as u32, h as u32))
+    Some((buf, w as u32, h as u32, end_y.min(SIXEL_MAX) as u32))
 }

@@ -644,7 +644,7 @@ fn show_image(
     match shown.cursor {
         CursorMove::Stay => {}
         CursorMove::PastImage => parser.advance(t, &cursor_past_image(shown.cols, shown.rows)),
-        CursorMove::SixelEnd => parser.advance(t, &b"\x1bD".repeat(shown.rows.saturating_sub(1) as usize)),
+        CursorMove::SixelDown(n) => parser.advance(t, &b"\x1bD".repeat(n as usize)),
     }
     if t.mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN) {
         g.set_alt(shown.pid);
@@ -655,7 +655,8 @@ fn show_image(
     let rows = shown.rows as i32;
     let top = match shown.cursor {
         CursorMove::Stay => pl.row as i32,
-        CursorMove::PastImage | CursorMove::SixelEnd => line - (rows - 1),
+        CursorMove::PastImage => line - (rows - 1),
+        CursorMove::SixelDown(n) => line - n as i32,
     };
     let col = pl.col as usize;
     let grid = t.grid_mut();
@@ -901,7 +902,7 @@ mod tests {
     }
 
     /// A sixel image (20x30 px = 3x2 cells) is placed at the cursor, which
-    /// ends on the image's last row in the image's column (xterm).
+    /// ends on the row of the final sixel band in the image's column (xterm).
     #[test]
     fn sixel_through_the_pty_places_and_moves_cursor_below() {
         let script = r#"printf '\033[3;5H\033Pq"1;1;20;30#1;2;0;0;100!20~-!20~-!20~-!20~-!20~\033\\x'; sleep 5"#.to_string();
