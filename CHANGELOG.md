@@ -11,6 +11,7 @@ carry user-visible feature work and the occasional breaking config change.
 - `install-tetron-wm-suite.sh`: `--console-program vtium|kmscon|auto` and `--vtium`; by default the console is vtium where install-vtium.sh supports the system, else kmscon (`--kmscon` keeps kmscon). The console step sets up `vtium@ttyN` (with autologin), autostart recognises vtium, `--uninstall` gives the VT back to getty.
 
 ### Changed
+- Settings > Display > Console text size has a list icon like Theme: click it or press Enter to pick a size from the list; the arrows and the name still cycle.
 - Settings: "Launcher label" moved from Appearance to Launcher, after Power menu (the config key `launcher_label` is unchanged).
 
 ### Fixed

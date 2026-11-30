@@ -129,6 +129,7 @@ enum PickFor {
     Agent,
     Cwd,
     Theme,
+    ConsoleSize,
 }
 
 /// Picker key of the "Custom command…" row.
@@ -523,6 +524,7 @@ impl Settings {
                     PickFor::Agent => self.choose_agent(&key),
                     PickFor::Cwd => self.choose_cwd(&key),
                     PickFor::Theme => self.cfg.theme = key,
+                    PickFor::ConsoleSize => self.cfg.console_text_size = key,
                 }
             }
         }
@@ -630,6 +632,38 @@ impl Settings {
     /// theme, on ◂ to the previous one, on the icon opens the list.
     fn theme_value(&self) -> String {
         format!("\u{25C2} {} \u{25B8} [\u{2261}]", self.cfg.theme)
+    }
+
+    /// Display > Console text size: the size, its arrows and the list icon, like Theme.
+    fn console_size_value(&self) -> String {
+        let size = crate::display::ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default();
+        format!("\u{25C2} {} \u{25B8} [\u{2261}]", size.label())
+    }
+
+    /// The Display row of Console text size: after Brightness when there is a backlight.
+    fn console_size_row(&self) -> usize {
+        self.brightness.is_some() as usize
+    }
+
+    /// Display > Console text size as a list, to pick a size without cycling.
+    fn open_console_size_picker(&mut self) {
+        use crate::display::ConsoleTextSize;
+        use crate::listpicker::{ListPicker, PickItem};
+        let items = ConsoleTextSize::ALL
+            .into_iter()
+            .map(|v| {
+                let detail = match v {
+                    ConsoleTextSize::Default => "the size in /etc/vtium/vtium.conf (as kmscon)",
+                    ConsoleTextSize::Small => "cells about 12 pixels tall on 1080p",
+                    ConsoleTextSize::Medium => "cells about 16 pixels tall on 1080p",
+                    ConsoleTextSize::Large => "cells about 20 pixels tall on 1080p",
+                    ConsoleTextSize::XLarge => "cells about 24 pixels tall on 1080p",
+                };
+                PickItem { label: v.label().into(), detail: detail.into(), key: v.name().into() }
+            })
+            .collect();
+        let cur = crate::display::ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default().name();
+        self.picker = Some((PickFor::ConsoleSize, ListPicker::new("Display \u{203A} Console text size", items, cur)));
     }
 
     /// Number of interactive rows in the current section.
@@ -1089,8 +1123,9 @@ impl Settings {
             }
             (SOUND, 3) if dir == 0 => self.action = Some(SettingsAction::OpenMixer),
             // Console text size: the last row (after Brightness when there is
-            // a backlight); Enter steps forward like Right.
-            (DISPLAY, k) if k == self.brightness.is_some() as usize => {
+            // a backlight); Enter opens the list, Left / Right cycle (as Theme).
+            (DISPLAY, k) if k == self.console_size_row() && dir == 0 => self.open_console_size_picker(),
+            (DISPLAY, k) if k == self.console_size_row() => {
                 use crate::display::ConsoleTextSize;
                 let all = ConsoleTextSize::ALL;
                 let cur = ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default();
@@ -1349,13 +1384,20 @@ impl Settings {
         }
         if row >= 0 && (row as usize) < self.item_count() {
             self.sel = row as usize;
-            // Theme row: the words cycle the themes, the list icon opens the list.
-            if self.section == APPEARANCE && row == 0 {
+            // Theme and Console text size rows: the words cycle, the list icon opens the list.
+            let list_row = if self.section == APPEARANCE && row == 0 {
+                Some((self.theme_value(), PickFor::Theme))
+            } else if self.section == DISPLAY && row as usize == self.console_size_row() {
+                Some((self.console_size_value(), PickFor::ConsoleSize))
+            } else {
+                None
+            };
+            if let Some((value, what)) = list_row {
                 let vx = SIDEBAR_W + 2 + 30;
                 let col = p.x - vx;
-                let n = self.theme_value().chars().count() as i32;
+                let n = value.chars().count() as i32;
                 if (n - 3..n).contains(&col) {
-                    self.open_theme_picker();
+                    if what == PickFor::Theme { self.open_theme_picker() } else { self.open_console_size_picker() }
                 } else if (0..2).contains(&col) {
                     self.adjust(-1); // ◂
                 } else if col >= 2 {
@@ -1655,8 +1697,7 @@ impl Settings {
         if let Some(p) = self.brightness {
             self.row(buf, cx, 3, 0, "Brightness", format!("\u{25C2} {p}% \u{25B8}"));
         }
-        let size = crate::display::ConsoleTextSize::parse(&self.cfg.console_text_size).unwrap_or_default();
-        self.row(buf, cx, 3 + size_row as i32, size_row, "Console text size", format!("\u{25C2} {} \u{25B8}", size.label()));
+        self.row(buf, cx, 3 + size_row as i32, size_row, "Console text size", self.console_size_value());
         let mut y = 5 + size_row as i32;
         match self.brightness {
             Some(_) => {
@@ -3038,7 +3079,34 @@ mod tests {
         s.brightness = None;
         s.sel = 0;
         s.toggle();
-        assert_eq!(s.config().console_text_size, "default", "Enter steps forward; the only row without a backlight");
+        assert!(s.picker.is_some(), "Enter opens the list; the only row without a backlight");
+        s.cancel_edit();
+        assert!(s.picker.is_none(), "Esc closes the list");
+        s.cfg.console_text_size = "default".into();
+        s.toggle(); // the list starts on the current size, Default
+        s.move_down();
+        s.move_down();
+        s.toggle();
+        assert_eq!(s.config().console_text_size, "medium", "the list picks a size directly");
+        assert!(s.picker.is_none());
+    }
+
+    /// Display > Console text size: the words cycle, the list icon opens the list (as Theme).
+    #[test]
+    fn console_size_row_words_cycle_and_the_list_icon_opens_the_list() {
+        let mut s = Settings::new(Config::default());
+        s.enter_section(DISPLAY);
+        s.brightness = None; // the size is row 0, at y 3
+        let vx = SIDEBAR_W + 2 + 30;
+        let n = s.console_size_value().chars().count() as i32;
+        s.handle_click(Point::new(vx + 4, 3), 100, 30);
+        assert_eq!(s.config().console_text_size, "small", "the name cycles forward");
+        s.handle_click(Point::new(vx, 3), 100, 30);
+        assert_eq!(s.config().console_text_size, "default", "the left arrow cycles back");
+        assert!(s.picker.is_none());
+        s.handle_click(Point::new(vx + n - 2, 3), 100, 30);
+        assert!(s.picker.is_some(), "the list icon opens the list");
+        assert!(screen(&s).contains("Extra large"), "{}", screen(&s));
     }
 
     #[test]
