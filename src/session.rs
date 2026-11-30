@@ -2038,7 +2038,17 @@ impl SessionCore {
         let bound_w = (self.w.max(1) as u32) * 8;
         let bound_h = (self.h.max(1) as u32) * 16;
         for (win, kitty_id, version, png) in needed {
-            if let Some(img) = crate::imgstats::time("daemon load", || self.images.load_bytes(&png, bound_w, bound_h), |_| png.len()) {
+            // The app host already made a valid PNG: one that fits is kept as
+            // it is (a video frame skips a decode and an encode); a larger one
+            // is scaled down.
+            let loaded = match crate::imagestore::png_size(&png) {
+                Some((w, h)) if w <= bound_w && h <= bound_h => {
+                    let n = png.len();
+                    crate::imgstats::time("daemon store", || Some(self.images.store_png(png, w, h)), |_| n)
+                }
+                _ => crate::imgstats::time("daemon load", || self.images.load_bytes(&png, bound_w, bound_h), |_| png.len()),
+            };
+            if let Some(img) = loaded {
                 if let Some((old, _)) = self.app_image_ids.insert((win, kitty_id), (img, version)) {
                     // Free the replaced pixels (a video frame) unless another
                     // window shows the same picture.

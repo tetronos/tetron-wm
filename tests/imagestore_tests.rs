@@ -36,3 +36,13 @@ fn a_small_image_is_never_scaled_up() {
     let id = s.load_bytes(&red_png(24, 32), 1456, 912).unwrap();
     assert_eq!(s.dimensions(id), Some((24, 32)));
 }
+
+#[test]
+fn png_size_reads_the_header_and_refuses_other_bytes() {
+    let img = image::RgbImage::from_pixel(13, 7, image::Rgb([1, 2, 3]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    assert_eq!(tetron_wm::imagestore::png_size(&png.into_inner()), Some((13, 7)));
+    assert_eq!(tetron_wm::imagestore::png_size(b"GIF89a not a png at all, long enough"), None);
+    assert_eq!(tetron_wm::imagestore::png_size(b"\x89PNG"), None);
+}
