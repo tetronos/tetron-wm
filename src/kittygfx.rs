@@ -262,7 +262,9 @@ impl Pending {
     /// partial quad waits for the next chunk.
     fn push_b64(&mut self, chunk: &[u8]) {
         use base64::Engine;
-        self.b64.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace()));
+        // NUL too: mpv's --vo=kitty ends each picture's last chunk with the C
+        // string's terminator, which kitty and VTium skip.
+        self.b64.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace() && **b != 0));
         let n = if self.b64.last() == Some(&b'=') { self.b64.len() } else { self.b64.len() / 4 * 4 };
         if n == 0 { return; }
         // Lenient: chafa 1.14.0 pads each 512-byte chunk and leaves stray bits
