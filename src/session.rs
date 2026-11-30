@@ -1962,6 +1962,9 @@ impl SessionCore {
         img: crate::imagestore::ImageId,
         visible: bool,
     ) -> Option<crate::protocol::ImagePlacement> {
+        // A window dragged past the right or bottom edge: crop at the screen, so
+        // no picture reaches past the last row (the terminal would scroll).
+        let area = crate::geometry::Rect::new(area.x, area.y, area.w.min(self.w - area.x), area.h.min(self.h - area.y));
         let (x, y) = (area.x + pl.col as i32, area.y + pl.row as i32);
         if x >= area.x + area.w || y >= area.y + area.h || pl.cols == 0 || pl.rows == 0 {
             return None;
@@ -7967,5 +7970,19 @@ mod tests {
         sanitize_images(&mut images, 100, 30);
         let origins: Vec<(i32, i32)> = images.iter().map(|p| (p.rect.x, p.rect.y)).collect();
         assert_eq!(origins, vec![(0, 0), (99, 29)]);
+    }
+
+    #[test]
+    fn pane_picture_of_a_window_dragged_past_the_bottom_is_cropped_at_the_last_row() {
+        let mut core = SessionCore::new(100, 30, Config { apps: vec![], desktop_enabled: false, ..Config::default() });
+        let img = core.images.store_png(vec![0], 80, 160);
+        let pl = crate::kittygfx::Placement { image_id: 1, col: 0, row: 2, cols: 10, rows: 10, ..Default::default() };
+        // Content area rows 22..42 of a 30-row screen: the picture starts on row 24.
+        let area = crate::geometry::Rect::new(5, 22, 40, 20);
+        let p = core.pane_image(area, &pl, img, true).unwrap();
+        assert_eq!((p.rect.y, p.rows, p.cols), (24, 6, 10));
+        assert_eq!(p.src, Some([0, 0, 80, 96]), "top 6 of 10 rows");
+        // Wholly below the screen: nothing.
+        assert!(core.pane_image(crate::geometry::Rect::new(5, 29, 40, 20), &pl, img, true).is_none());
     }
 }
