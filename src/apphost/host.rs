@@ -58,6 +58,15 @@ impl Default for LocalAppHost {
 }
 
 impl AppHost for LocalAppHost {
+    fn set_cell_px(&mut self, w: u16, h: u16) {
+        if crate::kittygfx::set_cell(w as u32, h as u32) {
+            crate::dbg_log(&format!("apphost: cell size {w}x{h} px"));
+            for app in self.apps.values_mut() {
+                app.refresh_pixels();
+            }
+        }
+    }
+
     fn spawn(
         &mut self,
         cmd: &str,

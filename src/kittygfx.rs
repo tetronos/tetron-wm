@@ -338,9 +338,28 @@ pub struct Shown {
 const SIXEL_BASE: u32 = 0xF000_0000;
 /// Placements kept per app; the oldest go first.
 const MAX_PLACEMENTS: usize = 64;
-/// Cell size the hosted PTY reports and image footprints assume.
+/// Default cell size the hosted PTY reports and image footprints assume, until
+/// the frontend tells the real one ([`set_cell`]).
 pub const CELL_W: u32 = 8;
 pub const CELL_H: u32 = 16;
+
+static CELL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(CELL_W << 16 | CELL_H);
+
+/// Cell size in pixels the hosted PTYs report and image footprints use: the
+/// real terminal's cell when the frontend sent it, so an app paints pictures
+/// at the size they are shown and the terminal does not scale them.
+pub fn cell() -> (u32, u32) {
+    let v = CELL.load(std::sync::atomic::Ordering::Relaxed);
+    (v >> 16, v & 0xffff)
+}
+
+/// Set the cell size (ignored when 0); true when it changed.
+pub fn set_cell(w: u32, h: u32) -> bool {
+    if w == 0 || h == 0 || w > 0xffff || h > 0xffff {
+        return false;
+    }
+    CELL.swap(w << 16 | h, std::sync::atomic::Ordering::Relaxed) != (w << 16 | h)
+}
 
 /// Captured graphics state for one hosted app.
 pub struct GraphicsState {
@@ -499,11 +518,12 @@ impl GraphicsState {
         let id = self.next_sixel;
         self.next_sixel = self.next_sixel.checked_add(1).unwrap_or(SIXEL_BASE);
         self.images.insert(id, png);
-        let cols = w.div_ceil(CELL_W).clamp(1, u16::MAX as u32) as u16;
-        let rows = h.div_ceil(CELL_H).clamp(1, u16::MAX as u32) as u16;
+        let (cell_w, cell_h) = cell();
+        let cols = w.div_ceil(cell_w).clamp(1, u16::MAX as u32) as u16;
+        let rows = h.div_ceil(cell_h).clamp(1, u16::MAX as u32) as u16;
         self.generation += 1;
         // the text row holding the bottom pixel of the band the sixel cursor ends on
-        let down = ((end_y + 5) / CELL_H).min(u16::MAX as u32) as u16;
+        let down = ((end_y + 5) / cell().1).min(u16::MAX as u32) as u16;
         self.place_resolved(id, col, row, cols, rows, CursorMove::SixelDown(down))
     }
 
@@ -639,7 +659,7 @@ fn derive_cells(png: Option<&Vec<u8>>) -> (u16, u16) {
     if let Some(bytes) = png {
         if let Ok(img) = image::load_from_memory(bytes) {
             let (w, h) = img.dimensions();
-            return (((w / CELL_W).max(1)) as u16, ((h / CELL_H).max(1)) as u16);
+            return (((w / cell().0).max(1)) as u16, ((h / cell().1).max(1)) as u16);
         }
     }
     (10, 5)

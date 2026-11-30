@@ -398,6 +398,12 @@ impl AppInstance {
         buf
     }
 
+    /// Report the pixel size again (the cell size changed): `SIGWINCH`, so the
+    /// app reads the new `TIOCGWINSZ`; the grid stays.
+    pub fn refresh_pixels(&mut self) {
+        let _ = self.master.resize(pty_size(self.cols, self.rows));
+    }
+
     /// Resize both the PTY (sends `SIGWINCH`) and the emulator grid.
     pub fn resize(&mut self, cols: i32, rows: i32) {
         self.cols = cols.max(1) as u16;
@@ -620,7 +626,8 @@ fn cursor_past_image(cols: u16, rows: u16) -> Vec<u8> {
 /// that size pictures from `TIOCGWINSZ` (chafa, img2sixel, timg) fit their cells.
 fn pty_size(cols: u16, rows: u16) -> PtySize {
     let px = |n: u16, c: u32| (n as u32 * c).min(u16::MAX as u32) as u16;
-    PtySize { rows, cols, pixel_width: px(cols, crate::kittygfx::CELL_W), pixel_height: px(rows, crate::kittygfx::CELL_H) }
+    let (cell_w, cell_h) = crate::kittygfx::cell();
+    PtySize { rows, cols, pixel_width: px(cols, cell_w), pixel_height: px(rows, cell_h) }
 }
 
 /// Hyperlink URI prefix of the invisible row anchors: `tetron-img:<pid>:<row>`.

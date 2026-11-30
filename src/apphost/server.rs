@@ -258,6 +258,7 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
                     local.mark_all_dirty();
                 }
                 Ok(HostReq::Hello { proto }) => packed_ok = proto >= 5,
+                Ok(HostReq::SetCellPx { w, h }) => local.set_cell_px(w, h),
                 Ok(HostReq::Shutdown) => {
                     *shutdown = true;
                     return;
