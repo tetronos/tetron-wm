@@ -431,3 +431,31 @@ fn chunk_padding_with_stray_bits_decodes() {
     st.apply(&tetron_wm::kittygfx::parse_one(&apc("i=3,m=0", &b)), 0, 0);
     assert!(st.png(3).is_some(), "image decoded despite stray bits");
 }
+
+#[test]
+fn chunked_transmit_with_an_id_only_on_the_opener() {
+    // kitty's spec and tetron-ladybird: `i=` on the first chunk, continuation
+    // chunks carry only `m=`. They belong to the opener's id, not id 0.
+    use base64::Engine;
+    let raw: Vec<u8> = (0..16).map(|i| i as u8).collect(); // 2x2 RGBA
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+    let (h1, h2) = b64.split_at(8);
+    let mut st = GraphicsState::new();
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=32,i=7,s=2,v=2,c=4,r=2,C=1,m=1", h1)), 6, 3);
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("m=0,q=2", h2)), 0, 0);
+    assert!(st.png(7).is_some() && st.png(0).is_none());
+    assert_eq!(st.placements.len(), 1);
+    assert_eq!((st.placements[0].image_id, st.placements[0].col, st.placements[0].row), (7, 6, 3));
+}
+
+#[test]
+fn raw_pixels_of_the_wrong_length_are_dropped_not_a_panic() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut st = GraphicsState::new();
+    // 2x2 RGB needs 12 bytes: 15 is cut to 12, 6 is dropped.
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=24,i=1,s=2,v=2", &b64.encode([9u8; 15]))), 0, 0);
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=24,i=2,s=2,v=2", &b64.encode([9u8; 6]))), 0, 0);
+    assert!(st.png(1).is_some());
+    assert!(st.png(2).is_none());
+}

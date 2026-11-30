@@ -266,6 +266,10 @@ impl AppInstance {
                             for (cmd, &at) in split.commands.iter().zip(&split.at) {
                                 parser.advance(&mut *t, &text[done..at]);
                                 done = at;
+                                // Inside a synchronized update (`?2026h`) the
+                                // parser holds the text back; the cursor the
+                                // command is placed at is in it.
+                                parser.stop_sync(&mut *t);
                                 let (col, row) = cursor_cell(&t);
                                 if let Some(shown) = g.apply(cmd, col, row) {
                                     show_image(&mut parser, &mut t, &mut g, shown);
@@ -975,3 +979,4 @@ mod tests {
         );
     }
 }
+

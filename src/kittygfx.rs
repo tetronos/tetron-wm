@@ -346,6 +346,9 @@ pub struct GraphicsState {
     pub generation: u64,              // bumped on any change (session dirty check)
     next_pid: u32,
     next_sixel: u32,
+    /// Image id of the chunked transmission in progress: continuation chunks
+    /// may carry only `m=` (the spec needs the id on the first chunk only).
+    chunking: Option<u32>,
 }
 
 impl Default for GraphicsState {
@@ -362,6 +365,7 @@ impl GraphicsState {
             generation: 0,
             next_pid: 1,
             next_sixel: SIXEL_BASE,
+            chunking: None,
         }
     }
     pub fn png(&self, id: u32) -> Option<&[u8]> { self.images.get(&id).map(|v| v.as_slice()) }
@@ -393,10 +397,16 @@ impl GraphicsState {
         let action = cmd.get('a').unwrap_or_else(|| "t".into());
         match action.as_str() {
             "t" | "T" => {
-                self.accumulate(cmd, action == "T", col, row);
+                let id = match (cmd.get('i'), cmd.get('a'), self.chunking) {
+                    (None, None, Some(id)) => id,
+                    _ => Self::num(cmd, 'i', 0),
+                };
+                self.accumulate(cmd, id, action == "T", col, row);
                 let mut moved = None;
-                if cmd.get('m').as_deref() != Some("1") {
-                    let id = Self::num(cmd, 'i', 0);
+                if cmd.get('m').as_deref() == Some("1") {
+                    self.chunking = Some(id);
+                } else {
+                    self.chunking = None;
                     // Capture the opener's display intent before consuming `pending`.
                     if let Some((display, pc, pr, pcols, prows, stay)) = self.finish_transmit(id) {
                         if display {
@@ -423,8 +433,12 @@ impl GraphicsState {
     /// Append a transmission chunk. The opener (first chunk for this id) sets the
     /// format/medium/dimensions and the display intent + placement; continuation
     /// chunks (`m=1`, no action) only append payload.
-    fn accumulate(&mut self, cmd: &GraphicsCmd, display: bool, col: u16, row: u16) {
-        let id = Self::num(cmd, 'i', 0);
+    fn accumulate(&mut self, cmd: &GraphicsCmd, id: u32, display: bool, col: u16, row: u16) {
+        // An opener (it has `a=`) starts over: an unfinished earlier
+        // transmission of this id would otherwise swallow it.
+        if cmd.get('a').is_some() {
+            self.pending.remove(&id);
+        }
         let e = self.pending.entry(id).or_insert_with(|| Pending {
             format: Self::num(cmd, 'f', 32),
             medium: cmd.get('t').and_then(|s| s.chars().next()).unwrap_or('d'),
@@ -589,10 +603,13 @@ fn inflate(data: &[u8]) -> Option<Vec<u8>> {
 
 fn reencode_raw(raw: &[u8], w: u32, h: u32, alpha: bool) -> Option<Vec<u8>> {
     if w == 0 || h == 0 { return None; }
+    // Exactly w x h pixels: the encoder panics on a longer buffer.
+    let need = (w as usize).checked_mul(h as usize)?.checked_mul(if alpha { 4 } else { 3 })?;
+    let raw = raw.get(..need)?.to_vec();
     let img = if alpha {
-        image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, raw.to_vec())?)
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, raw)?)
     } else {
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, raw.to_vec())?)
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, raw)?)
     };
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png).ok()?;
