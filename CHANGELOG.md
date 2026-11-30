@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.27] — 2026-11-29
+
 ### Added
 - Volume popover without sound (no `wpctl`, as on a TetronOS Server): it reads "No sound installed" and offers "Install sound support", which opens the Store on tetronos-sound (PipeWire and the sound card firmware). The volume control turns on by itself once sound is installed; tetron-wm looks for `wpctl` again while it is missing.
 
