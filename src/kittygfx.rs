@@ -473,7 +473,7 @@ impl GraphicsState {
     fn finish_transmit(&mut self, id: u32) -> Option<(bool, u16, u16, u16, u16, bool)> {
         let p = self.pending.remove(&id)?;
         let intent = (p.display, p.place_col, p.place_row, p.cols, p.rows, p.stay);
-        if let Some(png) = decode(&p) {
+        if let Some(png) = crate::imgstats::time("app decode+png", || decode(&p), |r| r.as_ref().map_or(0, |v| v.len())) {
             self.images.insert(id, png);
             let v = self.next_version;
             self.next_version += 1;

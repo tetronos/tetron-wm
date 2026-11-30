@@ -798,6 +798,7 @@ fn reconcile_images(
     let mut g = String::new();
     for blob in &msg.image_data {
         if transmitted.insert(blob.id) {
+            crate::imgstats::add("client transmit", blob.png_base64.len(), std::time::Duration::ZERO);
             g.push_str(&crate::kitty::transmit_b64(blob.id, &blob.png_base64));
         }
     }
@@ -817,18 +818,32 @@ fn reconcile_images(
         }
     }
     let mut ops = String::new();
-    // Remove placements that are gone, or whose image changed at the same slot.
+    // (Re)place new or moved/changed placements first, so a picture replaced
+    // at the same spot (a video frame) never leaves the cells showing between.
+    for (&pk, &(img, x, y, c, r, src, z)) in now.iter() {
+        if active.get(&pk) != Some(&(img, x, y, c, r, src, z)) {
+            crate::imgstats::add("client place", 0, std::time::Duration::ZERO);
+            let _ = write!(ops, "\x1b[{};{}H", y + 1, x + 1);
+            ops.push_str(&crate::kitty::place_z(img, pk, c, r, src, z));
+        }
+    }
+    // Then remove placements that are gone, or whose image changed at the slot.
     for (&pk, &(img, ..)) in active.iter() {
         let keep = matches!(now.get(&pk), Some(&(new_img, ..)) if new_img == img);
         if !keep {
+            crate::imgstats::add("client delete", 0, std::time::Duration::ZERO);
             ops.push_str(&crate::kitty::delete(img, pk));
         }
     }
-    // (Re)place new or moved/changed placements.
-    for (&pk, &(img, x, y, c, r, src, z)) in now.iter() {
-        if active.get(&pk) != Some(&(img, x, y, c, r, src, z)) {
-            let _ = write!(ops, "\x1b[{};{}H", y + 1, x + 1);
-            ops.push_str(&crate::kitty::place_z(img, pk, c, r, src, z));
+    // Free the data of images no visible placement shows; the daemon forgot
+    // them too and sends their data again if they come back.
+    if msg.frees_images {
+        let mut gone: Vec<u64> = transmitted.iter().filter(|id| !msg.images.iter().any(|p| p.visible && p.id == **id)).copied().collect();
+        gone.sort_unstable();
+        for id in gone {
+            crate::imgstats::add("client free", 0, std::time::Duration::ZERO);
+            transmitted.remove(&id);
+            ops.push_str(&crate::kitty::delete_image(id));
         }
     }
     if !ops.is_empty() {
@@ -1131,6 +1146,7 @@ mod tests {
             notice: None,
             fullscreen: None,
             dictate: None,
+            frees_images: false,
         }
     }
 
@@ -1166,6 +1182,52 @@ mod tests {
         assert!(g.contains(&format!("p={LAYER_KEY},c=80,r=24,z=-1073741825,C=1")), "{g:?}");
         // An unchanged frame re-places nothing.
         assert!(reconcile_images(&msg, &mut transmitted, &mut active).is_empty());
+    }
+
+    fn blob(id: u64) -> crate::protocol::ImageBlob {
+        crate::protocol::ImageBlob { id, png_base64: "AAAA".into() }
+    }
+
+    fn at(id: u64, x: i32) -> ImagePlacement {
+        ImagePlacement { z: None, id, rect: Rect::new(x, 1, 4, 2), cols: 4, rows: 2, visible: true, src: None }
+    }
+
+    #[test]
+    fn a_replaced_picture_is_placed_before_the_old_is_removed_and_its_data_freed() {
+        // A video frame: image 2 replaces image 1 at the same spot.
+        let mut transmitted = std::collections::HashSet::new();
+        let mut active = std::collections::HashMap::new();
+        let mut first = frame_with(vec![at(1, 2)]);
+        first.image_data = vec![blob(1)];
+        first.frees_images = true;
+        reconcile_images(&first, &mut transmitted, &mut active);
+        let mut next = frame_with(vec![at(2, 2)]);
+        next.image_data = vec![blob(2)];
+        next.frees_images = true;
+        let g = reconcile_images(&next, &mut transmitted, &mut active);
+        let place = g.find("a=p,i=2").expect("new picture placed");
+        let delete = g.find("a=d,d=i,i=1").expect("old placement removed");
+        assert!(place < delete, "place first: {g:?}");
+        assert!(g.contains("a=d,d=I,i=1,"), "old data freed: {g:?}");
+        assert_eq!(transmitted.iter().copied().collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn an_older_daemon_frees_nothing_and_a_hidden_picture_keeps_its_data() {
+        let mut transmitted = std::collections::HashSet::new();
+        let mut active = std::collections::HashMap::new();
+        let mut first = frame_with(vec![at(1, 2)]);
+        first.image_data = vec![blob(1)];
+        reconcile_images(&first, &mut transmitted, &mut active);
+        let g = reconcile_images(&frame_with(Vec::new()), &mut transmitted, &mut active);
+        assert!(!g.contains("d=I"), "{g:?}");
+        assert!(transmitted.contains(&1));
+        // From a daemon that frees, a placement at an unaddressable spot still
+        // counts as shown: the daemon keeps it too, so its data stays.
+        let mut off = frame_with(vec![at(1, -3)]);
+        off.frees_images = true;
+        let g = reconcile_images(&off, &mut transmitted, &mut active);
+        assert!(!g.contains("d=I"), "{g:?}");
     }
 
     #[test]

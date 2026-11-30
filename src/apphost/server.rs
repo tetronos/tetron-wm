@@ -300,7 +300,8 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
             for pl in &placements {
                 if seen.get(&pl.image_id) != Some(&pl.version) {
                     if let Some(png) = local.image_png(id, pl.image_id) {
-                        images.push(ImgBlob { image_id: pl.image_id, png_b64: crate::kitty::b64(&png) });
+                        let png_b64 = crate::imgstats::time("host b64", || crate::kitty::b64(&png), |s| s.len());
+                        images.push(ImgBlob { image_id: pl.image_id, png_b64 });
                         seen.insert(pl.image_id, pl.version);
                     }
                 }

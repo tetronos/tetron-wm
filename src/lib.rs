@@ -54,6 +54,7 @@ pub mod glyphs;
 pub mod iconset;
 pub mod kitty;
 pub mod kittygfx;
+pub mod imgstats;
 pub mod contextmenu;
 pub mod fullscreen;
 pub mod imageview;

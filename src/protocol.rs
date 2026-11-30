@@ -60,6 +60,12 @@ pub struct FrameMsg {
     /// `mode`. The client forwards it to its provider. One frame only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dictate: Option<String>,
+    /// The daemon forgets an image as soon as no visible placement shows it,
+    /// and sends its data again if it comes back: the client may free the
+    /// terminal's copy then (a video frame replaced by the next). False from
+    /// an older daemon, which sends each image once, so the client keeps all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frees_images: bool,
 }
 
 /// A run of changed cells on one row, left to right from `x`, that share

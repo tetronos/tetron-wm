@@ -76,6 +76,12 @@ pub fn place_z(id: u64, place: u32, cols: u16, rows: u16, src: Option<[u32; 4]>,
     }
 }
 
+/// Delete image `id`, its placements and its transmitted data.
+pub fn delete_image(id: u64) -> String {
+    let id = id as u32; // Kitty image ids are 32-bit
+    format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\")
+}
+
 /// Delete the placement `place` of image `id` (keeps the transmitted data).
 pub fn delete(id: u64, place: u32) -> String {
     let id = id as u32; // Kitty image ids are 32-bit
