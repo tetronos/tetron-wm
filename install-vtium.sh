@@ -217,13 +217,16 @@ write_fallback() {
 #!/bin/sh
 # managed by install-vtium.sh (tetron-wm): vtium failed on VT $1 (vtium-getty@ runs this).
 # Start kmscon there when it is installed (truecolor and mouse for tetron-wm), else
-# vtium's own fallback, which starts a getty.
+# vtium's own fallback, which starts a getty; when vtium itself can not run (a
+# broken binary or library), start the getty directly.
 vt=$1
 [ -n "$vt" ] || exit 1
 if command -v kmscon >/dev/null 2>&1 && systemctl cat "kmsconvt@$vt.service" >/dev/null 2>&1; then
 	exec systemctl --no-block start "kmsconvt@$vt.service"
 fi
-exec vtium console fallback "$vt"
+vtium console fallback "$vt" && exit 0
+echo "vtium console fallback failed: starting getty@$vt"
+exec systemctl --no-block start "getty@$vt.service"
 EOF
 	$SUDO chmod 0755 "$FALLBACK"
 	printf '%s\n[Service]\nExecStart=\nExecStart=%s %%i\n' "$MARK" "$FALLBACK" | $SUDO tee "$FALLBACK_DROPIN" >/dev/null
