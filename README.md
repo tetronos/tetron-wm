@@ -145,6 +145,7 @@ It asks before every step, is safe to re-run, and `--uninstall` puts your login 
 
 - Step-by-step: [docs/SETUP_tetron-wm_bare_console_kmscon.md](docs/SETUP_tetron-wm_bare_console_kmscon.md)
 - Why each piece is needed, with diagrams: [the bare console guide](https://tetronos.github.io/tetron-wm/tetron-wm_bare_console_guide.html)
+- Just VTium (truecolor, mouse and real pictures; Debian 13+, Ubuntu 24.04+ amd64, Arch): [install-vtium.sh](install-vtium.sh); `--check` verifies an install
 - Just kmscon: [install-kmscon.sh](install-kmscon.sh)
 - Mouse on a plain Linux VT comes from the `gpm` service (`sudo apt install gpm`). Without a mouse, every window can still be switched (leader `Tab`, leader `f`) and moved or resized (leader `w`) from the keyboard, and the right-click menu of a file opens with leader `.`.
 
