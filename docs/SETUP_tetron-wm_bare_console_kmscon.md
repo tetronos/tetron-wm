@@ -226,7 +226,7 @@ wallpaper = "your-image.jpg"   # or "default" for the theme's own picture
 wallpaper_enabled = true
 # truecolor = true          # if kmscon colors look 256-ish
 # icon_style = "ascii"      # default; "nerd" needs the font from B4; "emoji" also works
-# desktop_scrim = "none"    # backing behind icon labels over a wallpaper; or "#rrggbb[aa]"
+# desktop_scrim = "on"      # backing behind icon labels over a wallpaper (off by default); or "#rrggbb[aa]"
 ```
 
 ---

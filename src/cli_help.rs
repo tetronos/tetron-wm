@@ -44,7 +44,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("open_with", "none", "[open_with] extra right-click Open with... programs per role, e.g. video = [\"casttui\"]"),
     ("filemanager_view", "-", "default file manager view: icon | list"),
     ("desktop_enabled", "true", "show desktop icons"),
-    ("desktop_scrim", "#000000c8", "icon label backdrop over wallpaper; none/off disables"),
+    ("desktop_scrim", "off", "icon label backdrop over wallpaper: on (#000000c8) or a color; unset/none/off is no backdrop"),
     ("desktop_pins", "[]", "[[desktop_pins]] pinned desktop shortcuts"),
     ("desktop_positions", "{}", "legacy: now in ~/.local/share/tetron-wm/state.toml"),
     ("assistant_command", "opencode", "assistant agent: an agent id (Settings > AI lists them) or a command line"),

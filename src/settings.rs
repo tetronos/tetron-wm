@@ -922,10 +922,11 @@ impl Settings {
                 let fresh = cur == crate::wallpaper::DEFAULT_NAME;
                 self.text = Some(TextEdit { target: TextTarget::Wallpaper, buf: cur.to_string(), error: false, fresh });
             }
-            // Icon label scrim on/off: "on" keeps the default (or a configured
-            // color); "off" stores "none" so labels sit directly on the wallpaper.
+            // Icon label scrim on/off, off by default: "on" stores "on" (the
+            // semi-transparent black); "off" clears it, so labels sit directly
+            // on the wallpaper. A configured color counts as on.
             (APPEARANCE, 3) => {
-                self.cfg.desktop_scrim = if scrim_on(&self.cfg) { Some("none".into()) } else { None };
+                self.cfg.desktop_scrim = if scrim_on(&self.cfg) { None } else { Some("on".into()) };
             }
             (APPEARANCE, 4) => {
                 use crate::iconset::IconStyle::*;
@@ -1910,7 +1911,7 @@ fn toggle_val(on: bool) -> String {
 fn scrim_on(cfg: &Config) -> bool {
     !matches!(
         cfg.desktop_scrim.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref(),
-        Some("none") | Some("off")
+        None | Some("") | Some("none") | Some("off")
     )
 }
 
@@ -2455,11 +2456,18 @@ mod tests {
             s.next_section();
         }
         s.sel = 3; // "Icon label scrim" row
-        assert!(s.config().desktop_scrim.is_none()); // default = on
+        assert!(s.config().desktop_scrim.is_none()); // default = off
+        assert!(!scrim_on(s.config()));
         s.toggle();
-        assert_eq!(s.config().desktop_scrim.as_deref(), Some("none")); // -> off
+        assert_eq!(s.config().desktop_scrim.as_deref(), Some("on")); // -> on
+        assert!(scrim_on(s.config()));
         s.toggle();
-        assert!(s.config().desktop_scrim.is_none()); // -> back on
+        assert!(s.config().desktop_scrim.is_none()); // -> back off
+        // A configured color counts as on; the toggle turns it off.
+        s.cfg.desktop_scrim = Some("#112233aa".into());
+        assert!(scrim_on(s.config()));
+        s.toggle();
+        assert!(s.config().desktop_scrim.is_none());
     }
 
     #[test]

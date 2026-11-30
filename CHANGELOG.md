@@ -9,6 +9,9 @@ carry user-visible feature work and the occasional breaking config change.
 ### Added
 - Volume popover without sound (no `wpctl`, as on a TetronOS Server): it reads "No sound installed" and offers "Install sound support", which opens the Store on tetronos-sound (PipeWire and the sound card firmware). The volume control turns on by itself once sound is installed; tetron-wm looks for `wpctl` again while it is missing.
 
+### Changed
+- Settings > Appearance > Icon label scrim is off by default: desktop icon labels sit directly on the wallpaper picture. Turn it on there, or set `desktop_scrim = "on"` (or a color) in the config.
+
 ### Fixed
 - Touchpad tap then tap-and-hold now drags a window. The second press came within the double-click time and was handled only as a double click, so no move started. A double click on the title text still renames the window, on release, and only when the window did not move.
 

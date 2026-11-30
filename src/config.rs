@@ -221,9 +221,10 @@ pub struct Config {
     pub desktop_enabled: bool,
     /// Background "scrim" drawn behind desktop icon glyphs and labels **when a
     /// wallpaper is shown**, for legibility. A color (`#rrggbb`, `#rrggbbaa`, or
-    /// a named color); `"none"` (or `"off"`) disables it so labels sit directly
-    /// on the wallpaper. Unset = a semi-transparent black (`#000000c8`). It has
-    /// no effect on the plain (solid) desktop, which never draws a scrim.
+    /// a named color), or `"on"` for the default semi-transparent black
+    /// (`#000000c8`). Unset, `"none"` or `"off"`: no scrim, labels sit directly
+    /// on the wallpaper (off by default since 0.15.27). It has no effect on the
+    /// plain (solid) desktop, which never draws a scrim.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_scrim: Option<String>,
     /// Pinned desktop shortcuts (reuses AppEntry); shown alongside ~/Desktop files.
@@ -349,18 +350,19 @@ pub struct Config {
 
 impl Config {
     /// Resolve the desktop icon-label scrim color (see [`desktop_scrim`]).
-    /// Unset → a semi-transparent black; `"none"`/`"off"` → transparent (no
-    /// scrim); any other value → that color, falling back to the default when it
-    /// does not parse.
+    /// Unset, `"none"` or `"off"` → transparent (no scrim, the default); `"on"`
+    /// → a semi-transparent black; any other value → that color, falling back
+    /// to the semi-transparent black when it does not parse.
     ///
     /// [`desktop_scrim`]: Self::desktop_scrim
     pub fn desktop_scrim_color(&self) -> crate::cell::Rgba {
         const DEFAULT: crate::cell::Rgba = crate::cell::Rgba { r: 0, g: 0, b: 0, a: 200 };
         match self.desktop_scrim.as_deref().map(str::trim) {
-            None | Some("") => DEFAULT,
+            None | Some("") => crate::cell::Rgba::TRANSPARENT,
             Some(s) if s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("off") => {
                 crate::cell::Rgba::TRANSPARENT
             }
+            Some(s) if s.eq_ignore_ascii_case("on") => DEFAULT,
             Some(s) => crate::badge::parse_color(s).unwrap_or(DEFAULT),
         }
     }
