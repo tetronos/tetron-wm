@@ -775,7 +775,8 @@ pub struct SessionCore {
     desktop_last_mtime: Option<std::time::SystemTime>,
     /// Maps a hosted app's Kitty image id `(window, kitty_id)` to the `ImageStore`
     /// id its PNG was loaded under (populated by [`refresh_app_graphics`]).
-    app_image_ids: HashMap<(WindowId, u32), u64>,
+    /// Loaded app images: (window, app image id) -> (image store id, version).
+    app_image_ids: HashMap<(WindowId, u32), (u64, u64)>,
     /// Background loader for file-manager / desktop thumbnails (off the desktop
     /// loop so a slow/offloaded image never freezes the UI).
     thumb_loader: crate::thumbnail::ThumbLoader,
@@ -2019,15 +2020,16 @@ impl SessionCore {
         // First pass: collect the (window, kitty_id, png) we still need to load,
         // cloning the PNG bytes so the app's graphics lock is released before we
         // mutably borrow `self.images`.
-        let mut needed: Vec<(WindowId, u32, Vec<u8>)> = Vec::new();
+        // An image the app sent again under the same id (new version) is loaded again.
+        let mut needed: Vec<(WindowId, u32, u64, Vec<u8>)> = Vec::new();
         for (id, content) in &self.contents {
             if let WinContent::App(aid) = content {
                 for pl in self.apphost.placements(*aid) {
-                    if self.app_image_ids.contains_key(&(*id, pl.image_id)) {
+                    if self.app_image_ids.get(&(*id, pl.image_id)).is_some_and(|&(_, v)| v == pl.version) {
                         continue;
                     }
                     if let Some(png) = self.apphost.image_png(*aid, pl.image_id) {
-                        needed.push((*id, pl.image_id, png));
+                        needed.push((*id, pl.image_id, pl.version, png));
                     }
                 }
             }
@@ -2035,9 +2037,15 @@ impl SessionCore {
         // Second pass: load + record (no app graphics borrow held).
         let bound_w = (self.w.max(1) as u32) * 8;
         let bound_h = (self.h.max(1) as u32) * 16;
-        for (win, kitty_id, png) in needed {
+        for (win, kitty_id, version, png) in needed {
             if let Some(img) = self.images.load_bytes(&png, bound_w, bound_h) {
-                self.app_image_ids.insert((win, kitty_id), img);
+                if let Some((old, _)) = self.app_image_ids.insert((win, kitty_id), (img, version)) {
+                    // Free the replaced pixels (a video frame) unless another
+                    // window shows the same picture.
+                    if old != img && !self.app_image_ids.values().any(|&(i, _)| i == old) {
+                        self.images.remove(old);
+                    }
+                }
             }
         }
     }
@@ -6830,7 +6838,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             let cr = w.content_rect();
             let vis = self.fully_unobstructed(w);
             for pl in &placements {
-                if let Some(&img) = self.app_image_ids.get(&(w.id, pl.image_id)) {
+                if let Some(&(img, _)) = self.app_image_ids.get(&(w.id, pl.image_id)) {
                     images.extend(self.pane_image(cr, pl, img, vis));
                 }
             }
@@ -6944,7 +6952,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 Some(WinContent::App(aid)) => {
                     let aid = *aid;
                     for pl in self.apphost.placements(aid) {
-                        if let Some(&img) = self.app_image_ids.get(&(fid, pl.image_id)) {
+                        if let Some(&(img, _)) = self.app_image_ids.get(&(fid, pl.image_id)) {
                             images.extend(self.pane_image(wa, &pl, img, true));
                         }
                     }

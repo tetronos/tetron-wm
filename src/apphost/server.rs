@@ -220,7 +220,7 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
     let mut last_placements: HashMap<AppId, Vec<crate::kittygfx::Placement>> = HashMap::new();
     let mut last_mouse: HashMap<AppId, crate::mouse::AppMouse> = HashMap::new();
     let mut last_cursor: HashMap<AppId, Option<(u16, u16)>> = HashMap::new();
-    let mut sent_images: HashMap<AppId, HashSet<u32>> = HashMap::new();
+    let mut sent_images: HashMap<AppId, HashMap<u32, u64>> = HashMap::new();
     // The frontend announced v5 (`HostReq::Hello`): send packed grids.
     let mut packed_ok = false;
 
@@ -298,10 +298,10 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
             let seen = sent_images.entry(id).or_default();
             let mut images = Vec::new();
             for pl in &placements {
-                if !seen.contains(&pl.image_id) {
+                if seen.get(&pl.image_id) != Some(&pl.version) {
                     if let Some(png) = local.image_png(id, pl.image_id) {
                         images.push(ImgBlob { image_id: pl.image_id, png_b64: crate::kitty::b64(&png) });
-                        seen.insert(pl.image_id);
+                        seen.insert(pl.image_id, pl.version);
                     }
                 }
             }

@@ -27,3 +27,12 @@ fn corrupt_bytes_return_none() {
     let mut s = ImageStore::new();
     assert!(s.load_bytes(&[1, 2, 3, 4], 40, 40).is_none());
 }
+
+#[test]
+fn a_small_image_is_never_scaled_up() {
+    // An app's 24 x 32 icon must stay 24 x 32: scaled up to the screen bound it
+    // took megabytes of the terminal's image memory, which then dropped others.
+    let mut s = ImageStore::new();
+    let id = s.load_bytes(&red_png(24, 32), 1456, 912).unwrap();
+    assert_eq!(s.dimensions(id), Some((24, 32)));
+}

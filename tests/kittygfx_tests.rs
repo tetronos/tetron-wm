@@ -459,3 +459,21 @@ fn raw_pixels_of_the_wrong_length_are_dropped_not_a_panic() {
     assert!(st.png(1).is_some());
     assert!(st.png(2).is_none());
 }
+
+#[test]
+fn sending_an_image_again_gives_its_placement_a_new_version() {
+    // tetron-ladybird sends new pixels under the same id (a page that finished
+    // loading, video): the version tells the apphost and frontend to reload.
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut st = GraphicsState::new();
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=24,i=5,s=2,v=2,c=2,r=1,C=1", &b64.encode([1u8; 12]))), 0, 0);
+    let v1 = st.placements[0].version;
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=T,f=24,i=5,s=2,v=2,c=2,r=1,C=1", &b64.encode([2u8; 12]))), 0, 0);
+    assert_eq!(st.placements.len(), 1);
+    assert!(st.placements[0].version > v1);
+    // Transmit only (a=t) also updates the existing placement's version.
+    let v2 = st.placements[0].version;
+    st.apply(&tetron_wm::kittygfx::parse_one(&apc("a=t,f=24,i=5,s=2,v=2", &b64.encode([3u8; 12]))), 0, 0);
+    assert!(st.placements[0].version > v2);
+}

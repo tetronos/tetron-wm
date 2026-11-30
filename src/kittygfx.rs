@@ -303,6 +303,11 @@ pub struct Placement {
     pub src_row: u16,
     #[serde(default)]
     pub full_rows: u16,
+    /// Version of the image's pixels: an app that sends new pixels under the
+    /// same id (video, a page that finished loading) gets a new version, so
+    /// the apphost sends them on and the frontend loads them again.
+    #[serde(default)]
+    pub version: u64,
 }
 
 /// Where the cursor goes after an image is shown.
@@ -346,6 +351,9 @@ pub struct GraphicsState {
     pub generation: u64,              // bumped on any change (session dirty check)
     next_pid: u32,
     next_sixel: u32,
+    /// Version of each image's pixels (see [`Placement::version`]).
+    versions: HashMap<u32, u64>,
+    next_version: u64,
     /// Image id of the chunked transmission in progress: continuation chunks
     /// may carry only `m=` (the spec needs the id on the first chunk only).
     chunking: Option<u32>,
@@ -366,6 +374,8 @@ impl GraphicsState {
             next_pid: 1,
             next_sixel: SIXEL_BASE,
             chunking: None,
+            versions: HashMap::new(),
+            next_version: 1,
         }
     }
     pub fn png(&self, id: u32) -> Option<&[u8]> { self.images.get(&id).map(|v| v.as_slice()) }
@@ -465,6 +475,12 @@ impl GraphicsState {
         let intent = (p.display, p.place_col, p.place_row, p.cols, p.rows, p.stay);
         if let Some(png) = decode(&p) {
             self.images.insert(id, png);
+            let v = self.next_version;
+            self.next_version += 1;
+            self.versions.insert(id, v);
+            for pl in self.placements.iter_mut().filter(|pl| pl.image_id == id) {
+                pl.version = v;
+            }
         }
         Some(intent)
     }
@@ -516,7 +532,8 @@ impl GraphicsState {
         self.placements.retain(|pl| pl.image_id != id); // one placement per id (spike)
         let pid = self.next_pid;
         self.next_pid = self.next_pid.wrapping_add(1).max(1);
-        self.placements.push(Placement { image_id: id, col, row, cols, rows, pid, ..Default::default() });
+        let version = self.versions.get(&id).copied().unwrap_or(0);
+        self.placements.push(Placement { image_id: id, col, row, cols, rows, pid, version, ..Default::default() });
         while self.placements.len() > MAX_PLACEMENTS {
             let old = self.placements.remove(0);
             self.forget(&old);

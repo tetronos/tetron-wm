@@ -29,7 +29,9 @@ impl ImageStore {
     /// `None` if the bytes aren't a decodable image.
     pub fn load_bytes(&mut self, bytes: &[u8], max_w: u32, max_h: u32) -> Option<ImageId> {
         let img = image::load_from_memory(bytes).ok()?;
-        let scaled = img.thumbnail(max_w.max(1), max_h.max(1));
+        // `thumbnail` also scales UP to the bound: a 24 px icon became a
+        // screen-sized picture, megabytes in the terminal's image memory.
+        let scaled = if img.width() > max_w.max(1) || img.height() > max_h.max(1) { img.thumbnail(max_w.max(1), max_h.max(1)) } else { img };
         let (w, h) = (scaled.width(), scaled.height());
         let mut png = std::io::Cursor::new(Vec::new());
         scaled.write_to(&mut png, image::ImageFormat::Png).ok()?;

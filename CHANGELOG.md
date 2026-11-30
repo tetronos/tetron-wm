@@ -6,6 +6,10 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- Pictures an app sends again under the same image id (tetron-ladybird: a page that finished loading, video, animation) now update in the window; only the first version was ever shown, often a blank placeholder.
+- Small images from apps and the desktop are no longer scaled up to the screen size before they go to the terminal. A 24 px icon took megabytes of the terminal's image memory, and VTium then dropped other pictures, such as a page's logo.
+
 ## [0.15.30] — 2026-11-30
 
 ### Fixed
