@@ -4107,7 +4107,10 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
             ClientMsg::TrayKey(key) => {
                 let intent = match self.tray.open() {
-                    Some(crate::tray::SegmentKind::Volume) => self.tray.volume_key(key),
+                    Some(crate::tray::SegmentKind::Volume) => {
+                        let sound = self.tray_state.read().map(|s| s.caps.volume).unwrap_or(true);
+                        self.tray.volume_key(key, sound)
+                    }
                     Some(crate::tray::SegmentKind::Brightness) => self.tray.brightness_key(key),
                     _ => None,
                 };

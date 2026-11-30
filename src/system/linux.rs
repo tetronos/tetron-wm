@@ -29,7 +29,9 @@ pub fn wifi_connect_argv(ssid: &str) -> Vec<String> {
 }
 
 pub struct LinuxBackend {
-    has_wpctl: bool,
+    /// `wpctl` found; looked up again while missing, so sound installed after
+    /// start (the volume popover's "Install sound support") is picked up.
+    has_wpctl: std::sync::atomic::AtomicBool,
     has_nmcli: bool,
     has_bt: bool,
 }
@@ -37,10 +39,22 @@ pub struct LinuxBackend {
 impl LinuxBackend {
     pub fn new() -> Self {
         Self {
-            has_wpctl: run_capped("which", &["wpctl"], 1).is_some(),
+            has_wpctl: crate::paths::on_path("wpctl").into(),
             has_nmcli: run_capped("which", &["nmcli"], 1).is_some(),
             has_bt: run_capped("which", &["bluetoothctl"], 1).is_some(),
         }
+    }
+}
+
+impl LinuxBackend {
+    /// Whether `wpctl` is there: once found it stays; while missing, a `$PATH`
+    /// lookup (no process) on each call.
+    fn wpctl(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !self.has_wpctl.load(Relaxed) && crate::paths::on_path("wpctl") {
+            self.has_wpctl.store(true, Relaxed);
+        }
+        self.has_wpctl.load(Relaxed)
     }
 }
 
@@ -53,7 +67,7 @@ impl Default for LinuxBackend {
 impl SystemMonitor for LinuxBackend {
     fn read_parts(&self, want: Want) -> SystemReadout {
         SystemReadout {
-            volume: if want.volume && self.has_wpctl { read_volume() } else { VolumeInfo::default() },
+            volume: if want.volume && self.wpctl() { read_volume() } else { VolumeInfo::default() },
             wifi: if want.net && self.has_nmcli { read_wifi() } else { None },
             net: if want.net { read_net() } else { None },
             known_networks: if want.net && self.has_nmcli { read_known() } else { Vec::new() },
@@ -62,7 +76,7 @@ impl SystemMonitor for LinuxBackend {
     }
     fn caps(&self) -> BackendCaps {
         BackendCaps {
-            volume: self.has_wpctl,
+            volume: self.wpctl(),
             wifi: self.has_nmcli,
             bluetooth: self.has_bt,
         }

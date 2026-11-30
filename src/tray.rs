@@ -495,6 +495,19 @@ pub fn calendar_app(
     (!removed).then(|| ("Get calcurse (Store)".to_string(), ControlIntent::OpenStoreSearch("calcurse".into())))
 }
 
+/// The volume popover's row when there is no sound backend (`wpctl` missing):
+/// on TetronOS "Install sound support", the Store entry tetronos-sound;
+/// elsewhere `None` (the mixer row stays).
+pub fn sound_install_link(sound: bool, tetronos: bool) -> Option<(String, ControlIntent)> {
+    (!sound && tetronos && cfg!(target_os = "linux"))
+        .then(|| ("Install sound support".to_string(), ControlIntent::OpenStoreSearch("tetronos-sound".into())))
+}
+
+/// Whether this is TetronOS: tetronos-core is installed (dpkg).
+pub fn is_tetronos() -> bool {
+    std::path::Path::new("/var/lib/dpkg/info/tetronos-core.list").exists()
+}
+
 /// The volume mixer row for the live config and glyph tier.
 pub fn volume_mixer_now(tools: &crate::traytools::TrayTools) -> Option<(String, ControlIntent)> {
     volume_mixer(tools, &crate::catalog::is_installed, crate::iconset::style() == crate::iconset::IconStyle::Ascii)
@@ -565,8 +578,10 @@ impl Tray {
     /// `[tray_tools] volume`, or on Linux a Store search for wiremix when none
     /// is installed (an empty `volume` list in the config removes the row).
     /// On the ascii icon tier (bare console) wiremix gets its ASCII char set.
-    pub fn volume_link(&self) -> Option<(String, ControlIntent)> {
-        volume_mixer_now(&self.tools)
+    /// The volume popover's link row; `sound` is whether a sound backend
+    /// exists (`BackendCaps::volume`).
+    pub fn volume_link(&self, sound: bool) -> Option<(String, ControlIntent)> {
+        sound_install_link(sound, is_tetronos()).or_else(|| volume_mixer_now(&self.tools))
     }
 
     /// The highlighted volume popover row (0 level, 1 link), for tests.
@@ -578,8 +593,8 @@ impl Tray {
     /// any row, Up / Down move between the level and the link row, Enter opens
     /// the link (or closes on the level row), `m` / Space mute, Esc closes.
     /// Returns the intent for the session to apply.
-    pub fn volume_key(&mut self, key: TrayKey) -> Option<ControlIntent> {
-        let link = self.volume_link();
+    pub fn volume_key(&mut self, key: TrayKey, sound: bool) -> Option<ControlIntent> {
+        let link = self.volume_link(sound);
         match key {
             TrayKey::Left => Some(ControlIntent::VolumeDown),
             TrayKey::Right => Some(ControlIntent::VolumeUp),
@@ -828,7 +843,7 @@ impl Tray {
     }
 
     fn render_volume(&self, w: i32, _h: i32, anchor_x: i32, st: &St) -> Rendered {
-        let link = self.volume_link();
+        let link = self.volume_link(st.caps.volume);
         let box_w = 26;
         // Rows: title, level bar, [link], key hint, plus the two border rows.
         let box_h = 5 + link.is_some() as i32;
@@ -837,7 +852,12 @@ impl Tray {
         fill_box(&mut buf, box_w, box_h);
         let t = crate::theme::current();
         let v = &st.volume;
-        buf.write_str(2, 1, &format!("Volume {}{}", v.level, if v.muted { " (muted)" } else { "" }), t.text, t.window_bg);
+        let title = if !st.caps.volume && cfg!(target_os = "linux") {
+            "No sound installed".to_string()
+        } else {
+            format!("Volume {}{}", v.level, if v.muted { " (muted)" } else { "" })
+        };
+        buf.write_str(2, 1, &title, t.text, t.window_bg);
         // The keyboard row highlight: the whole inner width of the selected row.
         let sel_y = 2 + self.vol_sel as i32;
         let bg_at = |y: i32| if y == sel_y { t.active_bg } else { t.window_bg };
@@ -1227,6 +1247,16 @@ mod tests {
     }
 
     #[test]
+    fn no_sound_on_tetronos_offers_tetronos_sound() {
+        let link = sound_install_link(false, true);
+        if cfg!(target_os = "linux") {
+            assert_eq!(link, Some(("Install sound support".into(), ControlIntent::OpenStoreSearch("tetronos-sound".into()))));
+        }
+        assert_eq!(sound_install_link(true, true), None, "sound present: the mixer row stays");
+        assert_eq!(sound_install_link(false, false), None, "not TetronOS: no tetronos-sound to offer");
+    }
+
+    #[test]
     fn calendar_opens_calcurse_or_offers_it_from_the_store() {
         let tools = crate::traytools::TrayTools::new();
         let (label, intent) = calendar_app(&tools, &|p| p == "calcurse").unwrap();
@@ -1274,17 +1304,17 @@ mod tests {
     fn volume_keys_step_level_move_rows_and_close() {
         let mut tray = Tray::new();
         tray.open_at(SegmentKind::Volume, 50);
-        assert_eq!(tray.volume_key(TrayKey::Left), Some(ControlIntent::VolumeDown));
-        assert_eq!(tray.volume_key(TrayKey::Right), Some(ControlIntent::VolumeUp));
-        assert_eq!(tray.volume_key(TrayKey::Mute), Some(ControlIntent::ToggleMute));
+        assert_eq!(tray.volume_key(TrayKey::Left, true), Some(ControlIntent::VolumeDown));
+        assert_eq!(tray.volume_key(TrayKey::Right, true), Some(ControlIntent::VolumeUp));
+        assert_eq!(tray.volume_key(TrayKey::Mute, true), Some(ControlIntent::ToggleMute));
         // Enter on the level row just closes.
-        assert_eq!(tray.volume_key(TrayKey::Enter), None);
+        assert_eq!(tray.volume_key(TrayKey::Enter, true), None);
         assert_eq!(tray.open(), None);
         tray.open_at(SegmentKind::Volume, 50);
-        tray.volume_key(TrayKey::Down);
-        tray.volume_key(TrayKey::Up);
+        tray.volume_key(TrayKey::Down, true);
+        tray.volume_key(TrayKey::Up, true);
         assert_eq!(tray.volume_row(), 0);
-        tray.volume_key(TrayKey::Esc);
+        tray.volume_key(TrayKey::Esc, true);
         assert_eq!(tray.open(), None);
     }
 }

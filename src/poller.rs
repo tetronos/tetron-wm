@@ -78,7 +78,6 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
         .checked_sub(Duration::from_secs(10))
         .unwrap_or_else(Instant::now);
     let mut seen_kick = gate.1.kick_gen();
-    let caps = backend.caps();
     // The network and Bluetooth reads (nmcli, bluetoothctl) start D-Bus clients
     // and cost far more than the volume read, so they refresh less often.
     let mut last_radio = last_slow;
@@ -161,9 +160,10 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             s.mem.total = total;
             s.battery = battery;
             s.brightness = brightness;
-            // Capabilities are cheap and fixed; always set so segments that depend
-            // on them (Bluetooth) exist even when their data is not being read.
-            s.caps = caps;
+            // Capabilities are cheap; always set so segments that depend on them
+            // (Bluetooth) exist even when their data is not being read. Read each
+            // pass: sound installed after start turns the volume control on.
+            s.caps = backend.caps();
             if let Some(r) = readout {
                 if want.net {
                     s.wifi = r.wifi;
