@@ -4,6 +4,16 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
+/// Width and height from a PNG's header, or None for other bytes.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
 /// Content hash of a downscaled PNG.
 pub type ImageId = u64;
 
