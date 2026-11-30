@@ -156,7 +156,7 @@ const TERM_PRESETS: &[(&str, Option<&str>, Option<&str>)] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TextTarget {
     Wallpaper,
-    /// Appearance → Launcher label (menubar button text).
+    /// Launcher → Launcher label (menubar button text).
     LauncherLabel,
     TermBg,
     TermFg,
@@ -636,9 +636,9 @@ impl Settings {
     fn item_count(&self) -> usize {
         match self.section {
             WINDOWS => 10,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service
-            APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop icons, launcher label, colors, get more themes [, install chafa]
+            APPEARANCE => 8 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop icons, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
-            LAUNCHER => self.cfg.launcher.len() + 2,  // custom apps, "＋ Add app…", Power menu
+            LAUNCHER => self.cfg.launcher.len() + 3,  // custom apps, "＋ Add app…", Power menu, Launcher label
             CONFIG_EDIT => 4,                          // open in editor, create or reset, reload, log level
             DEFAULT_APPS => DEFAULT_APP_ROLES.len(),
             ASSISTANT => 4,                            // AI: open-as mode, agent, working folder, MCP
@@ -936,19 +936,14 @@ impl Settings {
                 self.cfg.icon_style = all[next];
             }
             (APPEARANCE, 5) => self.cfg.desktop_enabled = flip(self.cfg.desktop_enabled, dir),
-            // Launcher label: Enter opens the text box (up to 6 characters, or
-            // `@session`); ←/→ do nothing, it is free text.
-            (APPEARANCE, 6) if dir == 0 => {
-                self.text = Some(TextEdit { target: TextTarget::LauncherLabel, buf: self.cfg.launcher_label.clone(), error: false, fresh: false });
-            }
-            (APPEARANCE, 7) => {
+            (APPEARANCE, 6) => {
                 let cur = COLOR_CHOICES.iter().position(|(v, _)| crate::display::ColorDepth::parse(v) == crate::display::ColorDepth::parse(&self.cfg.colors)).unwrap_or(0);
                 let n = COLOR_CHOICES.len();
                 let next = if dir == -1 { (cur + n - 1) % n } else { (cur + 1) % n };
                 self.cfg.colors = COLOR_CHOICES[next].0.to_string();
             }
-            (APPEARANCE, 9) if dir == 0 && self.chafa_missing() => self.action = Some(SettingsAction::InstallChafa),
-            (APPEARANCE, 8) if dir == 0 && !self.themes_busy => {
+            (APPEARANCE, 8) if dir == 0 && self.chafa_missing() => self.action = Some(SettingsAction::InstallChafa),
+            (APPEARANCE, 7) if dir == 0 && !self.themes_busy => {
                 self.themes_busy = true;
                 self.themes_status = "Starting".into();
                 self.action = Some(SettingsAction::GetThemes);
@@ -1144,6 +1139,14 @@ impl Settings {
             return;
         }
         let n = self.cfg.launcher.len();
+        // Launcher label (the last row): Enter opens the text box (up to 6
+        // characters, or `@session`); Left / Right do nothing, it is free text.
+        if self.sel == n + 2 {
+            if dir == 0 {
+                self.text = Some(TextEdit { target: TextTarget::LauncherLabel, buf: self.cfg.launcher_label.clone(), error: false, fresh: false });
+            }
+            return;
+        }
         if self.sel > n {
             self.cfg.power_menu = flip(self.cfg.power_menu, dir);
             return;
@@ -1446,34 +1449,28 @@ impl Settings {
                 self.row(&mut buf, cx, 6, 3, "Icon label scrim", toggle_val(scrim_on(&self.cfg)));
                 self.row(&mut buf, cx, 7, 4, "Icon style", format!("\u{25C2} {} \u{25B8}", icon_style_name(self.cfg.icon_style)));
                 self.row(&mut buf, cx, 8, 5, "Desktop icons", toggle_val(self.cfg.desktop_enabled));
-                let label_val = match self.text.as_ref().filter(|t| t.target == TextTarget::LauncherLabel) {
-                    Some(t) => format!("{}\u{2588}", t.buf), // block cursor while typing
-                    None => self.cfg.launcher_label.clone(),
-                };
-                self.row(&mut buf, cx, 9, 6, "Launcher label", label_val);
-                self.row(&mut buf, cx, 10, 7, "Colors", format!("\u{25C2} {} \u{25B8}", color_choice_name(&self.cfg.colors)));
+                self.row(&mut buf, cx, 9, 6, "Colors", format!("\u{25C2} {} \u{25B8}", color_choice_name(&self.cfg.colors)));
                 let themes_val = if self.themes_status.is_empty() { "Enter (downloads from GitHub)".to_string() } else { self.themes_status.clone() };
-                self.row(&mut buf, cx, 11, 8, "Get more themes", themes_val);
+                self.row(&mut buf, cx, 10, 7, "Get more themes", themes_val);
                 // A wallpaper problem goes on the spacer line under the rows,
                 // in the accent colour so it is not mistaken for a hint.
                 let theme_note = (!crate::theme::known(&self.cfg.theme)).then(|| format!("Theme '{}' not found, using midnight.", self.cfg.theme));
                 if self.chafa_missing() {
                     // Takes the note line: it says why the desktop is plain.
-                    self.row(&mut buf, cx, 12, 9, "Install chafa", "Enter or click (no image wallpaper without it)".into());
+                    self.row(&mut buf, cx, 11, 8, "Install chafa", "Enter or click (no image wallpaper without it)".into());
                 } else {
                     // A cached "chafa is not installed" is stale once it is: drop it.
                     let wall = self.wallpaper_note.as_ref().filter(|n| n.as_str() != crate::wallpaper::NO_CHAFA_NOTE);
                     if let Some(n) = wall.or(theme_note.as_ref()) {
-                        buf.write_str(cx, 12, n, pal_accent(), pal_bg());
+                        buf.write_str(cx, 11, n, pal_accent(), pal_bg());
                     }
                 }
-                buf.write_str(cx, 13, "Wallpaper: default (follows the theme), black, #rrggbb,", pal_dim(), pal_bg());
-                buf.write_str(cx, 14, "none, a file in ~/.config/tetron-wm/themes/, or a full path.", pal_dim(), pal_bg());
-                buf.write_str(cx, 15, "Scrim: dark backing behind icon labels over a wallpaper.", pal_dim(), pal_bg());
-                buf.write_str(cx, 16, "Icon style: auto | ascii | unicode | nerd | emoji.", pal_dim(), pal_bg());
-                buf.write_str(cx, 17, "Launcher label: up to 6 characters, or @session for the session name.", pal_dim(), pal_bg());
-                buf.write_str(cx, 18, "Colors: auto follows the terminal; mono is no color; TETRON_WM_COLORS wins.", pal_dim(), pal_bg());
-                buf.write_str(cx, 19, "New themes are saved in ~/.local/share/tetron-wm/themes/.", pal_dim(), pal_bg());
+                buf.write_str(cx, 12, "Wallpaper: default (follows the theme), black, #rrggbb,", pal_dim(), pal_bg());
+                buf.write_str(cx, 13, "none, a file in ~/.config/tetron-wm/themes/, or a full path.", pal_dim(), pal_bg());
+                buf.write_str(cx, 14, "Scrim: dark backing behind icon labels over a wallpaper.", pal_dim(), pal_bg());
+                buf.write_str(cx, 15, "Icon style: auto | ascii | unicode | nerd | emoji.", pal_dim(), pal_bg());
+                buf.write_str(cx, 16, "Colors: auto follows the terminal; mono is no color; TETRON_WM_COLORS wins.", pal_dim(), pal_bg());
+                buf.write_str(cx, 17, "New themes are saved in ~/.local/share/tetron-wm/themes/.", pal_dim(), pal_bg());
             }
             UPDATES => {
                 self.row(&mut buf, cx, 3, 0, "Check for updates", String::new());
@@ -1842,9 +1839,16 @@ impl Settings {
         buf.write_str(cx + 2, add_y, &format!("{} Add app\u{2026}", crate::glyphs::get(crate::glyphs::Glyph::Plus)), if add_sel { green() } else { pal_dim() }, pal_bg());
         let py = add_y + 1;
         self.row(buf, cx, py, self.cfg.launcher.len() + 1, "Power menu", toggle_val(self.cfg.power_menu));
-        buf.write_str(cx, py + 2, "Custom apps are written to the config file and join the Launcher.", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 3, "Power menu off removes Launcher > Power and refuses suspend,", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 4, "reboot and power off everywhere (servers that must stay up).", pal_dim(), pal_bg());
+        let label_val = match self.text.as_ref().filter(|t| t.target == TextTarget::LauncherLabel) {
+            Some(t) => format!("{}\u{2588}", t.buf), // block cursor while typing
+            None => self.cfg.launcher_label.clone(),
+        };
+        self.row(buf, cx, py + 1, self.cfg.launcher.len() + 2, "Launcher label", label_val);
+        buf.write_str(cx, py + 3, "Custom apps are written to the config file and join the Launcher.", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 4, "Power menu off removes Launcher > Power and refuses suspend,", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 5, "reboot and power off everywhere (servers that must stay up).", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 6, "Launcher label: the menubar button, up to 6 characters, or", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 7, "@session for the session name.", pal_dim(), pal_bg());
     }
 
     /// Draw one labelled form field with a block cursor on the focused field.
@@ -2094,16 +2098,16 @@ mod tests {
         s.enter_section(APPEARANCE);
         let line = |s: &Settings| {
             let buf = s.render(100, 30);
-            (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, 12).map_or(' ', |c| c.ch)).collect::<String>()
+            (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, 11).map_or(' ', |c| c.ch)).collect::<String>()
         };
         if s.chafa_missing() {
-            assert_eq!(s.item_count(), 10, "the nine rows and Install chafa");
+            assert_eq!(s.item_count(), 9, "the eight rows and Install chafa");
             assert!(line(&s).contains("Install chafa"), "{}", line(&s));
-            s.sel = 9;
+            s.sel = 8;
             s.toggle();
             assert!(matches!(s.take_action(), Some(SettingsAction::InstallChafa)));
         } else {
-            assert_eq!(s.item_count(), 9, "no install row with chafa installed");
+            assert_eq!(s.item_count(), 8, "no install row with chafa installed");
             assert!(!line(&s).contains("Install chafa"));
             // A note cached before chafa was installed is not shown any more.
             s.wallpaper_note = Some(crate::wallpaper::NO_CHAFA_NOTE.into());
@@ -2413,12 +2417,11 @@ mod tests {
         assert_eq!(s.config().wallpaper.as_deref(), Some("ty.jpg"));
     }
 
-    /// Move selection to the Appearance → "Launcher label" row (the last one).
+    /// Move selection to the Launcher → "Launcher label" row (the last one).
     fn to_launcher_label(s: &mut Settings) {
-        while SECTIONS[s.section] != "Appearance" {
-            s.next_section();
-        }
-        s.sel = 6;
+        s.enter_section(LAUNCHER);
+        s.sel = s.config().launcher.len() + 2;
+        assert!(screen(s).contains("Launcher label"));
     }
 
     #[test]
@@ -2634,8 +2637,8 @@ mod tests {
         s.toggle();
         assert!(!s.config().fullscreen);
         s.section = APPEARANCE;
-        assert_eq!(s.item_count(), 9);
-        s.sel = 7;
+        assert_eq!(s.item_count(), 8 + s.chafa_missing() as usize);
+        s.sel = 6;
         for want in ["mono", "16", "256", "truecolor", "auto"] {
             s.right();
             assert_eq!(s.config().colors, want, "Colors cycles and wraps");
@@ -2933,6 +2936,7 @@ mod tests {
         let n = s.config().launcher.len();
         s.sel = n + 1; // the row after "Add app"
         assert!(screen(&s).contains("Power menu"));
+        assert!(!screen(&s).contains("Launcher label") || n + 2 < s.item_count(), "Launcher label is the next row");
         assert!(s.config().power_menu, "on by default");
         s.toggle();
         assert!(!s.config().power_menu);
@@ -2946,7 +2950,7 @@ mod tests {
     #[test]
     fn get_more_themes_asks_once_until_the_worker_is_done() {
         let mut s = Settings::new(Config::default());
-        s.sel = 8;
+        s.sel = 7;
         assert!(screen(&s).contains("Get more themes"));
         s.toggle();
         assert_eq!(s.take_action(), Some(SettingsAction::GetThemes));
