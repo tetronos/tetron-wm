@@ -2035,8 +2035,12 @@ impl SessionCore {
             }
         }
         // Second pass: load + record (no app graphics borrow held).
-        let bound_w = (self.w.max(1) as u32) * 8;
-        let bound_h = (self.h.max(1) as u32) * 16;
+        // The screen in pixels: the client's real cell (VTium Large is 11 x
+        // 20), at least 8 x 16. A smaller bound scaled every app picture down
+        // and the terminal scaled it up again.
+        let (cell_w, cell_h) = self.client_caps.cell_px;
+        let bound_w = (self.w.max(1) as u32) * (cell_w as u32).max(8);
+        let bound_h = (self.h.max(1) as u32) * (cell_h as u32).max(16);
         for (win, kitty_id, version, png) in needed {
             // The app host already made a valid PNG: one that fits is kept as
             // it is (a video frame skips a decode and an encode); a larger one
