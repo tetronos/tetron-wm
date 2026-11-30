@@ -510,6 +510,46 @@ fn double_click_titlebar_full_sequence_keeps_tiled_window_put() {
 }
 
 #[test]
+fn double_click_title_text_renames_on_release() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    core.apply(ClientMsg::Launch { name: "a".into(), command: "sh".into(), args: vec!["-c".into(), "sleep 5".into()], cwd_prompt: false });
+    let r = core.focused_window_rect_for_test().unwrap();
+    let p = Point::new(r.x + 2, r.y);
+    core.apply(ClientMsg::MouseDown(p));
+    core.apply(ClientMsg::MouseUp(p));
+    core.apply(ClientMsg::MouseDouble(p));
+    assert!(!core.renaming(), "rename waits for the release");
+    core.apply(ClientMsg::MouseUp(p));
+    assert!(core.renaming());
+    core.shutdown();
+}
+
+#[test]
+fn tap_then_tap_and_hold_drags_the_window() {
+    // A touchpad tap, then a second touch held and slid (VTium touchpad-tap): the
+    // second press comes within the double-click time, so the client sends
+    // MouseDouble, not MouseDown. It must still move the window, on the title
+    // text (no rename) and on empty titlebar space alike.
+    for dx in [2, 12] {
+        let mut core = SessionCore::new(120, 40, Config::default());
+        core.apply(ClientMsg::Launch { name: "a".into(), command: "sh".into(), args: vec!["-c".into(), "sleep 5".into()], cwd_prompt: false });
+        let before = core.focused_window_rect_for_test().unwrap();
+        let p = Point::new(before.x + dx, before.y);
+        core.apply(ClientMsg::MouseDown(p));
+        core.apply(ClientMsg::MouseUp(p));
+        core.apply(ClientMsg::MouseDouble(p));
+        for i in 1..=10 {
+            core.apply(ClientMsg::MouseDrag(Point::new(p.x + i, p.y + i)));
+        }
+        core.apply(ClientMsg::MouseUp(Point::new(p.x + 10, p.y + 10)));
+        let after = core.focused_window_rect_for_test().unwrap();
+        assert_eq!((after.x, after.y), (before.x + 10, before.y + 10), "dx {dx}: moved by the drag");
+        assert!(!core.renaming(), "dx {dx}: a drag is no rename");
+        core.shutdown();
+    }
+}
+
+#[test]
 fn spurious_teleport_drag_does_not_fling_window() {
     // Repro of the real bug: while dragging, a single stray mouse report jumped
     // >half the screen (a click at the top yielded a drag to the bottom),

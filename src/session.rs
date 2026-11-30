@@ -687,6 +687,10 @@ pub struct SessionCore {
     /// titlebar must NOT move/untile the window — only a real drag does.
     drag_start: Option<Point>,
     drag_armed: bool,
+    /// A double click on a window's title text: rename it on release, unless
+    /// the press became a drag (a touchpad tap then tap-and-hold is a double
+    /// press, and must move the window like a held click).
+    rename_on_release: Option<WindowId>,
     cursor: Point,
     /// Set when the user clicks the menubar quit button; polled by the loop.
     /// In daemon mode this means "detach", not "shut down".
@@ -846,6 +850,7 @@ impl SessionCore {
             image_pan: None,
             drag_start: None,
             drag_armed: false,
+            rename_on_release: None,
             cursor: Point::new(w / 2, h / 2),
             quit: false,
             shutdown: false,
@@ -3541,7 +3546,15 @@ or a remote-side error — its authorized_keys was left untouched)",
                 // is itself a spurious teleport (don't snap the window to it).
                 let p = if self.drag.is_some() && self.is_spurious_jump(p) { self.cursor } else { p };
                 self.cursor = p;
+                let moved = self.drag_armed;
                 self.handle_mouse(MouseKind::Up, p);
+                // A double click on the title text that did not drag: rename.
+                // Start with an empty buffer; an empty commit (or Esc) keeps the name.
+                if let Some(id) = self.rename_on_release.take() {
+                    if !moved && self.wm.get(id).is_some() {
+                        self.rename = Some((id, String::new()));
+                    }
+                }
             }
             ClientMsg::MouseMove(p) => {
                 // A no-button move means the release was lost: end an image pan.
@@ -4050,14 +4063,16 @@ or a remote-side error — its authorized_keys was left untouched)",
                 // Double-click on a window's title TEXT (not empty titlebar space
                 // or a control button) starts a rename of that window. Check this
                 // before desktop/content.
+                // The second press is still a press: arm a move or resize like
+                // MouseDown, so a touchpad tap then tap-and-hold (or a fast
+                // click then hold) drags the window. The rename waits for the
+                // release and is dropped when the press became a drag.
                 if let Some(id) = self.topmost_window_title_text_at(p) {
-                    // Clear any in-progress move/resize from the double-click's own
-                    // button presses so it can't linger behind the rename.
-                    self.drag = None;
-                    self.drag_armed = false;
-                    // Start with an empty buffer — type the new name fresh; an
-                    // empty commit (or Esc) keeps the current name.
-                    self.rename = Some((id, String::new()));
+                    self.handle_mouse(MouseKind::Down, p);
+                    self.rename_on_release = Some(id);
+                } else if !self.window_at_is_none(p) && self.topmost_window_content_at(p).is_none() {
+                    // Empty titlebar space, a border or a control button.
+                    self.handle_mouse(MouseKind::Down, p);
                 } else if self.cfg.desktop_enabled && self.window_at_is_none(p) {
                     self.desktop.double_click(p);
                     self.drain_desktop_action();

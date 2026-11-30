@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- Touchpad tap then tap-and-hold now drags a window. The second press came within the double-click time and was handled only as a double click, so no move started. A double click on the title text still renames the window, on release, and only when the window did not move.
+
 ## [0.15.26] — 2026-11-29
 
 ### Added
