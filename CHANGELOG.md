@@ -6,13 +6,20 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.26] — 2026-11-29
+
 ### Added
+- Picture wallpaper on VTium, kitty and Ghostty: the image is scaled once to the screen and placed under the cell backgrounds with Kitty graphics, so windows, bars and menus cover it. `wallpaper_mode = auto | graphics | cells` in the config (`TETRON_WM_IMAGE_LAYERS` overrides); chafa cells stay the fallback on other terminals.
+- VTium (`TERM_PROGRAM=vtium`, `TERM=xterm-vtium`) is detected as a terminal with Kitty graphics, pixel mouse and truecolor.
+- Pictures in app windows: Kitty graphics and sixel output of apps (chafa, img2sixel and others) shows inside the window, cropped to it, and on the normal screen scrolls with the text. DA1 reports sixel; the PTY reports 8x16 pixel cells; at most 64 pictures per app.
 - "Open with…" for a web page lists tetron-ladybird (the terminal browser on the Ladybird engine) when it is installed, after tetron-browser and before the text browsers. The Assistant's briefing counts it among the suite commands on the machine.
 - Settings > Appearance: when chafa (the image wallpaper renderer) is missing, an **Install chafa** row (Enter or click) opens a window that installs it with apt; on Nix, Fedora, Arch or openSUSE it shows the line to run. Once chafa is there the desktop draws its image wallpaper and the row and the "chafa is not installed" note go away, without a reload.
 - Files: a **Network** section in the left pane, below Drives, lists the saved systems. A click browses the system over ssh in the current tab (the path shows `name:/path`); a place (Home, a drive) brings the tab back to this machine. Remote access > Remote files > Files on name now opens the Files window on that system (the tab already on it, else a new tab) instead of a separate window.
 - Files: right-click a system for **Mount (sshfs) and open**: it is mounted under `~/Network/<name>` (key auth, reconnect, keepalive), becomes a local folder, and local apps open its files. A mounted system opens its mount folder on click; its menu has Open, Browse over ssh, Unmount (a stale mount is detached lazily) and Copy path. Needs sshfs (a tetron-wm Suggests, a tetron-wm-desktop Recommends).
 
 ### Fixed
+- Dragging a window with a picture past the bottom of the screen no longer scrolls the whole screen and leaves stale frames: every picture keeps the terminal cursor in place (Kitty `C=1`) and pictures are cropped at the screen edge.
+- Pictures from chafa 1.14.0 decode (its padded base64 chunks), and text after a sixel lands below it.
 - Files: remote file operations (listing, new folder, rename, Trash, paste) run on a worker thread; an offline or slow system no longer freezes the desktop (up to 8 s per click before). The Columns view no longer runs ssh on every frame for a remote folder.
 - Files: a remote folder no longer previews or thumbnails a local file of the same path, and Get Info shows the remote entry instead of a local lookup; opening a remote file says to mount the system rather than handing a path that does not exist here to a local app.
 - Files: a remote backend now reports itself as remote through the boxed backend (`is_local` was not forwarded), so menus offer the remote set of actions.
