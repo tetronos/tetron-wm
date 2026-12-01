@@ -220,7 +220,8 @@ fn put_cell(out: &mut Vec<u8>, c: &crate::cell::Cell) {
     out.extend_from_slice(c.ch.encode_utf8(&mut u).as_bytes());
     out.extend_from_slice(&[c.fg.r, c.fg.g, c.fg.b, c.fg.a, c.bg.r, c.bg.g, c.bg.b, c.bg.a]);
     let a = c.attrs;
-    out.push(a.bold as u8 | (a.italic as u8) << 1 | (a.underline as u8) << 2 | (a.inverse as u8) << 3);
+    // Bit 4: soft wrap (an older frontend ignores it).
+    out.push(a.bold as u8 | (a.italic as u8) << 1 | (a.underline as u8) << 2 | (a.inverse as u8) << 3 | (a.wrap as u8) << 4);
 }
 
 fn get_cell(b: &[u8], i: &mut usize) -> Option<crate::cell::Cell> {
@@ -234,7 +235,7 @@ fn get_cell(b: &[u8], i: &mut usize) -> Option<crate::cell::Cell> {
     let ch = std::str::from_utf8(b.get(*i..*i + n)?).ok()?.chars().next()?;
     let r = b.get(*i + n..*i + n + 9)?;
     *i += n + 9;
-    let attrs = CellAttrs { bold: r[8] & 1 != 0, italic: r[8] & 2 != 0, underline: r[8] & 4 != 0, inverse: r[8] & 8 != 0 };
+    let attrs = CellAttrs { bold: r[8] & 1 != 0, italic: r[8] & 2 != 0, underline: r[8] & 4 != 0, inverse: r[8] & 8 != 0, wrap: r[8] & 16 != 0 };
     Some(Cell { ch, fg: Rgba::new(r[0], r[1], r[2], r[3]), bg: Rgba::new(r[4], r[5], r[6], r[7]), attrs })
 }
 
@@ -345,6 +346,17 @@ mod tests {
         }
         // Then clean EOF.
         assert!(recv::<HostEvt, _>(&mut r).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_soft_wrap_mark_survives_the_packed_grid() {
+        let mut g = crate::buffer::CellBuffer::new(3, 1);
+        let mut c = Cell { ch: 'x', ..Default::default() };
+        c.attrs.wrap = true;
+        g.set(2, 0, c);
+        let back = unpack_grid(&pack_grid(&g, None).unwrap(), None).unwrap();
+        assert!(back.get(2, 0).unwrap().attrs.wrap);
+        assert!(!back.get(0, 0).unwrap().attrs.wrap);
     }
 
     #[test]

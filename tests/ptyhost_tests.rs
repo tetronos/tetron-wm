@@ -45,3 +45,20 @@ fn text_after_displayed_image_lands_past_it() {
     app.kill();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_long_line_is_soft_wrapped_and_a_selection_pastes_it_whole() {
+    // 30 characters in a 20-column pane: one line over two rows, then a real
+    // second line. Selecting all of it must give the first line back without
+    // a line break at the wrap, and keep the real one.
+    let line = "abcdefghijklmnopqrst uvwxyzABC";
+    let script = format!("printf '%s\\nnext\\n' '{line}'; sleep 1");
+    let mut app = AppInstance::spawn("sh", &["-c".into(), script], 20, 5, None).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let grid = app.snapshot();
+    assert!(grid.get(19, 0).unwrap().attrs.wrap, "row 0 wraps");
+    assert!(!grid.get(19, 1).unwrap().attrs.wrap, "row 1 ends the line");
+    let text = tetron_wm::session::extract_text(&grid, (0, 0), (19, 2));
+    assert_eq!(text, format!("{line}\nnext"));
+    app.kill();
+}

@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- Selecting text in a terminal window (Shell) and pasting it with the middle button no longer adds line breaks where a long line was wrapped on screen: wrapped rows are joined as the one line they are. The app host marks wrapped rows in the grid (a bit an older frontend ignores).
+
 ## [0.15.32] — 2026-11-30
 
 ### Added

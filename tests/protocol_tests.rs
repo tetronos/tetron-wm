@@ -134,7 +134,7 @@ fn noisy_changes() -> Vec<CellChange> {
             };
             let ch = match r % 40 { 0 => '\u{1F4C1}', 1 => '\0', 2 => '"', 3 => '\\', _ => (b'a' + (r % 26) as u8) as char };
             let attrs = if text { CellAttrs::default() } else {
-                CellAttrs { bold: r & 64 != 0, italic: r % 7 == 0, underline: r % 5 == 0, inverse: r % 11 == 0 }
+                CellAttrs { bold: r & 64 != 0, italic: r % 7 == 0, underline: r % 5 == 0, inverse: r % 11 == 0, wrap: false }
             };
             out.push(CellChange { x, y, cell: Cell { ch, fg, bg, attrs } });
         }
