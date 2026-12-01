@@ -3,7 +3,7 @@
 #
 # `apt install tetron-wm-desktop` installs tetron-wm plus the tools its
 # features use, because apt installs Recommends by default. Each name exists
-# in Debian 12 and 13 and Ubuntu 22.04 and 24.04, except tetron-browser
+# in Debian 12 and 13 and Ubuntu 22.04 and 24.04, except tetron-ladybird
 # (amd64) and tetron-appstore, which come from the tetronos apt repo; apt
 # skips them where that repo is not configured.
 # Tools Debian does not package (fresh, casttui, catt, uv, opencode,
@@ -15,7 +15,7 @@ long_description = """
 Installs tetron-wm together with the programs that its features call:
 image wallpapers and previews (chafa), video and audio (mpv), full
 screen images on the framebuffer (fbi), PDF pages
-(poppler-utils), web browsers (tetron-browser from the tetronos apt repo,
+(poppler-utils), web browsers (tetron-ladybird from the tetronos apt repo,
 and the text browser w3m), the app store (tetron-appstore, from the
 tetronos apt repo), the CPU monitor the tray opens
 (htop), battery status (upower), the console mouse (gpm), clipboard sync
@@ -61,7 +61,7 @@ recommends = [
   "sshfs",
   "mc",
   "vim",
-  "tetron-browser",
+  "tetron-ladybird",
   "tetron-appstore",
   "fbi",
 ]

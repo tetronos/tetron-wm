@@ -212,10 +212,10 @@ pub fn is_web_page(path: &Path) -> bool {
 }
 
 /// The installed terminal web browsers, for a web page's "Open with…" list.
-/// tetron-browser (Chromium, the maintained continuation of carbonyl) comes
-/// first, then tetron-ladybird (the Ladybird engine), then the text browsers.
+/// tetron-ladybird (the Ladybird engine) comes first, then tetron-browser
+/// (Chromium, the maintained continuation of carbonyl), then the text browsers.
 pub fn browsers() -> Vec<String> {
-    ["tetron-browser", "tetron-ladybird", "carbonyl", "w3m", "lynx", "links", "elinks", "browsh"]
+    ["tetron-ladybird", "tetron-browser", "carbonyl", "w3m", "lynx", "links", "elinks", "browsh"]
         .into_iter()
         .filter(|b| crate::catalog::is_installed(b))
         .map(String::from)
