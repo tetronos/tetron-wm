@@ -6,6 +6,10 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Changed
+- tetron-ladybird is the first web browser: Start Page opens tetron-ladybird on its own start page (its bookmarks; it imports tetron-browser's once), and a web page's "Open with…" lists tetron-ladybird before tetron-browser. Without tetron-ladybird, Start Page opens tetron-browser's bookmarks page as before.
+- tetron-wm-desktop recommends tetron-ladybird instead of tetron-browser (the desktop collection of tetron-appstore 0.15.3). tetron-browser stays in the Store.
+
 ## [0.15.33] — 2026-11-30
 
 ### Fixed
