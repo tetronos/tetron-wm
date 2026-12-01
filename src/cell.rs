@@ -28,7 +28,17 @@ impl Rgba {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub struct CellAttrs { pub bold: bool, pub italic: bool, pub underline: bool, pub inverse: bool }
+pub struct CellAttrs {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub inverse: bool,
+    /// The last cell of a terminal row whose line goes on in the next row (a
+    /// soft wrap), so a text selection joins the rows without a newline. Not
+    /// drawn; omitted from JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrap: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Cell { pub ch: char, pub fg: Rgba, pub bg: Rgba, pub attrs: CellAttrs }

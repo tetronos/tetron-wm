@@ -87,7 +87,7 @@ fn pack_attrs(a: crate::cell::CellAttrs) -> u8 {
 }
 
 fn unpack_attrs(v: u8) -> crate::cell::CellAttrs {
-    crate::cell::CellAttrs { bold: v & 1 != 0, italic: v & 2 != 0, underline: v & 4 != 0, inverse: v & 8 != 0 }
+    crate::cell::CellAttrs { bold: v & 1 != 0, italic: v & 2 != 0, underline: v & 4 != 0, inverse: v & 8 != 0, wrap: false }
 }
 
 /// Pack `changes` (in any order) into [`Span`]s: a run continues while the next

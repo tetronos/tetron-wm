@@ -390,6 +390,7 @@ impl AppInstance {
                             italic: flags.contains(Flags::ITALIC),
                             underline: flags.contains(Flags::UNDERLINE),
                             inverse: flags.contains(Flags::INVERSE),
+                            wrap: flags.contains(Flags::WRAPLINE),
                         },
                     },
                 );

@@ -335,7 +335,7 @@ mod tests {
                 let ch = CHARS[(r.next() % 8) as usize];
                 let fg = Rgba::new(r.u8(), r.u8(), r.u8(), r.alpha());
                 let bg = Rgba::new(r.u8(), r.u8(), r.u8(), r.alpha());
-                let attrs = crate::cell::CellAttrs { bold: r.next().is_multiple_of(2), italic: false, underline: r.next().is_multiple_of(3), inverse: false };
+                let attrs = crate::cell::CellAttrs { bold: r.next().is_multiple_of(2), italic: false, underline: r.next().is_multiple_of(3), inverse: false, wrap: false };
                 buf.set(x, y, Cell { ch, fg, bg, attrs });
             }
         }

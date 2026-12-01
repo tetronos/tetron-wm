@@ -879,7 +879,7 @@ mod tests {
                 let mut x = (rnd() % 8) as i32;
                 while x < W {
                     let (r, q) = (rnd(), rnd());
-                    let attrs = CellAttrs { bold: r & 1 != 0, italic: r & 2 != 0, underline: r & 4 != 0, inverse: r & 8 != 0 };
+                    let attrs = CellAttrs { bold: r & 1 != 0, italic: r & 2 != 0, underline: r & 4 != 0, inverse: r & 8 != 0, wrap: false };
                     let fg = Rgba::new(r as u8, (r >> 4) as u8, q as u8, 255);
                     let bg = Rgba::new((q >> 8) as u8, (q >> 2) as u8, (r >> 12) as u8, 255);
                     for _ in 0..1 + rnd() % 12 {

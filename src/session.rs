@@ -50,9 +50,11 @@ fn ordered(a: (i32, i32), b: (i32, i32)) -> ((i32, i32), (i32, i32)) {
 
 /// Extract the selected text from a window's rendered grid as a linear
 /// (xterm-style) selection: full intermediate rows, partial first/last rows,
-/// trailing blanks trimmed per line, rows joined with newlines. Returns the
-/// plain text to place in the primary buffer.
-fn extract_text(buf: &crate::buffer::CellBuffer, a: (i32, i32), b: (i32, i32)) -> String {
+/// trailing blanks trimmed per line, rows joined with newlines. A row the
+/// terminal soft-wrapped (its last cell has `attrs.wrap`) is one line with the
+/// next: joined without a newline and untrimmed, so a long command or path
+/// pastes as it was typed. Returns the plain text for the primary buffer.
+pub fn extract_text(buf: &crate::buffer::CellBuffer, a: (i32, i32), b: (i32, i32)) -> String {
     let (s, e) = ordered(a, b);
     let w = buf.width();
     let mut out = String::new();
@@ -66,6 +68,12 @@ fn extract_text(buf: &crate::buffer::CellBuffer, a: (i32, i32), b: (i32, i32)) -
             if let Some(cell) = buf.get(col, row) {
                 line.push(cell.ch);
             }
+        }
+        let wrapped = row != e.1 && (0..w).rev().filter_map(|col| buf.get(col, row)).any(|c| c.attrs.wrap);
+        if wrapped {
+            // The line goes on in the next row: its spaces are real text.
+            out.push_str(&line);
+            continue;
         }
         // Trim trailing padding so selecting a short line does not grab the
         // blank cells that fill the rest of the terminal row.
