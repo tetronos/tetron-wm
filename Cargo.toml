@@ -1,6 +1,6 @@
 [package]
 name = "tetron-wm"
-version = "0.15.33"
+version = "0.15.34"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
@@ -12,7 +12,7 @@ repository = "https://github.com/tetronos/tetron-wm"
 tetron-drives = { path = "crates/tetron-drives" }
 # The app catalog library, from tetron-appstore (WMCAT-008, WMCAT-012), pinned
 # to a release tag (WMDEP-001).
-tetron-catalog = { git = "https://github.com/tetronos/tetron-appstore", tag = "v0.15.2" }
+tetron-catalog = { git = "https://github.com/tetronos/tetron-appstore", tag = "v0.15.3" }
 crossterm = "0.29"
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -56,7 +56,7 @@ path = "src/main.rs"
 
 [dev-dependencies]
 # Tests read only the built-in catalog, never a downloaded one (WMCAT-008).
-tetron-catalog = { git = "https://github.com/tetronos/tetron-appstore", tag = "v0.15.2", features = ["builtin-only"] }
+tetron-catalog = { git = "https://github.com/tetronos/tetron-appstore", tag = "v0.15.3", features = ["builtin-only"] }
 
 [workspace]
 members = ["crates/tetron-drives"]
