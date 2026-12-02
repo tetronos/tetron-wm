@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Changed
+- New desktop and Files icons: pages with a folded corner and a type emblem, a folder for directories, a terminal window for programs, anti-aliased with a soft shadow. They are drawn at the terminal's real cell size, as a square that is no longer stretched across the icon box. Pictures still show their own thumbnail.
+
 ## [0.15.34] — 2026-12-01
 
 ### Changed
