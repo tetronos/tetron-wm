@@ -804,7 +804,7 @@ mod tests {
         let vid = open_with_actions(Path::new("/x/clip.mp4"));
         assert!(!vid.iter().any(|a| matches!(a, MenuAction::OpenWithApp(c) if ["vi", "nano", "less"].contains(&c.as_str()))));
         if crate::catalog::is_installed("mpv") {
-            assert!(vid.contains(&MenuAction::OpenWithApp("mpv --vo=tct".into())));
+            assert!(vid.contains(&MenuAction::OpenWithApp(crate::openwith::MPV_TCT.into())));
         }
     }
 

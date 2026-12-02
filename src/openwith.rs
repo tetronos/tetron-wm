@@ -123,7 +123,7 @@ pub fn resolve(path: &Path, is_dir: bool, handlers: &BTreeMap<String, String>) -
         // No handler chosen: video and audio play in the window with mpv
         // (any terminal) rather than asking every time.
         _ => match role {
-            Role::Video if crate::catalog::is_installed("mpv") => open_with("mpv --vo=tct", path),
+            Role::Video if crate::catalog::is_installed("mpv") => open_with(mpv_in_window(), path),
             Role::Audio if crate::catalog::is_installed("mpv") => open_with("mpv --no-video", path),
             // PDFs open in the built-in viewer (one page at a time) with poppler.
             Role::Pdf if crate::catalog::is_installed("pdftoppm") => OpenAction::Builtin("@image"),
@@ -167,6 +167,26 @@ pub fn open_with(cmd: &str, path: &Path) -> OpenAction {
     }
 }
 
+/// mpv playing in the window, Kitty graphics: real pixels (the same flags as
+/// tetron-ladybird's Play in video player). Shared memory does not reach
+/// through the pane; SDL is left out of the audio drivers because, with no
+/// sound device, it is tried last and takes the console's display from
+/// VTium; --really-quiet keeps mpv's status line off the picture.
+pub const MPV_KITTY: &str = "mpv --vo=kitty --vo-kitty-use-shm=no --ao=pipewire,pulse,alsa,null --really-quiet";
+
+/// mpv playing in the window, truecolor characters: any terminal.
+pub const MPV_TCT: &str = "mpv --vo=tct";
+
+/// How video plays in a window: pixels when the attached terminal shows Kitty
+/// graphics, characters otherwise.
+pub fn mpv_in_window() -> &'static str {
+    mpv_for(crate::display::get().kitty_graphics)
+}
+
+fn mpv_for(kitty: bool) -> &'static str {
+    if kitty { MPV_KITTY } else { MPV_TCT }
+}
+
 /// The default handler map for a fresh config (OS-aware where it matters).
 pub fn default_handlers() -> BTreeMap<String, String> {
     let editor = std::env::var("EDITOR").ok().filter(|e| !e.is_empty()).unwrap_or_else(|| "vi".into());
@@ -185,7 +205,8 @@ pub fn default_handlers() -> BTreeMap<String, String> {
 /// Candidate handlers for a role, offered in the Settings → Default Apps
 /// chooser and the right-click "Open with…" menu: only programs that are
 /// installed and suit the file type. Video and audio play inside the window
-/// (`--vo=tct` draws video as truecolor characters on any terminal); a GUI
+/// (Kitty graphics where the terminal has them, `--vo=tct` truecolor
+/// characters on any terminal); a GUI
 /// player window is offered too when a display exists.
 pub fn candidates(role: Role) -> Vec<String> {
     let extra = extra_slot().read().unwrap().get(role.key()).cloned().unwrap_or_default();
@@ -240,7 +261,10 @@ fn detected(role: Role) -> Vec<String> {
         }
         Role::Directory => v.push("@navigate".into()),
         Role::Video => {
-            add(&mut v, "mpv", "mpv --vo=tct");
+            if crate::display::get().kitty_graphics {
+                add(&mut v, "mpv", MPV_KITTY);
+            }
+            add(&mut v, "mpv", MPV_TCT);
             add(&mut v, "cvlc", "cvlc --play-and-exit --vout caca");
             if gui {
                 add(&mut v, "mpv", "mpv");
@@ -280,4 +304,18 @@ fn detected(role: Role) -> Vec<String> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn video_plays_as_pixels_with_kitty_graphics_and_as_characters_without() {
+        assert_eq!(mpv_for(false), MPV_TCT);
+        let OpenAction::RunApp { command, args } = open_with(mpv_for(true), Path::new("/v/clip.mp4")) else { panic!() };
+        assert_eq!(command, "mpv");
+        assert!(args.contains(&"--vo=kitty".to_string()) && args.contains(&"--vo-kitty-use-shm=no".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("/v/clip.mp4"));
+    }
 }
