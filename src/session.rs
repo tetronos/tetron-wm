@@ -912,12 +912,19 @@ impl SessionCore {
         core
     }
 
-    /// Generate the large file-type icons once and cache them in the image store.
+    /// Generate the large file-type icons and cache them in the image store, at
+    /// the exact pixel size of the icon's cell box on the client's terminal (its
+    /// reported cell size; 8x16 until one is known), so they are never stretched.
+    /// Runs again when a client reports a different cell size.
     fn generate_role_icons(&mut self) {
         use crate::openwith::Role::*;
-        // Match the icon-image cell box aspect (cells are ~8×16px), at 2× for crispness.
-        let w = ((crate::desktop::ICON_W - 2).max(2) * 16) as u32;
-        let h = ((crate::desktop::ICON_H - 1).max(1) * 32) as u32;
+        let (cw, ch) = match self.client_caps.cell_px {
+            (w, h) if w > 0 && h > 0 => (w.min(128) as u32, h.min(256) as u32),
+            _ => (8, 16),
+        };
+        let w = (crate::desktop::ICON_W - 2).max(2) as u32 * cw;
+        let h = (crate::desktop::ICON_H - 1).max(1) as u32 * ch;
+        crate::log_debug(&format!("icons: role icons {w}x{h}px (cell {cw}x{ch})"));
         for role in [
             Image, Audio, Video, Text, Code, Archive, Pdf, Directory, Executable, Other,
         ] {
@@ -4366,10 +4373,15 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             ClientMsg::Caps(caps) => {
+                let new_cell = caps.cell_px != self.client_caps.cell_px;
                 self.client_caps = caps;
                 let (w, h) = caps.cell_px;
                 if w > 0 && h > 0 {
                     self.apphost.set_cell_px(w, h);
+                }
+                if new_cell {
+                    self.generate_role_icons();
+                    self.refresh_fm_thumbnails();
                 }
                 self.apply_display();
             }
