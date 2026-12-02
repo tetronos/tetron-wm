@@ -6,7 +6,10 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.35] — 2026-12-02
+
 ### Changed
+- Opening a video plays it in the window with mpv in Kitty graphics, real pixels, when the terminal has them (VTium, kitty, Ghostty); it was always drawn as characters (`mpv --vo=tct`), which looked pixelated. Other terminals still get characters. Open with lists both.
 - New desktop and Files icons: pages with a folded corner and a type emblem, a folder for directories, a terminal window for programs, anti-aliased with a soft shadow. They are drawn at the terminal's real cell size, as a square that is no longer stretched across the icon box. Pictures still show their own thumbnail.
 
 ## [0.15.34] — 2026-12-01
