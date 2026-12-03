@@ -1,6 +1,6 @@
 # tetron-wm configuration reference
 
-Configuration lives at `~/.config/tetron-wm/config.toml`. A ready-to-copy file with every key at its default and a short note per key is `config.example.toml` in the repository root; this document is the full reference. Every option has a default, so the file is optional: with no config at all, the defaults below apply. You only add keys you want to change. A ready-to-edit, fully-commented template is `config.example.toml` in the repo root.
+Configuration lives at `~/.config/tetron-wm/config.toml`. Every option has a default, so the file only holds what you change. On first start (or when the file is blank) the daemon writes it with every option commented out at its default and a note per option, generated from `config.example.toml` in the repository root (`tetron-wm config example` prints it); uncomment a line and edit it to change that option. After an update the daemon adds the options your file does not mention yet, also commented out, before your first table (root options) or at the end (tables), and stamps `## config template: <version>` so it does this once per version. It never changes a value, and it leaves a file that does not parse alone. When Settings saves an option the file only has commented out, it is set on that line. This document is the full reference.
 
 Out of the box, snapping and window shadows are off and the default theme is midnight.
 

@@ -7,6 +7,7 @@ carry user-visible feature work and the occasional breaking config change.
 ## [Unreleased]
 
 ### Added
+- `~/.config/tetron-wm/config.toml` documents every option: the daemon writes it on first start, or over a blank file, with each option commented out at its default and a note on its use and values. After an update it adds the options the file does not mention yet, as comments only, so values you set are never changed. Settings uncomments an option's own line when it saves it. `tetron-wm config init`, `config example` and Settings > Config Edit > Reset use the same file.
 - The screensaver starts by itself after 10 minutes with no key or mouse input, so a static desktop does not burn into an OLED panel. Set the time with `screensaver_idle_mins` (`0` keeps it on demand only). A playing video (mpv, a browser) counts as activity and is not blanked; small redraws such as a clock or `top` do not. Any key or mouse event wakes it.
 
 ## [0.15.43] — 2026-12-07

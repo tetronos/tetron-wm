@@ -1,17 +1,25 @@
-## tetron-wm configuration: copy to ~/.config/tetron-wm/config.toml, or run
-## `tetron-wm config init`, which writes this file there if none exists.
+## tetron-wm configuration (~/.config/tetron-wm/config.toml)
 ##
-## Every option with a real default is set here to that DEFAULT, so this file can
-## be dropped in as is and changes nothing. Edit a value to override it.
-## Options with no default (unset = automatic) are shown commented out: uncomment
-## and edit to use them. Most edits apply on `tetron-wm reload` (apps keep
-## running); the few that need more say so. Settings changed in the in-app
-## Settings window are written back to this file.
+## Every option is listed below, commented out at its built-in default, with
+## what it does and the values it takes. To change one, remove the leading `#`
+## from its line and edit the value. Options with no default (unset =
+## automatic) show an example value instead. Most edits apply on
+## `tetron-wm reload` (apps keep running); the few that need more say so.
+## Settings changed in the in-app Settings window are written back to this file,
+## uncommenting the option's line.
+##
+## A newer tetron-wm adds the documentation of options it introduces, commented
+## out, and never changes a value you set. `tetron-wm config example` prints
+## the current full file.
 ##
 ## TOML rule: plain `key = value` lines must come BEFORE any [table] or [[array]]
 ## header, so those are all at the bottom.
 ##
 ## Full explanations: docs/CONFIG.md and `tetron-wm --help`.
+## config template: @VERSION@
+##! Source file note (lines starting with ##! are dropped from the installed
+##! copy): defaults are written live here so tests/config_example_tests.rs can
+##! check them against Config::default(); config::template() comments them out.
 
 ## ── Window behavior ───────────────────────────────────────────────────────
 ## Drag a window to a screen edge to snap it there.
@@ -30,6 +38,8 @@ launch_maximized = false
 ## desktop set). "" means tetron-appstore; when it is missing, opening the Store
 ## opens a window that installs it.
 store_app = "tetron-appstore"
+## Full screen video, images and PDFs (right-click items, the viewer f key).
+## false skips the framebuffer and DRM probes and hides the items.
 fullscreen = true
 
 ## ── Tiling ────────────────────────────────────────────────────────────────
@@ -173,18 +183,7 @@ assistant_mcp = false
 ## the briefing through its own flags (opencode, Claude Code, pi) and nothing is
 ## written into the folder.
 #assistant_cwd = "ask"
-## Add an agent by hand, or override a catalog agent field by field (same id).
-## Tables go at the end of the file (keys after a table header belong to it).
-## mcp: file + template ("json" or "opencode") written in the assistant folder,
-## or args where {{MCP_JSON}} and {{MCP_BIN}} are filled.
-#[[assistant_agent]]
-#id = "newthing"
-#label = "NewThing"
-#command = "newthing"
-#args = ["--tui"]
-#context_files = ["NEWTHING.md"]
-#env = { NEWTHING_MODEL = "local" }
-#mcp = { args = ["--mcp-config", "{{MCP_JSON}}"] }
+## Agents of your own: see [[assistant_agent]] at the bottom.
 ## How it opens: "panel" (right-docked) or "window" (floating).
 assistant_mode = "panel"
 
@@ -401,6 +400,19 @@ kilo = "yellow"
 #category = "System"
 #cli = true
 #warn = "This deletes the cache. Continue?"
+
+## ── AI agents ─────────────────────────────────────────────────────────────
+## Add an agent by hand, or override a catalog agent field by field (same id).
+## mcp: file + template ("json" or "opencode") written in the assistant folder,
+## or args where {{MCP_JSON}} and {{MCP_BIN}} are filled.
+#[[assistant_agent]]
+#id = "newthing"
+#label = "NewThing"
+#command = "newthing"
+#args = ["--tui"]
+#context_files = ["NEWTHING.md"]
+#env = { NEWTHING_MODEL = "local" }
+#mcp = { args = ["--mcp-config", "{{MCP_JSON}}"] }
 
 ## ── Desktop shortcuts ─────────────────────────────────────────────────────
 ## Pinned icons on the desktop, shown alongside the real contents of ~/Desktop.

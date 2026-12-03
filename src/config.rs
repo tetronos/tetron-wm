@@ -537,6 +537,70 @@ pub fn config_file_path(
 /// out changes nothing.
 pub const EXAMPLE: &str = include_str!("../config.example.toml");
 
+/// The installed form of [`EXAMPLE`]: every option line commented out (so the
+/// file sets nothing and only documents), `##!` source notes dropped, and the
+/// `config template` marker stamped with this version.
+pub fn template() -> String {
+    let mut out = String::with_capacity(EXAMPLE.len() + 256);
+    for line in EXAMPLE.lines() {
+        if line.starts_with("##!") {
+            continue;
+        }
+        if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+            out.push('#');
+        }
+        out.push_str(&line.replace("@VERSION@", env!("CARGO_PKG_VERSION")));
+        out.push('\n');
+    }
+    out
+}
+
+/// What [`seed_at`] did to the config file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Seeded {
+    /// Missing or blank: the full template was written.
+    Written,
+    /// Documentation for options the file did not mention was added (comments only).
+    Merged(usize),
+    /// Nothing to do (already current, or the file does not parse).
+    Unchanged,
+}
+
+/// Make sure the config file documents every option, at daemon start: a
+/// missing or blank file gets the full [`template`]; an existing one gets the
+/// commented-out entries of options it does not mention yet. Values are never
+/// changed, and a file that does not parse is left alone.
+pub fn seed_at(path: &std::path::Path) -> std::io::Result<Seeded> {
+    let existing = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let tpl = template();
+    if existing.trim().is_empty() {
+        crate::configfile::write_atomic(path, &tpl)?;
+        return Ok(Seeded::Written);
+    }
+    match crate::configfile::merge_template(&existing, &tpl, env!("CARGO_PKG_VERSION")) {
+        Some((text, n)) => {
+            crate::configfile::write_atomic(path, &text)?;
+            Ok(Seeded::Merged(n))
+        }
+        None => Ok(Seeded::Unchanged),
+    }
+}
+
+/// [`seed_at`] on the real config path, logging what it did.
+pub fn seed() {
+    let Ok(path) = file_path() else { return };
+    match seed_at(&path) {
+        Ok(Seeded::Written) => crate::dbg_log(&format!("config: wrote the documented defaults to {}", path.display())),
+        Ok(Seeded::Merged(n)) => crate::dbg_log(&format!("config: documented {n} new option block(s) in {}", path.display())),
+        Ok(Seeded::Unchanged) => {}
+        Err(e) => crate::log_warn(&format!("config: could not seed {}: {e}", path.display())),
+    }
+}
+
 /// What [`init_at`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum InitOutcome {
@@ -546,7 +610,7 @@ pub enum InitOutcome {
     Exists(std::path::PathBuf),
 }
 
-/// Write [`EXAMPLE`] to `path` only when nothing is there (`create_new`, so a
+/// Write [`template`] to `path` only when nothing is there (`create_new`, so a
 /// file appearing at the same moment is never overwritten either).
 pub fn init_at(path: &std::path::Path) -> std::io::Result<InitOutcome> {
     use std::io::Write;
@@ -555,7 +619,7 @@ pub fn init_at(path: &std::path::Path) -> std::io::Result<InitOutcome> {
     }
     match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut f) => {
-            f.write_all(EXAMPLE.as_bytes())?;
+            f.write_all(template().as_bytes())?;
             Ok(InitOutcome::Written(path.to_path_buf()))
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(InitOutcome::Exists(path.to_path_buf())),
@@ -583,7 +647,7 @@ pub fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Settings > Config Edit > Reset to defaults: move the file at `path` to
-/// `<path>.bak` (replacing an older backup), then write [`EXAMPLE`]. Returns
+/// `<path>.bak` (replacing an older backup), then write [`template`]. Returns
 /// the backup path, or `None` when there was no file to keep.
 pub fn reset_at(path: &std::path::Path) -> std::io::Result<Option<std::path::PathBuf>> {
     let bak = backup_path(path);
@@ -657,7 +721,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("tetron-wm/config.toml");
         assert_eq!(init_at(&path).unwrap(), InitOutcome::Written(path.clone()), "creates the parent dirs");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), template());
         std::fs::write(&path, "theme = \"gruvbox\"\n").unwrap();
         assert_eq!(init_at(&path).unwrap(), InitOutcome::Exists(path.clone()));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \"gruvbox\"\n", "untouched");
@@ -670,12 +734,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("tetron-wm/config.toml");
         assert_eq!(reset_at(&path).unwrap(), None, "nothing to keep, still writes");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), template());
         std::fs::write(&path, "theme = \"gruvbox\"\n").unwrap();
         let bak = reset_at(&path).unwrap().unwrap();
         assert_eq!(bak, dir.join("tetron-wm/config.toml.bak"));
         assert_eq!(std::fs::read_to_string(&bak).unwrap(), "theme = \"gruvbox\"\n");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), template());
         std::fs::remove_dir_all(&dir).ok();
     }
 

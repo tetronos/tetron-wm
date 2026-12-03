@@ -149,8 +149,11 @@ COMMANDS:\n\
 \x20 screensaver [on|off|toggle|list] [effect]   cover the screen (default on); any key or mouse\n\
 \x20                       in the attached client wakes it. Effects: black, clock (see list).\n\
 \x20                       Also starts by itself after screensaver_idle_mins (10; 0 = off)\n\
-\x20 config init           write the example config to ~/.config/tetron-wm/config.toml if no\n\
-\x20                       file is there (never overwrites); config example prints it.\n\
+\x20 config init           write the documented config to ~/.config/tetron-wm/config.toml if no\n\
+\x20                       file is there (never overwrites); config example prints it. Every\n\
+\x20                       option is in it, commented out at its default with a note. The daemon\n\
+\x20                       writes it on first start (or over a blank file) and, after an update,\n\
+\x20                       adds the options a config does not mention yet, as comments only.\n\
 \x20                       In the app: Settings > Config Edit (open in editor, create, reset\n\
 \x20                       keeping config.toml.bak, reload)\n\
 \x20 mcp                   MCP server over stdio (desktop tools for an AI agent: windows,\n\

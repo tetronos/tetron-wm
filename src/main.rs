@@ -109,7 +109,7 @@ fn main() -> std::io::Result<()> {
                 }
             },
             Some("example") => {
-                print!("{}", tetron_wm::config::EXAMPLE);
+                print!("{}", tetron_wm::config::template());
                 Ok(())
             }
             _ => {

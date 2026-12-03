@@ -73,6 +73,7 @@ pub fn run() -> std::io::Result<()> {
         std::thread::spawn(move || serve_control(ctl_listener, ctl_flag, queue, slot, status));
     }
 
+    crate::config::seed();
     let cfg = Config::load();
     crate::theme::set(&cfg.theme);
     crate::iconset::set(cfg.icon_style);

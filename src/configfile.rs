@@ -55,7 +55,19 @@ pub fn save(path: &Path, new: toml::Table, default_table: impl FnOnce() -> toml:
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
-    let mut doc: DocumentMut = existing.parse().map_err(|e| {
+    // A changed plain key the file only has commented out (the installed
+    // template) is set on that line, so it stays next to its documentation.
+    let mut existing_edit = existing.clone();
+    if let Ok(doc) = existing.parse::<DocumentMut>() {
+        for (k, v) in &new {
+            if base.get(k) != Some(v) && !matches!(v, toml::Value::Table(_)) && !doc.as_table().contains_key(k) {
+                if let Some(line) = render_line(k, v) {
+                    existing_edit = uncomment_root_key(&existing_edit, k, &line).unwrap_or(existing_edit);
+                }
+            }
+        }
+    }
+    let mut doc: DocumentMut = existing_edit.parse().map_err(|e| {
         io::Error::other(format!("{} has a syntax error, not saving: {e}", path.display()))
     })?;
     apply_table(doc.as_table_mut(), &new, &base);
@@ -128,6 +140,123 @@ fn set_item(tbl: &mut toml_edit::Table, k: &str, v: &toml::Value, base_v: Option
             tbl.insert(k, item);
         }
     }
+}
+
+/// `k = v` as one TOML line, or `None` for a value that spans lines (an array
+/// of tables).
+fn render_line(k: &str, v: &toml::Value) -> Option<String> {
+    let mut t = toml::Table::new();
+    t.insert(k.to_string(), v.clone());
+    let text = toml::to_string(&t).ok()?;
+    let line = text.trim_end();
+    (!line.contains('\n') && line.starts_with(k)).then(|| line.to_string())
+}
+
+/// The key a commented-out `#key = value` line sets, if it is one.
+fn commented_key(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('#')?;
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).unwrap_or(rest.len());
+    let (key, after) = rest.split_at(end);
+    (!key.is_empty() && after.trim_start().starts_with('=') && !after.trim_start().starts_with("==")).then_some(key)
+}
+
+/// The table a `[name]` / `[[name]]` header line opens, live or commented out.
+fn table_header(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    let t = t.strip_prefix('#').map(str::trim_start).unwrap_or(t);
+    t.starts_with('[').then(|| t.trim_end().trim_matches(|c| c == '[' || c == ']').trim())
+}
+
+/// Lines of `text` before its first table header (live or commented): the
+/// root keys' region.
+fn root_region(text: &str) -> usize {
+    text.lines().position(|l| table_header(l).is_some()).unwrap_or(usize::MAX)
+}
+
+/// Replace the one commented-out `#k = ...` line in the root region of `text`
+/// with `line`. `None` when there is not exactly one.
+fn uncomment_root_key(text: &str, k: &str, line: &str) -> Option<String> {
+    let end = root_region(text);
+    let hits: Vec<usize> = text.lines().enumerate().take_while(|(i, _)| *i < end).filter(|(_, l)| commented_key(l) == Some(k)).map(|(i, _)| i).collect();
+    let [at] = hits[..] else { return None };
+    let mut out: Vec<&str> = text.lines().collect();
+    out[at] = line;
+    let mut s = out.join("\n");
+    if text.ends_with('\n') {
+        s.push('\n');
+    }
+    Some(s)
+}
+
+/// Bring the documentation in `existing` up to `template` (the installed
+/// config template): add the commented-out blocks of options `existing` does
+/// not mention at all, root options before its first table and tables at the
+/// end, and stamp `## config template: <version>`. Returns the new text and the
+/// number of blocks added, or `None` when there is nothing to do: the file is
+/// already stamped with `version`, it does not parse, or the result would not
+/// parse to exactly the same values (only comments may change).
+pub fn merge_template(existing: &str, template: &str, version: &str) -> Option<(String, usize)> {
+    const MARK: &str = "## config template:";
+    if existing.lines().any(|l| l.trim() == format!("{MARK} {version}")) {
+        return None;
+    }
+    let before: toml::Table = existing.parse().ok()?;
+    let live_root: std::collections::HashSet<&str> = before.iter().filter(|(_, v)| !v.is_table()).map(|(k, _)| k.as_str()).collect();
+    let end = root_region(existing);
+    let mentioned = |k: &str| {
+        live_root.contains(k) || existing.lines().take(end).any(|l| commented_key(l) == Some(k))
+    };
+    // A live `apps = []` is the same key as an `[[apps]]` table.
+    let has_table = |name: &str| before.contains_key(name) || existing.lines().any(|l| table_header(l) == Some(name));
+
+    let mut root_add: Vec<String> = Vec::new();
+    let mut table_add: Vec<String> = Vec::new();
+    for block in template.split("\n\n") {
+        let block = block.trim_matches('\n');
+        if block.lines().any(|l| l.trim_start().starts_with(MARK)) {
+            continue; // the header
+        }
+        if let Some(name) = block.lines().find_map(table_header) {
+            if !has_table(name) {
+                table_add.push(block.to_string());
+            }
+            continue;
+        }
+        let keys: Vec<&str> = block.lines().filter_map(commented_key).collect();
+        if keys.is_empty() || keys.iter().all(|k| mentioned(k)) {
+            continue;
+        }
+        let kept: Vec<&str> = block.lines().filter(|l| commented_key(l).is_none_or(|k| !mentioned(k))).collect();
+        root_add.push(kept.join("\n"));
+    }
+    let added = root_add.len() + table_add.len();
+
+    let stamp = format!("{MARK} {version}");
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    match lines.iter().position(|l| l.trim_start().starts_with(MARK)) {
+        Some(i) => lines[i] = stamp,
+        None => lines.insert(0, stamp),
+    }
+    // Before the first table header, live or commented, so an uncommented
+    // option stays a root key.
+    let first_table = lines.iter().position(|l| table_header(l).is_some()).unwrap_or(lines.len());
+    if !root_add.is_empty() {
+        let mut ins = vec![String::new(), format!("## ── Options added by tetron-wm {version} (commented out at their defaults) ──"), String::new()];
+        for b in &root_add {
+            ins.extend(b.lines().map(str::to_string));
+            ins.push(String::new());
+        }
+        lines.splice(first_table..first_table, ins);
+    }
+    for b in &table_add {
+        lines.push(String::new());
+        lines.extend(b.lines().map(str::to_string));
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    let after: toml::Table = out.parse().ok()?;
+    (after == before).then_some((out, added))
 }
 
 /// A `toml_edit` item for one key/value, built by serializing and re-parsing so
@@ -334,5 +463,85 @@ claude = \"orange\"
         std::fs::write(&p, "recent_dirs = [\"/a\"]\n# mine\nsnap_threshold = 3\n").unwrap();
         remove_keys(&p, &["recent_dirs", "desktop_positions"]).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "# mine\nsnap_threshold = 3\n");
+    }
+
+    #[test]
+    fn the_template_sets_nothing_and_documents_every_key() {
+        let tpl = crate::config::template();
+        let t: toml::Table = tpl.parse().expect("template parses");
+        assert!(t.is_empty(), "every line commented out: {t:?}");
+        assert!(!tpl.contains("##!") && !tpl.contains("@VERSION@"));
+        for k in table(&Config::default()).keys() {
+            if matches!(k.as_str(), "recent_dirs" | "desktop_positions") {
+                continue; // app state, kept in state.toml
+            }
+            let doc = tpl.lines().any(|l| commented_key(l) == Some(k) || table_header(l) == Some(k));
+            assert!(doc, "config.example.toml does not document {k}");
+        }
+    }
+
+    #[test]
+    fn merge_keeps_values_and_adds_only_what_is_missing() {
+        let tpl = crate::config::template();
+        let mine = "# my note\ntheme = \"nord\"\napps = []\n\n[keys]\nlauncher = \"l\"\n";
+        let (out, n) = merge_template(mine, &tpl, "9.9.9").expect("merged");
+        assert!(n > 0);
+        assert!(out.starts_with("## config template: 9.9.9\n"), "{out}");
+        assert!(out.contains("# my note\ntheme = \"nord\""), "{out}");
+        assert!(!out.contains("#theme = "), "a set option is not documented twice");
+        assert!(out.contains("#snapping_enabled = false"));
+        // New root options land before the first table, so uncommenting one keeps it a root key.
+        assert!(out.find("#snapping_enabled").unwrap() < out.find("[keys]").unwrap());
+        assert!(!out.contains("#[keys]"), "a table the file has is left alone");
+        assert!(out.contains("#[power_commands]"));
+        assert!(!out.contains("#[[apps]]"), "apps = [] is that table already");
+        let before: toml::Table = mine.parse().unwrap();
+        assert_eq!(out.parse::<toml::Table>().unwrap(), before, "only comments change");
+        assert_eq!(merge_template(&out, &tpl, "9.9.9"), None, "already stamped");
+        // A later version stamps in place and finds nothing new to add.
+        let (again, n) = merge_template(&out, &tpl, "9.9.10").unwrap();
+        assert_eq!(n, 0);
+        assert_eq!(again.matches("## config template:").count(), 1);
+    }
+
+    #[test]
+    fn a_broken_file_is_not_merged() {
+        assert_eq!(merge_template("theme = = 1\n", &crate::config::template(), "9.9.9"), None);
+    }
+
+    #[test]
+    fn seeding_writes_the_template_once_then_leaves_it() {
+        use crate::config::{seed_at, template, Seeded};
+        let d = dir("seed");
+        let p = d.join("config.toml");
+        assert_eq!(seed_at(&p).unwrap(), Seeded::Written, "missing");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), template());
+        assert_eq!(seed_at(&p).unwrap(), Seeded::Unchanged);
+        std::fs::write(&p, "\n  \n").unwrap();
+        assert_eq!(seed_at(&p).unwrap(), Seeded::Written, "blank");
+        std::fs::write(&p, "snap_threshold = 7\n").unwrap();
+        assert!(matches!(seed_at(&p).unwrap(), Seeded::Merged(_)));
+        let out = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(Config::from_toml_str(&out).unwrap().snap_threshold, 7);
+    }
+
+    #[test]
+    fn saving_uncomments_the_option_in_place() {
+        let d = dir("uncomment");
+        let p = d.join("config.toml");
+        let tpl = crate::config::template();
+        let mut c = load(&p, &tpl);
+        c.theme = "nord".into();
+        c.screensaver_idle_mins = 0;
+        save(&p, table(&c), || table(&Config::default())).unwrap();
+        let out = std::fs::read_to_string(&p).unwrap();
+        assert!(!out.contains("#theme = ") && !out.contains("#screensaver_idle_mins"), "{out}");
+        let at = |s: &str| out.lines().position(|l| l == s).unwrap_or_else(|| panic!("{s} missing"));
+        let tl = |s: &str| tpl.lines().position(|l| l.starts_with(s)).unwrap();
+        assert_eq!(at("theme = \"nord\""), tl("#theme = "), "same line as the template's");
+        assert_eq!(at("screensaver_idle_mins = 0"), tl("#screensaver_idle_mins"));
+        assert_eq!(out.lines().count(), tpl.lines().count());
+        let back = Config::from_toml_str(&out).unwrap();
+        assert_eq!((back.theme.as_str(), back.screensaver_idle_mins), ("nord", 0));
     }
 }
