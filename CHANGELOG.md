@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.36] — 2026-12-02
+
+### Changed
+- tetron-proto, the client side of the tetron daemon protocol, follows tetron v0.15.10.
+- README: from Windows, connect with PuTTY or a current Win32-OpenSSH; the ssh built into older Windows 10 (OpenSSH 7.7) sends no mouse input.
+
 ## [0.15.35] — 2026-12-02
 
 ### Changed
