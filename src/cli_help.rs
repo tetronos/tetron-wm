@@ -69,7 +69,8 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("clipboard_ignore_apps", "[]", "do not record while these apps are focused (e.g. password managers)"),
     ("clipboard_ttl_secs", "0", "expire unpinned entries after N seconds (0 = never)"),
     ("web_home", "https://lite.duckduckgo.com/lite/", "start page for w3m and other text browsers launched without a URL"),
-    ("screensaver", "black", "effect for the on-demand screensaver: black | clock (tetron-wm screensaver list)"),
+    ("screensaver", "black", "screensaver effect: black | clock (tetron-wm screensaver list)"),
+    ("screensaver_idle_mins", "10", "start the screensaver after N minutes with no key, mouse or video playing (0 = on demand only)"),
     ("power_commands", "{}", "[power_commands] suspend/reboot/poweroff -> command line or list tried in order (replaces the built-in chain)"),
     ("log_level", "info", "how much goes into the log: error | warn | info | debug (TETRON_WM_DEBUG=1 forces debug)"),
     ("power_menu", "true", "show launcher > Power (Suspend/Reboot/Power off); false disables them everywhere (remote servers)"),
@@ -146,7 +147,8 @@ COMMANDS:\n\
 \x20                       stops it, `cast status` reports, `cast --url` prints a URL (a secret) to\n\
 \x20                       watch in a browser on the LAN. Leader o toggles; the red CAST marker stops it\n\
 \x20 screensaver [on|off|toggle|list] [effect]   cover the screen (default on); any key or mouse\n\
-\x20                       in the attached client wakes it. Effects: black, clock (see list)\n\
+\x20                       in the attached client wakes it. Effects: black, clock (see list).\n\
+\x20                       Also starts by itself after screensaver_idle_mins (10; 0 = off)\n\
 \x20 config init           write the example config to ~/.config/tetron-wm/config.toml if no\n\
 \x20                       file is there (never overwrites); config example prints it.\n\
 \x20                       In the app: Settings > Config Edit (open in editor, create, reset\n\

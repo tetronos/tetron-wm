@@ -775,6 +775,8 @@ pub struct SessionCore {
     dirpicker: Option<crate::dirpicker::DirPicker>,
     /// The running screensaver, if any.
     saver: Option<Saver>,
+    /// Last key or mouse input from the attached client, for the idle screensaver.
+    last_input: std::time::Instant,
     /// The keyboard-shortcut help window, while one is open.
     help_win: Option<WindowId>,
     /// Whether the full-screen "simple" view mode is active.
@@ -901,6 +903,7 @@ impl SessionCore {
             dirpicker: None,
             help_win: None,
             saver: None,
+            last_input: std::time::Instant::now(),
             simple: false,
             images: crate::imagestore::ImageStore::new(),
             pixel_wall: None,
@@ -5020,6 +5023,24 @@ or a remote-side error — its authorized_keys was left untouched)",
         if self.saver.take().is_some() {
             crate::dbg_log("screensaver: off");
         }
+    }
+
+    /// Record activity, which restarts the idle countdown: client input (the
+    /// daemon calls it for everything but `Resize`/`Caps`) or video playing.
+    pub fn note_input(&mut self) {
+        self.last_input = std::time::Instant::now();
+    }
+
+    /// Start the screensaver if `screensaver_idle_mins` (non-zero) have passed
+    /// since the last input at `now`. Returns whether it started.
+    pub fn idle_screensaver(&mut self, now: std::time::Instant) -> bool {
+        let mins = self.cfg.screensaver_idle_mins;
+        if mins == 0 || self.saver.is_some() || now.saturating_duration_since(self.last_input) < std::time::Duration::from_secs(mins * 60) {
+            return false;
+        }
+        crate::dbg_log(&format!("screensaver: idle {mins} min"));
+        self.screensaver_on(None);
+        true
     }
 
     /// Whether the screensaver is covering the screen.

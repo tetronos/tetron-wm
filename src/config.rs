@@ -306,8 +306,12 @@ pub struct Config {
     /// once without one). Empty = launch them bare.
     pub web_home: String,
     /// Screensaver effect used when it is started without naming one: `black`
-    /// or `clock` (see `tetron-wm screensaver list`). It runs on demand only.
+    /// or `clock` (see `tetron-wm screensaver list`).
     pub screensaver: String,
+    /// Start the screensaver after this many minutes with no key or mouse input
+    /// from the attached client (0 = on demand only). On by default so a static
+    /// desktop does not burn into an OLED panel.
+    pub screensaver_idle_mins: u64,
     /// `[power_commands]`: per-action command chains for Suspend / Reboot / Power
     /// off (`suspend`, `reboot`, `poweroff`). A value is a command line or a list
     /// of them, tried in order until one succeeds; it replaces the built-in chain
@@ -462,6 +466,7 @@ impl Default for Config {
             power_menu: true,
             power_commands: std::collections::BTreeMap::new(),
             screensaver: crate::screensaver::DEFAULT_EFFECT.into(),
+            screensaver_idle_mins: crate::screensaver::DEFAULT_IDLE_MINS,
             screenshot_dir: String::new(),
             leader: None,
             keys: std::collections::BTreeMap::new(),

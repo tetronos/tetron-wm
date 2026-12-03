@@ -328,6 +328,7 @@ fn serve_client(
     // A client attaching always ends the screensaver, so a reattach never shows
     // a black screen with no way to tell why.
     core.screensaver_off();
+    core.note_input();
     // Forget the previous client's display: a client that reports none (an
     // older build) gets the full-colour default, not a stale mono/16 palette.
     core.apply(ClientMsg::Caps(crate::display::ClientCaps::default()));
@@ -434,6 +435,8 @@ fn serve_client_inner(
                     // A wire fact for this connection; the session never sees it.
                     if let ClientMsg::Caps(c) = &mut msg {
                         packed = std::mem::take(&mut c.packed_cells);
+                    } else {
+                        core.note_input();
                     }
                     if let Some(msg) = wake_or_pass(core, msg) {
                         core.apply(msg);
@@ -464,6 +467,7 @@ fn serve_client_inner(
         core.poll_cast_errors();
         crate::theme::export_store_colors();
         core.poll_update_check();
+        core.idle_screensaver(std::time::Instant::now());
         core.tick_screensaver();
         core.refresh_activity();
         core.poll_desktop_dir();
@@ -557,6 +561,12 @@ fn serve_client_inner(
         // An image no visible placement shows is forgotten (the client frees
         // it, see FrameMsg::frees_images); its data goes again if it returns.
         sent_image_ids.retain(|id| frame.images.iter().any(|p| p.visible && p.id == *id));
+        // Full-motion output (a video: new pixels, or a large share of the cells
+        // repainted) counts as activity for the idle screensaver, so a movie is
+        // not blanked; a small-change app (a clock, `top`) still is.
+        if !core.screensaver_active() && is_motion(image_data.len(), changes.len(), comp.width(), comp.height()) {
+            core.note_input();
+        }
         let clipboard = core.take_clipboard();
         // A message carrying nothing one-shot (cells, wipe, image bytes, clipboard)
         // is fully described by its bytes; one identical to the last such is not
@@ -618,6 +628,12 @@ fn serve_client_inner(
             std::thread::sleep(Duration::from_millis(16));
         }
     }
+}
+
+/// Whether one frame looks like video playing: it sent new picture data, or it
+/// repainted at least 1/16 of the screen's cells.
+fn is_motion(new_images: usize, changed_cells: usize, w: i32, h: i32) -> bool {
+    new_images > 0 || changed_cells * 16 >= (w.max(1) * h.max(1)) as usize
 }
 
 /// Unchanged frames (16 ms each) before the render loop backs off to
@@ -851,6 +867,41 @@ mod tests {
             assert!(!c.screensaver_active());
             c.shutdown();
         }
+    }
+
+    #[test]
+    fn idle_starts_the_screensaver_and_input_restarts_the_countdown() {
+        let mut c = core();
+        let mins = c.config_for_test().screensaver_idle_mins;
+        assert!(mins > 0, "on by default (OLED burn-in)");
+        let t0 = std::time::Instant::now();
+        let after = |s: u64| t0 + Duration::from_secs(s);
+        c.note_input();
+        assert!(!c.idle_screensaver(after(mins * 60 - 5)));
+        assert!(!c.screensaver_active());
+        assert!(c.idle_screensaver(after(mins * 60 + 5)));
+        assert!(c.screensaver_active());
+        assert!(!c.idle_screensaver(after(mins * 60 + 10)), "already running");
+        c.shutdown();
+    }
+
+    #[test]
+    fn video_counts_as_motion_and_small_redraws_do_not() {
+        assert!(is_motion(1, 0, 200, 50), "a new video frame (Kitty pixels)");
+        assert!(is_motion(0, 625, 200, 50), "character video repainting 1/16 of the screen");
+        assert!(!is_motion(0, 120, 200, 50), "a top-sized redraw");
+        assert!(!is_motion(0, 0, 200, 50));
+    }
+
+    #[test]
+    fn idle_screensaver_off_at_zero() {
+        let mut c = core();
+        let mut cfg = c.config_for_test().clone();
+        cfg.screensaver_idle_mins = 0;
+        c.set_config_for_test(cfg);
+        assert!(!c.idle_screensaver(std::time::Instant::now() + Duration::from_secs(86_400)));
+        assert!(!c.screensaver_active());
+        c.shutdown();
     }
 
     #[test]

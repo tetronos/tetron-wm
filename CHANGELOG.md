@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- The screensaver starts by itself after 10 minutes with no key or mouse input, so a static desktop does not burn into an OLED panel. Set the time with `screensaver_idle_mins` (`0` keeps it on demand only). A playing video (mpv, a browser) counts as activity and is not blanked; small redraws such as a clock or `top` do not. Any key or mouse event wakes it.
+
 ## [0.15.43] — 2026-12-07
 
 ### Fixed

@@ -1,5 +1,6 @@
-//! The screensaver: an on-demand full-screen effect drawn over everything (no idle
-//! timer; any key or mouse event from the attached client wakes it).
+//! The screensaver: a full-screen effect drawn over everything, started on demand
+//! or after `screensaver_idle_mins` with no input (OLED burn-in); any key or
+//! mouse event from the attached client wakes it.
 //!
 //! An effect is a small object that paints one frame of cells. To add an
 //! animation, implement [`Effect`] and add a line to [`EFFECTS`] / [`make`]; the
@@ -79,8 +80,11 @@ pub const EFFECTS: &[(&str, &str)] = &[
     ("clock", "big animated clock drifting around the screen (spares burn-in)"),
 ];
 
-/// The default effect.
+/// The default effect: black turns OLED pixels off.
 pub const DEFAULT_EFFECT: &str = "black";
+
+/// Default minutes without input before the screensaver starts by itself.
+pub const DEFAULT_IDLE_MINS: u64 = 10;
 
 /// Build the effect called `name` (case-insensitive), if there is one.
 pub fn make(name: &str) -> Option<Box<dyn Effect>> {

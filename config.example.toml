@@ -200,9 +200,12 @@ web_home = "https://lite.duckduckgo.com/lite/"
 
 ## ── Screensaver and screenshots ───────────────────────────────────────────
 ## Effect used by `tetron-wm screensaver` and leader z when none is named:
-## "black" or "clock" (list: tetron-wm screensaver list). On demand only, there
-## is no idle timer; any key or mouse event wakes it.
+## "black" or "clock" (list: tetron-wm screensaver list). Any key or mouse
+## event wakes it.
 screensaver = "black"
+## Start it after this many minutes with no key or mouse input and no video
+## playing, so a static desktop does not burn into an OLED panel. 0 = on demand only.
+screensaver_idle_mins = 10
 ## Where screenshots (leader s / launcher Screenshot) go. Empty = ~/Pictures if it
 ## exists, else $HOME.
 screenshot_dir = ""
