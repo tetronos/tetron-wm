@@ -98,6 +98,10 @@
 #   --tty1                     shorthand for the full appliance on tty1 (older flag)
 #   --uninstall      undo the console / autologin / autostart changes and the
 #                    apphost service (prompted; keeps the binary, config, kmscon)
+#   --repair         fix what earlier runs set up wrong, keeping your choices: vtium
+#                    enabled at boot next to a display manager (a boot that hangs at
+#                    the splash screen) and a full screen helper whose tetron-wm path
+#                    moved. Works over SSH and from recovery mode
 #   --dry-run        print the plan the choices add up to, change nothing
 #   --purge          with --uninstall: also remove the binary and ~/.config/tetron-wm
 #   -h, --help       show this help
@@ -158,7 +162,7 @@ ASSUME_YES=0
 SIZE=""; APPS_LIST=""; NO_SCRIPTS=0
 METHOD="${TETRON_WM_METHOD:-}"; CLONE="${TETRON_WM_FROM_CLONE:-}"
 WANT_WM=""; WANT_CONFIG=""; WANT_THEMES=""; WANT_EXTRAS=""; WANT_SERVICES=""; WANT_KMSCON=""; WANT_CONSOLE=""; WANT_AUTOLOGIN=""; WANT_AUTOSTART=""; WANT_FULLSCREEN=""
-FSVT=9; VT=""; PROFILE=""; UNINSTALL=0; PURGE=0; DRY_RUN=0; CONSOLE_PROG=""
+FSVT=9; VT=""; PROFILE=""; UNINSTALL=0; REPAIR=0; PURGE=0; DRY_RUN=0; CONSOLE_PROG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes)     ASSUME_YES=1 ;;
@@ -187,6 +191,7 @@ while [ $# -gt 0 ]; do
     --tty1)       WANT_CONSOLE=y; WANT_AUTOLOGIN=y; WANT_AUTOSTART=y; VT=1 ;;
     --no-tty1)    WANT_CONSOLE=n; WANT_AUTOLOGIN=n; WANT_AUTOSTART=n ;;
     --uninstall)  UNINSTALL=1 ;;
+    --repair)     REPAIR=1 ;;
     --purge)      PURGE=1 ;;
     --dry-run)    DRY_RUN=1 ;;
     -h|--help)    usage 0 ;;
@@ -1070,6 +1075,29 @@ strip_autostart() {
     {print}' "$f" > "$tmp" && mv "$tmp" "$f"
 }
 
+# ── Display manager and the vtium unit ─────────────────────────────────────────
+# vtium@.service up to 0.1.0~alpha.12-1tetronos1 (and upstream's) orders both
+# Before=display-manager.service and After=plymouth-quit-wait.service. With vtium
+# enabled at boot and a display manager enabled, a boot with a splash screen
+# hangs: the display manager waits for vtium, vtium waits for plymouth, and
+# plymouth quits only when the display manager starts. systemd sees no cycle
+# (one wait is a running process), so systemd-analyze verify passes. kmsconvt@
+# and getty@ lack the Before= line and are safe.
+
+# The enabled display manager's unit (lightdm.service, gdm.service, ...), or nothing.
+dm_unit() {
+  local id; id="$(systemctl show -p Id --value display-manager.service 2>/dev/null)" || true
+  [ -n "$id" ] && [ "$id" != display-manager.service ] && echo "$id"; return 0
+}
+# Does the installed vtium unit still wait on the display manager? Drop-ins can
+# not remove an ordering, so the unit text decides.
+vtium_unit_hangs_dm() { systemctl cat vtium@.service 2>/dev/null | grep -q '^Before=.*display-manager\.service'; }
+# A boot hang if vtium is enabled at boot now.
+vtium_boot_would_hang() { have systemctl && [ -n "$(dm_unit)" ] && vtium_unit_hangs_dm; }
+# The default console VT: 1, or 2 when a display manager is enabled (it keeps VT 1:
+# gdm and sddm put the login screen there).
+default_vt() { if have systemctl && [ -n "$(dm_unit)" ]; then echo 2; else echo 1; fi; }
+
 # ── Step 4a: kmscon on a VT (optionally with autologin) ────────────────────────
 #   systemd → kmsconvt@ttyN (→ agetty --autologin USER, if autologin)
 setup_console() {
@@ -1128,6 +1156,14 @@ setup_console() {
 setup_console_vtium() {
   local vt="$1" autologin="$2" user vbin ovrd
   have vtium || { warn "vtium is not installed — run the console program step first; skipping console"; return 0; }
+  if vtium_boot_would_hang; then
+    warn "Not making vtium the login console: with the display manager $(dm_unit) enabled, this"
+    warn "vtium's unit (Before=display-manager.service) would hang every boot at the splash screen."
+    warn "Update vtium to 0.1.0~alpha.12-1tetronos2 or later (sudo apt install vtium), then run"
+    warn "  install-tetron-wm-suite.sh --console"
+    FAILED="$FAILED console"
+    return 0
+  fi
   warn "This edits the login console on tty$vt. Keep a second VT (Ctrl+Alt+F2) or an"
   warn "SSH session open so a mistake can never lock you out. To undo later:"
   warn "  install-tetron-wm-suite.sh --uninstall"
@@ -1268,6 +1304,61 @@ UNIT
   log "full screen helper is on tty$vt. Right-click a video in tetron-wm on kmscon: Play full screen."
 }
 
+# The unit setup_fullscreen wrote names the tetron-wm binary found then. When a
+# later install method moves it (/usr/bin from the .deb, /usr/local/bin from a
+# binary install), ExecStart fails (203/EXEC) and the unit restarts until systemd
+# gives up: point it at the binary of now. Returns 1 when it changed nothing.
+refresh_fullscreen_unit() {
+  have systemctl && [ -f "$FS_UNIT" ] && grep -qF "$OVR_MARK" "$FS_UNIT" 2>/dev/null || return 1
+  local wm cur; wm="$(wm_bin)"
+  cur="$(sed -n 's/^ExecStart=\([^ ]*\) fullscreen-waiter.*/\1/p' "$FS_UNIT")"
+  [ -n "$cur" ] && [ ! -x "$cur" ] && [ -x "$wm" ] || return 1
+  log "full screen helper: $cur is gone, it runs $wm now"
+  $SUDO sed -i "s#^ExecStart=$cur fullscreen-waiter#ExecStart=$wm fullscreen-waiter#" "$FS_UNIT"
+  $SUDO systemctl daemon-reload
+  if systemctl is-enabled tetron-wm-fullscreen.service >/dev/null 2>&1; then
+    $SUDO systemctl reset-failed tetron-wm-fullscreen.service 2>/dev/null || true
+    $SUDO systemctl restart tetron-wm-fullscreen.service || true
+  fi
+}
+
+# ── Repair ─────────────────────────────────────────────────────────────────────
+# Fixes what earlier runs of this script set up wrong, without asking the install
+# questions again. Safe over SSH and from recovery mode (a hung machine boots
+# there, because recovery has no splash screen).
+do_repair() {
+  printf '%stetron-wm suite repair%s\n\n' "$B" "$N"
+  have systemctl || { log "no systemd: nothing to repair"; return 0; }
+  local dm l v fixed=0; dm="$(dm_unit)"
+  # 1. vtium at boot next to a display manager, with the unit that hangs the boot
+  if [ -n "$dm" ] && vtium_unit_hangs_dm; then
+    if have apt-get && have dpkg-query && dpkg-query -W -f='${db:Status-Status}' vtium 2>/dev/null | grep -qx installed; then
+      log "updating vtium: its unit waits on the display manager $dm"
+      $SUDO apt-get update -qq || true
+      $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade vtium || true
+    fi
+    if vtium_unit_hangs_dm; then
+      for l in /etc/systemd/system/getty.target.wants/vtium@tty*.service; do
+        [ -L "$l" ] || continue
+        v="${l##*vtium@tty}"; v="${v%.service}"
+        $SUDO rm -f "$l"
+        case "$(readlink "/etc/systemd/system/autovt@tty$v.service" 2>/dev/null)" in
+          */vtium@.service) $SUDO rm -f "/etc/systemd/system/autovt@tty$v.service" ;;
+        esac
+        log "tty$v: vtium no longer starts at boot, so the boot can not hang next to $dm"
+        fixed=1
+      done
+      [ "$fixed" = 1 ] && warn "update vtium to 0.1.0~alpha.12-1tetronos2 or later, then run install-tetron-wm-suite.sh --console to have it back"
+    else
+      log "vtium is updated: its unit no longer waits on the display manager $dm"; fixed=1
+    fi
+    $SUDO systemctl daemon-reload
+  fi
+  # 2. the full screen helper's tetron-wm path
+  refresh_fullscreen_unit && fixed=1
+  [ "$fixed" = 1 ] && log "repaired. Reboot to check." || log "nothing to repair"
+}
+
 # ── Uninstall ──────────────────────────────────────────────────────────────────
 do_uninstall() {
   printf '%stetron-wm suite uninstall%s\n\n' "$B" "$N"
@@ -1387,11 +1478,13 @@ choose() {
 # Ask for the VT number (default 1) unless set by --vt / non-interactive.
 resolve_vt() {
   [ -n "$VT" ] && return 0
-  VT=1
+  local def; def="$(default_vt)"; VT=$def
   [ "$HAVE_TTY" = 1 ] || return 0
-  local ans; printf '%sWhich VT? tty1 opens at boot [1]: %s' "$B" "$N" >&2
+  local ans
+  if [ "$def" = 1 ]; then printf '%sWhich VT? tty1 opens at boot [1]: %s' "$B" "$N" >&2
+  else printf '%sWhich VT? The display manager %s keeps tty1 [%s]: %s' "$B" "$(dm_unit)" "$def" "$N" >&2; fi
   read -r ans </dev/tty || ans=""
-  case "${ans:-1}" in [1-9]|[1-5][0-9]|6[0-3]) VT="${ans:-1}" ;; *) warn "not a VT number — using 1" ;; esac
+  case "${ans:-$def}" in [1-9]|[1-5][0-9]|6[0-3]) VT="${ans:-$def}" ;; *) warn "not a VT number — using $def" ;; esac
 }
 
 # Is this a machine with a desktop session (so kmscon is not what you want)?
@@ -1416,6 +1509,7 @@ apply_profile() {  # set any WANT_ flag the user has not already set on the comm
 # ── Orchestration ──────────────────────────────────────────────────────────────
 main() {
   if [ "$UNINSTALL" = 1 ]; then do_uninstall; return; fi
+  if [ "$REPAIR" = 1 ]; then do_repair; return; fi
   printf '%stetron-wm suite installer%s  (repo: %s, branch: %s)\n\n' "$B" "$N" "$REPO" "$BRANCH"
 
   local gui_default=2
@@ -1537,7 +1631,7 @@ main() {
   else
     WANT_KMSCON=n; WANT_CONSOLE=n; WANT_AUTOLOGIN=n; WANT_AUTOSTART=n; WANT_FULLSCREEN=n
   fi
-  [ -n "$VT" ] || VT=1
+  [ -n "$VT" ] || VT="$(default_vt)"
 
   echo
   local method=binary; [ "$will_be_deb" = 1 ] && method=deb
@@ -1551,7 +1645,7 @@ main() {
     else log "apps: ${shown:-none}"; fi
     return 0
   fi
-  [ "$WANT_WM" = y ]        && install_wm
+  [ "$WANT_WM" = y ]        && install_wm && { refresh_fullscreen_unit || true; }
   [ "$WANT_CONFIG" = y ]    && seed_config
   [ "$WANT_THEMES" = y ]    && install_themes
   if [ "$SIZE" != minimal ]; then
