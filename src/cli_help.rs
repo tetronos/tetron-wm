@@ -170,6 +170,8 @@ COMMANDS:\n\
 \x20 msg '<json>'          send a raw ClientMsg\n\
 \x20 clip copy|paste|list|clear|pin N|delete N   the clipboard history (see `clip` alone)\n\
 \x20 service [install|uninstall|status]  per-user apphost service (default session only)\n\
+\x20 console autologin on NAME|off|status  automatic login on the tetron console (sudo)\n\
+\x20 console boot desktop|console|status  with a desktop installed: what shows at boot (sudo)\n\
 \x20 suite-apps            print the suite installer's app list of the catalog in use\n\
 \x20 --daemon, --apphost   run the daemon / app host directly\n\n\
 SESSIONS:\n\
@@ -188,6 +190,16 @@ SESSIONS:\n\
 \x20 Windows opened inside a session inherit it (TETRON_WM_SESSION), so tetron-wm commands run\n\
 \x20 in a window reach that window's session. Names: 1-32 chars of A-Z a-z 0-9 _ -.\n\
 \x20 The launcher button shows the session name with launcher_label = \"@session\".\n\n\
+CONSOLE (Linux, TetronOS or install-tetron-wm-suite.sh --console):\n\
+\x20 Ctrl+Alt+F3 is the tetron console: vtium (kmscon when vtium fails) with a login prompt,\n\
+\x20 then tetron-wm. Ctrl+Alt+F4 and F5 give more users their own login and tetron-wm.\n\
+\x20 Ctrl+Alt+F1 is a plain login, the rescue console when tetron-wm or vtium will not start.\n\
+\x20 At boot the screen shows F3, unless a desktop (lightdm, gdm, sddm) is enabled: then its\n\
+\x20 login shows and F3 is one key away. sudo tetron-wm console boot console keeps the desktop\n\
+\x20 installed but shows F3 at boot; console boot desktop turns it back on. Automatic login\n\
+\x20 is off unless you turn it on: sudo tetron-wm console autologin on NAME (anyone at the\n\
+\x20 keyboard then gets that account), off to ask for a password again. Both take effect at\n\
+\x20 the next boot or login prompt and never end a running session.\n\n\
 DICTATION (optional addon, needs tetron-stt; models are downloaded only on request):\n\
 \x20 Leader d starts and stops listening, leader D switches between live segments and one\n\
 \x20 final pass, and a click on MIC in the menubar toggles. The live text shows on the bottom\n\

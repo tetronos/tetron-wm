@@ -176,6 +176,7 @@ FIXED_PATHS_ALLOWED = {
     ("src/paths.rs", "/usr/lib/kbd/consolefonts"),  # fallback (WMNIX-005)
     ("src/service.rs", "/usr/lib/systemd/user"),  # packaged unit dir (WMNIX-006)
     ("src/session.rs", "/usr/local/bin"),  # updater fallback dir (WMDEB-005)
+    ("src/console.rs", "{} --login -- /sbin/agetty --autologin {user} --noclear - {}"),  # agetty in a unit's ExecStart, as Debian's getty@ and the installer write it (WMCON-001)
 }
 FIXED_PATH = re.compile(r'(^|[^\w.])/(usr|sbin|var/lib/dpkg)(/|$)')
 STRING_LIT = re.compile(r'"((?:[^"\\]|\\.)*)"')

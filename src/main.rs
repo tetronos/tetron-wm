@@ -68,6 +68,7 @@ fn main() -> std::io::Result<()> {
             Ok(())
         }
         Some("clip") => std::process::exit(tetron_wm::clipcli::run_clip(&rest)),
+        Some("console") => std::process::exit(tetron_wm::console::run(&rest)),
         Some("mcp") => tetron_wm::mcp::run(),
         Some("kill") => kill(),
         Some("kill-app") => kill_app(&rest),
