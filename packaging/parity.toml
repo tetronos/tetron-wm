@@ -88,7 +88,7 @@ iso_packages = ["kmscon"]
 step = "4a"
 what = "kmscon on a VT, optional autologin"
 deb = "none: a deb does not know the user or the VT"
-iso = "tetronos-live-config (live tty1 autologin)"
+iso = "tetronos-live-config (live tty3 autologin; tetronos-console: tty3, getty on tty1, F4 and F5)"
 inapp = "none: set up before tetron-wm runs"
 
 [[row]]
@@ -110,6 +110,6 @@ iso_units = ["tetron-wm-apphost.service"]
 step = "4c"
 what = "full screen video helper on tty9"
 deb = "tetron-wm-desktop ships tetron-wm-fullscreen@.service, not enabled"
-iso = "enabled for the live user and the installed user"
+iso = "not enabled (vtium plays video at full resolution); an existing instance is left"
 inapp = "Settings > Windows > Full screen helper service"
 iso_units = ["tetron-wm-fullscreen@.service"]

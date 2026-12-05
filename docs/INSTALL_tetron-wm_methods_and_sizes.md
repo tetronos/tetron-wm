@@ -105,9 +105,9 @@ Asked by the suite installer as "What are you setting up?", or given with `--pro
 | gui | A machine with a graphical desktop: tetron-wm runs in a terminal window. No console changes. |
 | console | Installs kmscon (a console with truecolor and mouse) on a text console with a normal login prompt; you start `tetron-wm` yourself. |
 | login | The same, and tetron-wm starts after you log in on that console. |
-| appliance | kmscon, automatic login and tetron-wm at boot. Only with `--profile appliance`: anyone at the keyboard gets your account. |
+| appliance | The console and tetron-wm after the login on tty3. Only with `--appliance` (or `--profile appliance`); add `--autologin` to skip the password, and anyone at the keyboard gets your account. |
 
-`--uninstall` reverses the console changes. The `.deb` packages never change the console. Next to an enabled display manager (lightdm, gdm, sddm) the console goes on VT 2 by default, because the display manager keeps VT 1, and vtium is enabled at boot only when its unit does not wait on the display manager (vtium 0.1.0~alpha.12-1tetronos2 or later): an older vtium there hangs a boot with a splash screen. `--repair` fixes a machine an earlier run left that way; run it from recovery mode or over SSH.
+The console goes on tty3 (Ctrl+Alt+F3), the same layout as TetronOS: tty1 (Ctrl+Alt+F1) keeps the plain login as the rescue console, and with vtium, F4 and F5 give more users their own login. At boot the screen shows tty3, unless a desktop login (lightdm, gdm, sddm) is enabled: then that shows and tty3 is one key away (`sudo tetron-wm console boot console` keeps the desktop installed but shows tty3 at boot). Automatic login is off unless you ask for it (`--autologin`, or later `sudo tetron-wm console autologin on NAME`). A re-run of the script moves a console set up on another VT by an earlier version to tty3 and says so; the old one keeps running until the next boot. `--uninstall` reverses the console changes. The `.deb` packages never change the console. vtium is enabled at boot next to a display manager only when its unit does not wait on it (vtium 0.1.0~alpha.12-1tetronos2 or later): an older vtium there hangs a boot with a splash screen. `--repair` fixes a machine an earlier run left that way; run it from recovery mode or over SSH.
 
 ## Everything together
 

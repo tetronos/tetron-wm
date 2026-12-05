@@ -2,7 +2,8 @@
 
 Practical reference for running tetron-wm on a raw Linux virtual console (no X11
 / Wayland), through the maintained **kmscon** console, ending with a wallpaper
-and a persistent autologin on **tty1**.
+and a persistent console on **tty3** (Ctrl+Alt+F3), with tty1 (Ctrl+Alt+F1) kept as
+the plain rescue login.
 
 For the *why* behind each piece — the console stack, the maintained-fork
 requirement, how the wallpaper renders on text, the autologin chain — read the
@@ -17,7 +18,7 @@ Two routes to the same result:
   manually, for when you want control or the scripts do not fit your distro.
 
 Then both paths share **[Configure](#configure-both-paths)**,
-**[Persist on tty1](#persist-on-tty1-both-paths)**, and
+**[Persist on tty3](#persist-on-tty3-both-paths)**, and
 **[Troubleshooting](#troubleshooting)**.
 
 Target: Debian trixie (apt) or Ubuntu/Mint (source build). Replace user `erik`
@@ -45,7 +46,7 @@ terminal and tetron-wm just runs in it.
 ## Path A — easy (scripted)
 
 Shortcut: `install-tetron-wm-suite.sh` does all of Path A and the
-login console and autostart from "Persist on tty1" in one prompted run
+login console and autostart from "Persist on tty3" in one prompted run
 (`--profile login`: a normal login prompt, tetron-wm starts after you log in;
 it then asks "Do you want to log in automatically?", default no, and
 `--autologin` answers yes; `--dry-run` to preview, `--uninstall` to undo). The
@@ -172,7 +173,7 @@ ninja -C build && sudo ninja -C build install && sudo ldconfig
 `-Dc_args=-Wno-error` (tagged release builds `-Werror` and newer GCC trips a
 format-truncation warning) and `-Dtests=false` (test subdir needs libcheck). A
 source build lands kmscon at `/usr/local/bin/kmscon` — note that path for the
-tty1 override below.
+autologin drop-in below.
 
 ### B4. (Optional) Nerd Font — only for icon_style = "nerd"
 
@@ -231,27 +232,40 @@ wallpaper_enabled = true
 
 ---
 
-## Persist on tty1 (both paths)
+## Persist on tty3 (both paths)
 
-Goal: boot, land on tty1 already running tetron-wm. The chain is:
+Goal: boot, land on tty3 running tetron-wm, with tty1 left alone as the plain
+login. The chain is:
 
 ```
-systemd → kmsconvt@tty1 → agetty --autologin erik → login shell → exec tetron-wm
+systemd → kmsconvt@tty3 → agetty (--autologin erik, optional) → login shell → exec tetron-wm
 ```
 
-> Keep a second VT (Ctrl+Alt+F2) or an SSH session open through these steps, so a
-> mistake never locks you out of tty1.
+Why tty3: tty1 is the kernel console, where boot messages and emergency shells
+appear and where gdm and sddm put their login screen; gdm's first desktop session
+takes tty2; lightdm uses tty7 and logind keeps tty6. Nothing else uses tty3, and
+tty1 stays a plain login you can always fall back to (Ctrl+Alt+F1), so a mistake
+never locks you out. TetronOS and `install-tetron-wm-suite.sh --console` set up the
+same layout.
 
-### 1. Point tty1 at kmscon instead of the kernel getty
+### 1. Run kmscon on tty3
 
 ```sh
-sudo systemctl disable --now getty@tty1
-sudo systemctl enable  --now kmsconvt@tty1
+sudo systemctl enable --now kmsconvt@tty3
 ```
 
-### 2. Autologin your user on that console
+### 2. Autologin (optional)
 
-`sudo systemctl edit kmsconvt@tty1` and add (use `/usr/local/bin/kmscon` for a
+A login prompt is the safe default. To log in without a password (anyone at the
+keyboard then gets the account), with tetron-wm 0.15.38 or later:
+
+```sh
+sudo tetron-wm console autologin on erik     # off to ask for the password again; status shows it
+```
+
+It writes `/etc/systemd/system/kmsconvt@tty3.service.d/autologin.conf` (and the
+same for vtium@tty3), takes effect at the next login prompt and never ends a
+running session. By hand, the drop-in is (use `/usr/local/bin/kmscon` for a
 source build; the blank `ExecStart=` clears the default first):
 
 ```ini
@@ -268,22 +282,18 @@ ExecStart=/usr/bin/kmscon "--vt=%I" --seats=seat0 --no-switchvt --login -- /sbin
 > kmscon's own mouse. (With kmscon driving the mouse, a running `gpm` is
 > redundant: `sudo systemctl disable --now gpm`.)
 
-```sh
-sudo systemctl daemon-reload && sudo systemctl restart kmsconvt@tty1
-```
-
-### 3. Launch tetron-wm from the login shell (tty1 only)
+### 3. Launch tetron-wm from the login shell (on the console only)
 
 Append to `~/.zprofile` (bash: `~/.bash_profile`):
 
 ```sh
-# Launch tetron-wm on the primary console (kmscon session, or raw VT1).
+# Launch tetron-wm on the tetron console (kmscon or vtium on any VT, or raw tty3).
 if [ -z "$TETRON_WM_ACTIVE" ] && [ -z "$SSH_CONNECTION" ]; then
   _tw=0
-  [ "$(tty)" = "/dev/tty1" ] && _tw=1
+  [ "$(tty)" = "/dev/tty3" ] && _tw=1
   _p=$PPID
   while [ "$_tw" = 0 ] && [ "${_p:-0}" -gt 1 ]; do
-    case "$(cat /proc/$_p/comm 2>/dev/null)" in kmscon) _tw=1 ;; esac
+    case "$(cat /proc/$_p/comm 2>/dev/null)" in kmscon|vtium*) _tw=1 ;; esac
     _p=$(awk '/^PPid:/{print $2}' /proc/$_p/status 2>/dev/null)
   done
   if [ "$_tw" = 1 ]; then
@@ -295,16 +305,43 @@ if [ -z "$TETRON_WM_ACTIVE" ] && [ -z "$SSH_CONNECTION" ]; then
 fi
 ```
 
-> Do **not** gate only on `[ "$(tty)" = "/dev/tty1" ]`: kmscon runs the login
+> Do **not** gate only on `[ "$(tty)" = "/dev/tty3" ]`: kmscon runs the login
 > shell on a pseudo-terminal (`/dev/pts/N`), so that test is false under
 > kmscon and the desktop never starts (you land at a shell prompt). The block
 > above instead detects the console by walking the process tree up to
-> `kmscon` (and still accepts a raw VT1), while excluding SSH logins.
+> `kmscon` or `vtium` (and still accepts a raw tty3), while excluding SSH logins.
+> The plain login on tty1 never starts tetron-wm.
 
 `exec` hands the session to tetron-wm; quitting ends the session and kmscon
-re-logs you in. Drop `exec` to land on a shell when you quit. Reboot (or restart
-`kmsconvt@tty1` + Ctrl+Alt+F1) and tty1 comes up in the desktop with your
-wallpaper.
+shows the login again. Drop `exec` to land on a shell when you quit.
+
+### 4. Show tty3 at boot
+
+The screen shows tty1 at boot. Without a desktop login (display manager), this
+unit switches to tty3 once the console is up; with one enabled it does nothing,
+and the desktop login shows. `/etc/systemd/system/tetron-console-switch-to-tty3.service`:
+
+```ini
+[Unit]
+Description=Show the tetron console (tty3) at boot
+After=vtium@tty3.service kmsconvt@tty3.service systemd-logind.service
+Wants=systemd-logind.service
+ConditionPathExists=!/etc/systemd/system/display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/busctl call org.freedesktop.login1 /org/freedesktop/login1/seat/seat0 org.freedesktop.login1.Seat SwitchTo u 3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl enable tetron-console-switch-to-tty3.service
+```
+
+Reboot, and tty3 comes up with the login (or the desktop, with autologin) and
+your wallpaper.
 
 ---
 
@@ -313,13 +350,13 @@ wallpaper.
 | Symptom | Fix |
 |---|---|
 | Solid-color desktop, no wallpaper | chafa missing (A1 opt-in / B2). |
-| On tty1: no truecolor + no/laggy mouse, debug log shows `term=linux` | The autologin `TERM` is wrong. Set the override's last agetty arg to `xterm-256color`, not `$TERM` (see step 2). Confirm with `grep 'caps:' ~/.local/state/tetron-wm/debug.log` → want `truecolor=true term=xterm-256color`. |
+| On tty3: no truecolor + no/laggy mouse, debug log shows `term=linux` | The autologin `TERM` is wrong. Set the override's last agetty arg to `xterm-256color`, not `$TERM` (see step 2). Confirm with `grep 'caps:' ~/.local/state/tetron-wm/debug.log` → want `truecolor=true term=xterm-256color`. |
 | Colors look 256-ish on kmscon | `truecolor = true` in config.toml (and check `TERM` per the row above). |
 | No mouse on a raw VT (no kmscon) | `sudo apt-get install -y gpm && sudo systemctl enable --now gpm`. Not needed under kmscon (disable it there: `sudo systemctl disable --now gpm`). |
 | Boxes/tofu with `icon_style = "nerd"` | redo B4 / `fc-cache -f`, or use `ascii`. |
 | Wallpaper glyph tofu on kmscon | console font lacks the sextant glyphs chafa uses — font coverage, not a bug; the DejaVu/Terminus fonts help. |
-| tty1 login broken | from another VT/SSH: `sudo systemctl disable --now kmsconvt@tty1 && sudo systemctl enable --now getty@tty1`. |
-| Desktop appears on tty1 but with no truecolor/mouse (debug log `term=linux`) | kmscon crashed and systemd fell back to `getty@tty1`. Check `journalctl -u kmsconvt@tty1 -b`. A `mod-*.so: undefined symbol` + `SEGV` means a **stale kmscon module** from an older build: `sudo rm -f /usr/local/lib/*/kmscon/mod-*.so` then re-run `install-kmscon.sh --source` (it now wipes old modules before reinstalling). |
+| tty3 login broken | Ctrl+Alt+F1 (the plain login) or SSH: `sudo systemctl disable --now kmsconvt@tty3`; logind gives tty3 a plain getty again. |
+| Desktop appears on tty3 but with no truecolor/mouse (debug log `term=linux`) | kmscon crashed and systemd fell back to a plain getty. Check `journalctl -u kmsconvt@tty3 -b`. A `mod-*.so: undefined symbol` + `SEGV` means a **stale kmscon module** from an older build: `sudo rm -f /usr/local/lib/*/kmscon/mod-*.so` then re-run `install-kmscon.sh --source` (it now wipes old modules before reinstalling). |
 | Debug the desktop | `~/.local/state/tetron-wm/debug.log`, or the in-app Logs viewer. |
 
 ---

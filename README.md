@@ -141,7 +141,17 @@ tetron-wm draws everything as cells, so it also runs on a raw Linux console. For
 curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash
 ```
 
-It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile gui`, `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan.
+It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile gui`, `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan. For scripts, `--appliance` sets up the console with tetron-wm starting after the login.
+
+The console layout is the same as on TetronOS:
+
+| Keys | What is there |
+|---|---|
+| Ctrl+Alt+F3 | the tetron console: VTium (or kmscon), a login prompt, then tetron-wm |
+| Ctrl+Alt+F4, F5 | more users at the same time, each with their own login and tetron-wm (VTium) |
+| Ctrl+Alt+F1 | a plain login: the rescue console when tetron-wm or the console will not start |
+
+At boot the screen shows F3, unless a desktop login (lightdm, gdm, sddm) is enabled: then that shows, and F3 is one key away. `sudo tetron-wm console boot console` keeps the desktop installed but shows F3 at boot (`desktop` turns it back on). Automatic login is off unless you ask for it: `sudo tetron-wm console autologin on NAME` (`off`, `status`). A re-run of the script moves a console that an earlier version set up on tty1 or tty2 to tty3, and says so.
 
 - Step-by-step: [docs/SETUP_tetron-wm_bare_console_kmscon.md](docs/SETUP_tetron-wm_bare_console_kmscon.md)
 - Why each piece is needed, with diagrams: [the bare console guide](https://tetronos.github.io/tetron-wm/tetron-wm_bare_console_guide.html)
