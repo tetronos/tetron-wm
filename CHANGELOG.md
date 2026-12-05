@@ -6,6 +6,16 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.37] — 2026-12-05
+
+### Fixed
+- The suite installer could hang a computer at the boot splash screen. From 0.15.29 its console step enabled vtium at boot without checking for a display manager; with lightdm, gdm or sddm enabled and a splash screen (the default on Debian, Ubuntu and Mint desktops), every normal boot hung and only recovery mode got in. vtium's unit waits for the splash screen to quit and makes the display manager wait for vtium, while the splash screen quits only when the display manager starts. The suite now refuses to enable vtium at boot next to a display manager while the installed vtium has that unit (the TetronOS vtium build 0.1.0~alpha.12-1tetronos2 no longer does), and install-vtium.sh updates such a vtium from apt and reports the hang in `--check`. Next to a display manager the console VT defaults to 2, because the display manager keeps VT 1. kmscon is not affected.
+- Recovery for a machine that hangs this way: boot recovery mode (or use SSH) and run `install-tetron-wm-suite.sh --repair`, or remove the two links by hand: `sudo rm /etc/systemd/system/getty.target.wants/vtium@tty1.service /etc/systemd/system/autovt@tty1.service`.
+- The full screen video helper the suite installed kept the tetron-wm path of its install, and failed (203/EXEC, restarting until systemd gave up) once a later install moved tetron-wm, for example from `/usr/bin` (the .deb) to `/usr/local/bin`. The suite now points it at the current binary after installing tetron-wm.
+
+### Added
+- `install-tetron-wm-suite.sh --repair`: fixes what earlier runs set up wrong and keeps your choices: vtium enabled at boot next to a display manager, and a full screen helper whose tetron-wm moved. It works over SSH and from recovery mode.
+
 ## [0.15.36] — 2026-12-02
 
 ### Changed

@@ -149,6 +149,15 @@ install_arch() {
 }
 
 # ── Configuration ─────────────────────────────────────────────────────────────
+# vtium@.service up to 0.1.0~alpha.12-1tetronos1 orders Before=display-manager.service with (WMINST-016)
+# After=plymouth-quit-wait.service: enabled at boot next to a display manager, a boot with a
+# splash screen hangs (the display manager waits for vtium, vtium for plymouth, plymouth for
+# the display manager). Drop-ins can not remove an ordering, so the unit text decides.
+unit_hangs_dm() { have systemctl && systemctl cat vtium@.service 2>/dev/null | grep -q '^Before=.*display-manager\.service'; }
+dm_unit() {
+	local id; id="$(systemctl show -p Id --value display-manager.service 2>/dev/null)" || true
+	[ -n "$id" ] && [ "$id" != display-manager.service ] && echo "$id"; return 0
+}
 tetronos_console() { have dpkg-query && dpkg-query -W -f='${db:Status-Status}' tetronos-console 2>/dev/null | grep -qx installed; }
 
 xkb_layout() {
@@ -256,6 +265,12 @@ do_check() {
 		# no running systemd (a container, a chroot): nothing to list
 		local units; units="$( { systemctl list-units --plain --no-legend 'vtium@*' 2>/dev/null || true; } | awk '{print $1 " " $4}' | tr '\n' ' ')"
 		printf 'note  running: %s\n' "${units:-no vtium@ units}"
+		local dm boot="" l; dm="$(dm_unit)"
+		for l in /etc/systemd/system/getty.target.wants/vtium@*.service; do [ -L "$l" ] && boot="$boot${l##*/} "; done
+		if [ -n "$dm" ] && unit_hangs_dm; then
+			if [ -n "$boot" ]; then nok "boot hang: $boot starts at boot next to the display manager $dm, and this vtium's unit orders Before=display-manager.service (fix: install-tetron-wm-suite.sh --repair)"
+			else printf 'note  this vtium must not be enabled at boot next to the display manager %s (its unit orders Before=display-manager.service): update vtium\n' "$dm"; fi
+		fi
 	fi
 	case "${TERM:-}" in *vtium*) ok "this session runs in vtium (TERM=$TERM)" ;; esac
 	return "$bad"
@@ -275,6 +290,17 @@ main() {
 	fi
 	if have vtium; then
 		log "vtium is installed: $(command -v vtium)"
+		# A unit that orders Before=display-manager.service (up to 0.1.0~alpha.12-1tetronos1)
+		# hangs a splash boot next to a display manager: take the fixed build from apt.
+		if unit_hangs_dm && [ "$SOURCE" = deb ]; then
+			need_sudo
+			$SUDO apt-get update -qq || true
+			if [ -n "$(apt_candidate)" ]; then
+				log "updating vtium to $(apt_candidate): its unit waits on the display manager"
+				$SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade vtium || true
+			fi
+			unit_hangs_dm && warn "this vtium still orders Before=display-manager.service: do not enable it at boot next to a display manager"
+		fi
 	else
 		[ -n "$SOURCE" ] || unsupported "$WHY. Use install-kmscon.sh for a truecolor + mouse console."
 		confirm "Install the vtium console?" || { log "skipped"; exit 0; }
