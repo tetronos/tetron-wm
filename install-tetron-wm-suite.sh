@@ -1075,7 +1075,7 @@ strip_autostart() {
     {print}' "$f" > "$tmp" && mv "$tmp" "$f"
 }
 
-# ── Display manager and the vtium unit ─────────────────────────────────────────
+# ── Display manager and the vtium unit (WMINST-016) ────────────────────────────
 # vtium@.service up to 0.1.0~alpha.12-1tetronos1 (and upstream's) orders both
 # Before=display-manager.service and After=plymouth-quit-wait.service. With vtium
 # enabled at boot and a display manager enabled, a boot with a splash screen

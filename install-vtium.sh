@@ -149,7 +149,7 @@ install_arch() {
 }
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-# vtium@.service up to 0.1.0~alpha.12-1tetronos1 orders Before=display-manager.service with
+# vtium@.service up to 0.1.0~alpha.12-1tetronos1 orders Before=display-manager.service with (WMINST-016)
 # After=plymouth-quit-wait.service: enabled at boot next to a display manager, a boot with a
 # splash screen hangs (the display manager waits for vtium, vtium for plymouth, plymouth for
 # the display manager). Drop-ins can not remove an ordering, so the unit text decides.

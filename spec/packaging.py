@@ -538,6 +538,34 @@ class SuiteAppsFallBackAndReportByState(Requirement):
     """
 
 
+class SuiteConsoleNeverHangsBoot(Requirement):
+    """REQUIREMENT-ID: WMINST-016
+
+    Depends on WMINST-002. The suite script's console step must never leave a
+    machine that hangs at boot. vtium@.service up to 0.1.0~alpha.12-1tetronos1
+    (and upstream's through alpha.14) orders Before=display-manager.service and
+    After=plymouth-quit-wait.service; enabled at boot next to an enabled display
+    manager, a boot with a splash screen hangs (the display manager waits for
+    vtium, vtium for plymouth, plymouth for the display manager). systemd sees no
+    cycle, so systemd-analyze verify does not catch it. kmsconvt@ and getty@ lack
+    the Before= line.
+
+    The display manager is the unit display-manager.service resolves to; the
+    unit text (systemctl cat vtium@.service) decides whether vtium waits on it,
+    because a drop-in can not remove an ordering and systemctl show resolves the
+    alias to the display manager's own name. With both, the console step does not
+    enable vtium, says why and how to fix it (update vtium, run --console again),
+    and reports the step as failed. Next to a display manager the default VT is 2
+    (it keeps VT 1); 1 otherwise. install-vtium.sh updates such a vtium from apt
+    when vtium is already installed and its --check fails on a vtium boot link next
+    to a display manager. `--repair` updates vtium from apt and, if the unit still
+    waits, removes the getty.target.wants/vtium@ttyN and autovt@ttyN links (works
+    over SSH and from recovery mode), and points a full screen helper unit this
+    script wrote at the current tetron-wm when the binary it names is gone; that
+    refresh also runs after the tetron-wm step. Checked by
+    tests/install-sh/suite_vtium_display_manager.test.sh.
+    """
+
 class SuiteGitDepsPinnedToReleaseTags(Requirement):
     """REQUIREMENT-ID: WMDEP-001
 

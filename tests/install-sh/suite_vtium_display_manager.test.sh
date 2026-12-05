@@ -1,5 +1,5 @@
 #!/bin/sh
-# The suite and a display manager: vtium enabled at boot next to a display manager,
+# WMINST-016. The suite and a display manager: vtium enabled at boot next to a display manager,
 # with a unit that orders Before=display-manager.service, hangs a boot with a splash
 # screen. Checked in a Debian 13 container (no network) with a systemctl stand-in
 # that answers from files: /stub/dm (the display manager unit, empty for none) and
