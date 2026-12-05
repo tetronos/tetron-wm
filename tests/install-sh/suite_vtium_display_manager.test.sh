@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 command -v docker >/dev/null 2>&1 || { echo "SKIP: no docker"; exit 0; }
 docker run --rm --network none -v "$ROOT:/src:ro" -i debian:trixie bash -s <<'IN'
 set -eu
-export USER=root
+export "USER=root"
 fails=0
 ok() { if eval "$2"; then echo "PASS: $1"; else echo "FAIL: $1"; echo "$out" | tail -12 | sed 's/^/    /'; fails=$((fails+1)); fi; }
 mkdir -p /stub

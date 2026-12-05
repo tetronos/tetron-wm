@@ -503,11 +503,6 @@ pub fn sound_install_link(sound: bool, tetronos: bool) -> Option<(String, Contro
         .then(|| ("Install sound support".to_string(), ControlIntent::OpenStoreSearch("tetronos-sound".into())))
 }
 
-/// Whether this is TetronOS: tetronos-core is installed (dpkg).
-pub fn is_tetronos() -> bool {
-    std::path::Path::new("/var/lib/dpkg/info/tetronos-core.list").exists()
-}
-
 /// The volume mixer row for the live config and glyph tier.
 pub fn volume_mixer_now(tools: &crate::traytools::TrayTools) -> Option<(String, ControlIntent)> {
     volume_mixer(tools, &crate::catalog::is_installed, crate::iconset::style() == crate::iconset::IconStyle::Ascii)
@@ -581,7 +576,7 @@ impl Tray {
     /// The volume popover's link row; `sound` is whether a sound backend
     /// exists (`BackendCaps::volume`).
     pub fn volume_link(&self, sound: bool) -> Option<(String, ControlIntent)> {
-        sound_install_link(sound, is_tetronos()).or_else(|| volume_mixer_now(&self.tools))
+        sound_install_link(sound, crate::packaging::is_tetronos()).or_else(|| volume_mixer_now(&self.tools))
     }
 
     /// The highlighted volume popover row (0 level, 1 link), for tests.
