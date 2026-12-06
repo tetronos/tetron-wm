@@ -260,11 +260,11 @@ A theme is `<name>.toml` in a theme directory (`<config dir>/themes/` for your o
 | `menubar_bg`, `dock_bg` | top bar, taskbar | `base` |
 | `text` | body, menu and terminal text | `base` |
 | `dim` | secondary text, hints | `base` |
-| `accent` | highlighted labels, panel button text, fill of the "+" button | `base` |
+| `accent` | highlighted labels, panel button text, fill of the Show Desktop button | `base` |
 | `active_bg` | selection: menu highlight, panel buttons, focused taskbar item | `base` |
 | `success` | status text that is good: installed, verified, switched on, update available | dark green, or a deeper green when `window_bg` is light |
 | `error` | status text that is bad: errors, low-contrast warning, kill | `close_fg` |
-| `accent_fg` | text drawn on a fill of `accent` (the "+" button) | white, or black when white would be unreadable on `accent` |
+| `accent_fg` | text drawn on a fill of `accent` (the Show Desktop button) | white, or black when white would be unreadable on `accent` |
 | `icon_fg` | desktop icon labels over a wallpaper picture (on the `desktop_scrim`) | white |
 
 Other keys: `name`, `base` (a built-in to inherit from, default `midnight`), `appearance` (`dark` or `light`, informational), `wallpaper` (the theme's picture, see Wallpaper below).

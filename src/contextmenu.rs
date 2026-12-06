@@ -97,6 +97,14 @@ pub enum MenuAction {
     MoveWindow,
     RenameWindow,
     CloseWindow,
+    /// The Show Desktop button menu: the window picker.
+    WindowList,
+    RestoreAll,
+    MinimizeAll,
+    TileAll,
+    /// Close every window (app windows after one confirmation).
+    CloseAll,
+    NewShell,
 }
 
 impl MenuAction {
@@ -150,6 +158,12 @@ impl MenuAction {
             MenuAction::MoveWindow => "Move".into(),
             MenuAction::RenameWindow => "Rename".into(),
             MenuAction::CloseWindow => "Close".into(),
+            MenuAction::WindowList => "Window list\u{2026}".into(),
+            MenuAction::RestoreAll => "Restore all".into(),
+            MenuAction::MinimizeAll => "Minimize all".into(),
+            MenuAction::TileAll => "Tile all".into(),
+            MenuAction::CloseAll => "Close all\u{2026}".into(),
+            MenuAction::NewShell => "New shell".into(),
         }
     }
 }
@@ -260,13 +274,19 @@ pub fn actions_for(surface: Surface, target: Target, can: Abilities) -> Vec<Menu
     }
 }
 
-/// The title bar menu of a window.
 /// The tray mic's right-click menu.
 pub fn mic_actions() -> Vec<MenuAction> {
     use MenuAction as A;
     vec![A::DictationShow, A::DictationToggle, A::DictationMode, A::DictationSettings]
 }
 
+/// The menubar Show Desktop button's right-click menu: actions on all windows.
+pub fn desktop_button_actions() -> Vec<MenuAction> {
+    use MenuAction as A;
+    vec![A::WindowList, A::RestoreAll, A::MinimizeAll, A::TileAll, A::CloseAll, A::NewShell]
+}
+
+/// The title bar menu of a window.
 pub fn window_actions() -> Vec<MenuAction> {
     use MenuAction as A;
     vec![A::Minimize, A::Maximize, A::MoveWindow, A::RenameWindow, A::CloseWindow]

@@ -339,7 +339,7 @@ pub fn tray_layout_with_mic(
 
     // When out of space, move low-priority segments into the Info menu. Volume,
     // the clock, the clipboard, SELECT and Info are never in this list. The tray
-    // must never reach into the left-hand chrome (brand, mode, assistant, "+"):
+    // must never reach into the left-hand chrome (brand, mode, assistant, Show Desktop):
     // a segment is shed as soon as the tray's FIRST (leftmost) cell would land
     // left of `TASKBAR_X`, not only once the whole item has been pushed off.
     let avail = width - reserve - crate::chrome::TASKBAR_X;

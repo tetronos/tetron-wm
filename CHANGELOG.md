@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Changed
+- The menubar "+" button is now a Show Desktop button. A click minimizes every window; a second click brings back exactly the windows it minimized, so windows you minimized yourself stay minimized. Opening, restoring or focusing any window in between starts over: the next click minimizes everything again. The glyph shows what a click does: `▼` hides the windows, `▲` brings them back. Leader `H` (`show_desktop` in `[keys]`), `tetron-wm show-desktop` and the assistant's `show_desktop` desktop tool do the same.
+
+### Added
+- Right-click the Show Desktop button for a menu of actions on all windows: Window list (the leader `f` picker), Restore all, Minimize all, Tile all, Close all (one confirmation for all app windows) and New shell, which keeps the old "+" action one click away.
+
 ## [0.15.39] — 2026-12-05
 
 ### Changed

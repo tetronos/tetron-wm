@@ -56,14 +56,19 @@ pub enum Glyph {
     Plus,
     /// The window's bottom right corner: the resize grip.
     ResizeGrip,
+    /// The menubar Show Desktop button while windows are up (click hides them).
+    ShowDesktop,
+    /// The menubar Show Desktop button while the desktop is shown (click brings them back).
+    RestoreDesktop,
 }
 
-pub const ALL: [Glyph; 21] = [
+pub const ALL: [Glyph; 23] = [
     Glyph::Assistant, Glyph::ModeDesktop, Glyph::ModeSimple, Glyph::Close,
     Glyph::Maximize, Glyph::Restore, Glyph::Pinned, Glyph::Unpinned,
     Glyph::Newline, Glyph::Search, Glyph::Prompt, Glyph::Off, Glyph::Check,
     Glyph::Revoke, Glyph::Paused, Glyph::Info, Glyph::BarOn, Glyph::BarOff,
-    Glyph::Terminal, Glyph::Plus, Glyph::ResizeGrip,
+    Glyph::Terminal, Glyph::Plus, Glyph::ResizeGrip, Glyph::ShowDesktop,
+    Glyph::RestoreDesktop,
 ];
 
 /// The glyph in a specific `style`.
@@ -92,6 +97,8 @@ pub fn glyph_for(g: Glyph, style: IconStyle) -> &'static str {
             Terminal => ">",
             Plus => "+",
             ResizeGrip => "\u{2518}", // ┘ (◢ is missing from the console fonts)
+            ShowDesktop => "\u{25BC}",    // ▼
+            RestoreDesktop => "\u{25B2}", // ▲
         },
         // ⓘ is missing from DejaVu Sans Mono (kmscon would draw tofu).
         IconStyle::Unicode if g == Info => "\u{2261}", // ≡
@@ -117,6 +124,8 @@ pub fn glyph_for(g: Glyph, style: IconStyle) -> &'static str {
             Terminal => "\u{2328}",    // ⌨
             Plus => "+",
             ResizeGrip => "\u{25E2}",  // ◢
+            ShowDesktop => "\u{25BC}",    // ▼
+            RestoreDesktop => "\u{25B2}", // ▲
         },
     }
 }

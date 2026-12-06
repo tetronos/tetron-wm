@@ -1,4 +1,4 @@
-use tetron_wm::chrome::{render_menubar, menubar_taskbar_regions, menubar_new_shell_region, DockItem, DockKind, menubar_mode_region, menubar_brand_region};
+use tetron_wm::chrome::{render_menubar, menubar_taskbar_regions, menubar_show_desktop_region, DockItem, DockKind, menubar_mode_region, menubar_brand_region};
 use tetron_wm::cell::Rgba;
 use tetron_wm::geometry::Point;
 use tetron_wm::window::WindowId;
@@ -22,28 +22,30 @@ fn row_text(layer: &tetron_wm::compositor::Layer, width: i32) -> String {
 }
 
 #[test]
-fn menubar_layer_spans_top_row_and_shows_brand_and_new_shell() {
-    // 40 cols: realistic width where the brand + mode + assistant + "+" all fit.
-    let layer = render_menubar(40, &[], &[], false, "tetron");
+fn menubar_layer_spans_top_row_and_shows_brand_and_show_desktop() {
+    // 40 cols: realistic width where the brand + mode + assistant + Show Desktop all fit.
+    let layer = render_menubar(40, &[], &[], false, "tetron", false);
     assert_eq!(layer.origin, Point::new(0, 0));
     assert_eq!(layer.buf.height(), 1);
     let row = row_text(&layer, 40);
     assert!(row.contains("tetron")); // left brand button (opens launcher)
-    assert!(row.contains('+'));      // the "+" new-shell button
+    assert!(row.contains('\u{25BC}')); // the Show Desktop button (windows up)
+    let shown = row_text(&render_menubar(40, &[], &[], false, "tetron", true), 40);
+    assert!(shown.contains('\u{25B2}'), "desktop shown: the button offers to bring the windows back");
 }
 
 #[test]
-fn new_shell_region_sits_after_the_brand_buttons() {
-    let r = menubar_new_shell_region();
+fn show_desktop_region_sits_after_the_brand_buttons() {
+    let r = menubar_show_desktop_region();
     assert_eq!(r.y, 0);
-    assert!(r.x >= 17, "the + button is right of brand/mode/assistant, got x={}", r.x);
-    assert_eq!(r.w, 3); // " + "
+    assert!(r.x >= 17, "the Show Desktop button is right of brand/mode/assistant, got x={}", r.x);
+    assert_eq!(r.w, 3); // " ▼ " in cells, not bytes
 }
 
 #[test]
 fn taskbar_single_pill_renders_badge_letter() {
     let items = vec![single(1, "btop", 'B', false)];
-    let layer = render_menubar(80, &items, &[], false, "tetron");
+    let layer = render_menubar(80, &items, &[], false, "tetron", false);
     let row = row_text(&layer, 80);
     assert!(row.contains('B'), "badge letter 'B' should appear in the taskbar: {row:?}");
     assert!(row.contains("btop"), "the pill shows the window label when it fits: {row:?}");
@@ -60,7 +62,7 @@ fn taskbar_group_pill_renders_count_glyph() {
         focused: false,
         attention: false,
     }];
-    let layer = render_menubar(80, &items, &[], false, "tetron");
+    let layer = render_menubar(80, &items, &[], false, "tetron", false);
     let row = row_text(&layer, 80);
     // Group of 2 → superscript ² should appear.
     assert!(row.contains('\u{00B2}'), "group pill should show ² for count=2: {row:?}");
@@ -88,7 +90,7 @@ fn taskbar_overflows_to_badge_only_then_marker_in_narrow_width() {
     let items: Vec<DockItem> = (0..8)
         .map(|i| single(i as u64 + 1, "some-long-window-name", (b'A' + i) as char, false))
         .collect();
-    let layer = render_menubar(40, &items, &[], false, "tetron");
+    let layer = render_menubar(40, &items, &[], false, "tetron", false);
     let row = row_text(&layer, 40);
     assert!(row.contains('\u{2026}'), "narrow taskbar should show the … overflow marker: {row:?}");
     assert!(row.contains('+'), "the overflow marker counts the hidden pills: {row:?}");
@@ -96,9 +98,9 @@ fn taskbar_overflows_to_badge_only_then_marker_in_narrow_width() {
 
 #[test]
 fn menubar_shows_mode_toggle_glyph() {
-    let desktop = row_text(&render_menubar(40, &[], &[], false, "tetron"), 40);
+    let desktop = row_text(&render_menubar(40, &[], &[], false, "tetron", false), 40);
     assert!(desktop.contains(tetron_wm::glyphs::ch(tetron_wm::glyphs::Glyph::ModeDesktop)), "desktop mode shows ⊞, got {desktop:?}");
-    let simple = row_text(&render_menubar(40, &[], &[], true, "tetron"), 40);
+    let simple = row_text(&render_menubar(40, &[], &[], true, "tetron", false), 40);
     assert!(simple.contains(tetron_wm::glyphs::ch(tetron_wm::glyphs::Glyph::ModeSimple)), "simple mode shows ▦, got {simple:?}");
     // region sits just right of the brand
     let r = menubar_mode_region();
@@ -112,7 +114,7 @@ fn menubar_has_no_power_button_and_tray_reaches_edge() {
     let width = 40;
     // A single tray segment placed flush to the right edge.
     let seg = Segment { kind: SegmentKind::Clock, text: "09:41".into(), rect: tetron_wm::geometry::Rect::new(width - 5, 0, 5, 1) };
-    let layer = render_menubar(width, &[], &[seg], false, "tetron");
+    let layer = render_menubar(width, &[], &[seg], false, "tetron", false);
     let row = row_text(&layer, width);
     // No host-name power button any more (moved into the launcher).
     assert!(!row.contains("devbox"));
@@ -148,7 +150,7 @@ fn session_label_shows_the_session_name_only_in_named_sessions() {
 #[test]
 fn a_custom_label_never_moves_the_buttons_to_its_right() {
     let mode_at = |label: &str| {
-        let layer = render_menubar(60, &[], &[], false, label);
+        let layer = render_menubar(60, &[], &[], false, label, false);
         let row = row_text(&layer, 60);
         row.chars().position(|c| c == tetron_wm::glyphs::ch(tetron_wm::glyphs::Glyph::ModeDesktop)).unwrap()
     };
@@ -157,6 +159,6 @@ fn a_custom_label_never_moves_the_buttons_to_its_right() {
         assert_eq!(mode_at(label), base, "label {label:?} shifted the view toggle");
     }
     assert_eq!(menubar_brand_region().w, 8, "the clickable region is fixed too");
-    let layer = render_menubar(60, &[], &[], false, "Menu");
+    let layer = render_menubar(60, &[], &[], false, "Menu", false);
     assert!(row_text(&layer, 60).starts_with("  Menu  "), "{:?}", row_text(&layer, 60));
 }

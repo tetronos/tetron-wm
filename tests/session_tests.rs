@@ -612,15 +612,107 @@ fn bare_move_during_drag_ends_it() {
     core.shutdown();
 }
 
-#[test]
-fn taskbar_plus_button_opens_a_shell_window() {
-    use tetron_wm::chrome::menubar_new_shell_region;
-    let mut core = SessionCore::new(120, 40, Config::default());
-    let before = core.window_count();
-    let r = menubar_new_shell_region(); // the "+" in the top menubar row
+fn launch_sleeper(core: &mut SessionCore, name: &str) {
+    core.apply(ClientMsg::Launch { name: name.into(), command: "sh".into(), args: vec!["-c".into(), "sleep 5".into()], cwd_prompt: false });
+}
+
+fn click_show_desktop(core: &mut SessionCore) {
+    let r = tetron_wm::chrome::menubar_show_desktop_region();
     assert_eq!(r.y, 0);
-    core.apply(ClientMsg::MouseDown(Point::new(r.x, r.y)));
-    assert_eq!(core.window_count(), before + 1, "clicking + should open a new shell window");
+    core.apply(ClientMsg::MouseDown(Point::new(r.x + 1, r.y)));
+}
+
+#[test]
+fn show_desktop_hides_all_and_restores_only_its_own() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    for n in ["a", "b", "c"] { launch_sleeper(&mut core, n); }
+    let c = core.focused().unwrap();
+    // "a" was minimized by hand before: it must stay minimized.
+    core.apply(ClientMsg::WindowPickerOpen);
+    core.apply(ClientMsg::WindowPickerNumber(1));
+    core.apply(ClientMsg::MinimizeFocused);
+    assert_eq!(core.minimized_titles_for_test(), ["a"]);
+    click_show_desktop(&mut core);
+    assert!(core.desktop_shown());
+    assert_eq!(core.minimized_titles_for_test(), ["a", "b", "c"]);
+    assert_eq!(core.window_count(), 3, "the button no longer opens a shell");
+    click_show_desktop(&mut core);
+    assert!(!core.desktop_shown());
+    assert_eq!(core.minimized_titles_for_test(), ["a"], "only the windows it hid come back");
+    assert_eq!(core.focused(), Some(c), "the top window is focused again");
+    core.shutdown();
+}
+
+#[test]
+fn show_desktop_forgets_its_set_when_a_window_comes_back() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    for n in ["a", "b"] { launch_sleeper(&mut core, n); }
+    click_show_desktop(&mut core);
+    assert!(core.desktop_shown());
+    // Restoring one window by hand ends the shown desktop.
+    core.apply(ClientMsg::WindowPickerOpen);
+    core.apply(ClientMsg::WindowPickerNumber(1));
+    assert!(!core.desktop_shown());
+    assert_eq!(core.minimized_titles_for_test(), ["b"]);
+    // So the next click hides again instead of restoring "b".
+    click_show_desktop(&mut core);
+    assert_eq!(core.minimized_titles_for_test(), ["a", "b"]);
+    // Opening a window ends it too.
+    launch_sleeper(&mut core, "c");
+    assert!(!core.desktop_shown());
+    core.shutdown();
+}
+
+#[test]
+fn show_desktop_drops_a_closed_window() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    for n in ["a", "b"] { launch_sleeper(&mut core, n); }
+    core.apply(ClientMsg::ShowDesktopToggle);
+    assert!(core.desktop_shown());
+    core.apply(ClientMsg::CloseAll);
+    core.apply(ClientMsg::ConfirmCloseYes);
+    assert_eq!(core.window_count(), 0);
+    assert!(!core.desktop_shown(), "no windows left to bring back");
+    core.shutdown();
+}
+
+#[test]
+fn show_desktop_right_click_menu_lists_window_actions() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    let r = tetron_wm::chrome::menubar_show_desktop_region();
+    core.apply(ClientMsg::MouseRightDown(Point::new(r.x + 1, 0)));
+    assert_eq!(
+        core.bar_menu_labels().unwrap(),
+        ["Window list\u{2026}", "Restore all", "Minimize all", "Tile all", "Close all\u{2026}", "New shell"]
+    );
+    // The last row, New shell, keeps the old "+" action.
+    let before = core.window_count();
+    core.apply(ClientMsg::DesktopMenuKey(tetron_wm::session::MenuKey::Up));
+    core.apply(ClientMsg::DesktopMenuKey(tetron_wm::session::MenuKey::Enter));
+    assert!(core.bar_menu_labels().is_none());
+    assert_eq!(core.window_count(), before + 1);
+    core.shutdown();
+}
+
+#[test]
+fn minimize_all_restore_all_and_close_all() {
+    let mut core = SessionCore::new(120, 40, Config::default());
+    for n in ["a", "b"] { launch_sleeper(&mut core, n); }
+    core.apply(ClientMsg::OpenSettings);
+    core.apply(ClientMsg::MinimizeAll);
+    assert_eq!(core.minimized_titles_for_test().len(), 3);
+    assert!(!core.desktop_shown(), "Minimize all remembers nothing");
+    core.apply(ClientMsg::RestoreAll);
+    assert!(core.minimized_titles_for_test().is_empty());
+    // Close all: Settings closes at once, the two apps after one confirmation.
+    core.apply(ClientMsg::CloseAll);
+    assert_eq!(core.window_count(), 2);
+    assert!(core.confirm_close_open());
+    core.apply(ClientMsg::ConfirmCloseNo);
+    assert_eq!(core.window_count(), 2, "cancel keeps the apps");
+    core.apply(ClientMsg::CloseAll);
+    core.apply(ClientMsg::ConfirmCloseYes);
+    assert_eq!(core.window_count(), 0);
     core.shutdown();
 }
 

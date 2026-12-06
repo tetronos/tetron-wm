@@ -132,6 +132,9 @@ COMMANDS:\n\
 \x20 launch <cmd> [args]   open an app window in the running desktop; a built-in by name:\n\
 \x20                       @files [dir], @settings, @store, @activity, @logs, @image <file>\n\
 \x20 tile                  tile all windows into the grid\n\
+\x20 show-desktop          minimize every window; run again to bring them back (the\n\
+\x20                       menubar button right of the assistant; right-click it for\n\
+\x20                       Window list, Restore all, Minimize all, Tile all, Close all, New shell)\n\
 \x20 screenshot [file.png] save a PNG of the whole screen (needs an attached client)\n\
 \x20 type [--enter] [text]  paste text (or stdin) into the focused app, clipboard untouched;\n\
 \x20                       from the focused window itself it goes to the clipboard (dictation)\n\
@@ -149,7 +152,7 @@ COMMANDS:\n\
 \x20                       In the app: Settings > Config Edit (open in editor, create, reset\n\
 \x20                       keeping config.toml.bak, reload)\n\
 \x20 mcp                   MCP server over stdio (desktop tools for an AI agent: windows,\n\
-\x20                       launch, tile, theme, screenshot). The agent starts it; with\n\
+\x20                       launch, tile, show desktop, theme, screenshot). The agent starts it; with\n\
 \x20                       assistant_mcp = true the AI agent is told to start it\n\
 \x20                       (Settings > AI > Desktop tools)\n\
 \x20 theme <name>          switch theme\n\

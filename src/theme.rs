@@ -27,7 +27,7 @@ pub struct Theme {
     pub success: Rgba,
     /// "Bad" status text: errors, low-contrast warnings, kill.
     pub error: Rgba,
-    /// Text drawn on a fill of `accent` (the "+" new-shell button).
+    /// Text drawn on a fill of `accent` (the menubar Show Desktop button).
     pub accent_fg: Rgba,
     /// Desktop icon labels drawn over a wallpaper picture (on the scrim).
     pub icon_fg: Rgba,
