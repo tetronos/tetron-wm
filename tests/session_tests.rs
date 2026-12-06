@@ -1455,3 +1455,22 @@ fn store_opens_the_store_app_once_or_installs_it() {
     assert!(core.window_titles().iter().any(|t| t == "install: tetron-appstore"), "{:?}", core.window_titles());
     core.shutdown();
 }
+
+#[test]
+fn desktop_icons_cells_hides_the_picture_icons() {
+    // desktop_icons = auto places the generated file-type icon over each desktop
+    // entry; cells places none, so the icon_style glyph under it shows.
+    let dir = std::env::temp_dir().join(format!("tetron-wm-deskcells-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.txt"), b"hello").unwrap();
+    for (mode, want) in [("auto", true), ("graphics", true), ("cells", false)] {
+        let cfg = Config { desktop_pins: vec![], desktop_icons: mode.into(), ..Config::default() };
+        let mut core = SessionCore::new(100, 30, cfg);
+        core.set_desktop_dir_for_test(dir.clone());
+        let frame = core.build_frame();
+        assert_eq!(frame.images.iter().any(|p| p.cols >= 1), want, "desktop_icons = {mode}");
+        core.shutdown();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

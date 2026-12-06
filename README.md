@@ -132,6 +132,8 @@ Common first changes:
 | Less memory per window                   | `scrollback = 2000` (lines kept per window; default 10000)                                                                 |
 | Mono (no color), or fewer colors       | Settings → Appearance → Colors, or `colors = "mono"` (also `"16"`, `"256"`, `"truecolor"`)                                  |
 | Images always drawn as characters        | `image_viewer = "cells"` (default `"auto"` uses Kitty graphics where the terminal has them)                                 |
+| Desktop icons as text glyphs, not pictures | Settings → Appearance → Desktop icons → cells, or `desktop_icons = "cells"` (the glyphs follow `icon_style`)              |
+| No files on the desktop                  | Settings → Appearance → Desktop show files, or `desktop_enabled = false`                                                   |
 
 ## Bare console (no X11 or Wayland)
 

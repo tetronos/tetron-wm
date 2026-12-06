@@ -6848,7 +6848,8 @@ or a remote-side error — its authorized_keys was left untouched)",
         // Image placements for desktop icons (photo thumbnails or generated
         // file-type icons) not covered by a window. (Menu/overlay overlap is
         // handled uniformly for ALL images by the suppression pass below.)
-        if self.cfg.desktop_enabled {
+        // desktop_icons = cells keeps the icon_style glyphs the desktop layer draws under them.
+        if self.cfg.desktop_enabled && crate::imageview::Method::parse(&self.cfg.desktop_icons) != crate::imageview::Method::Cells {
             let occluded = |r: crate::geometry::Rect| {
                 self.wm
                     .z_ordered()

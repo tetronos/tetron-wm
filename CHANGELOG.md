@@ -15,6 +15,7 @@ carry user-visible feature work and the occasional breaking config change.
 - A re-run never restarts the console unit: a running console keeps its sessions.
 
 ### Added
+- Settings > Appearance > **Desktop icons** (`desktop_icons = auto | graphics | cells`): `cells` draws the desktop icons as text glyphs in your icon style also on a terminal that shows pictures (VTium, kitty, Ghostty). The row that turned the desktop files on and off is now **Desktop show files** (`desktop_enabled`).
 - `tetron-wm console autologin on NAME | off | status` turns automatic login on the tetron console on or off (sudo). It writes `autologin.conf` drop-ins for vtium@tty3 and kmsconvt@tty3 from the units' own command lines, takes effect at the next login prompt and never ends a running session. The suite installer, the TetronOS installer and the later tetron-users app use it.
 - `tetron-wm console boot desktop | console | status`: with a desktop installed, choose what shows at boot. `console` keeps the desktop installed but shows the tetron console; `desktop` turns the desktop login back on (and makes graphical.target the default when it was multi-user.target).
 - `--help` has a CONSOLE section; the README, the install and bare console guides and the in-app assistant describe the layout.

@@ -134,7 +134,13 @@ image_viewer = "auto"
 
 ## ── Desktop icons ─────────────────────────────────────────────────────────
 ## Show icons on the desktop (the contents of ~/Desktop plus [[desktop_pins]]).
+## Settings > Appearance > Desktop show files.
 desktop_enabled = true
+## How the desktop icons draw (Settings > Appearance > Desktop icons): "auto" or
+## "graphics" draw picture icons and photo thumbnails where the terminal shows
+## Kitty graphics (VTium, kitty, Ghostty), "cells" always draws the icon_style
+## glyphs, as on a terminal without graphics.
+desktop_icons = "auto"
 ## Backdrop behind icon labels when a wallpaper is shown, for legibility: a color
 ## (#rrggbb, #rrggbbaa, or a name), or "none" to draw labels straight on the
 ## image. Unset = semi-transparent black (#000000c8).
