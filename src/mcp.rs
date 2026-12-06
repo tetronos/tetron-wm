@@ -22,6 +22,7 @@ fn tools() -> Value {
             "type": "object", "required": ["command"],
             "properties": {"command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}}}}},
         {"name": "tile", "description": "Tile all windows into the grid.", "inputSchema": none},
+        {"name": "show_desktop", "description": "Minimize every window, or bring back the ones the last call minimized (the menubar Show Desktop button).", "inputSchema": none},
         {"name": "focus_next", "description": "Focus the next window.", "inputSchema": none},
         {"name": "maximize_focused", "description": "Maximize or restore the focused window.", "inputSchema": none},
         {"name": "minimize_focused", "description": "Minimize the focused window.", "inputSchema": none},
@@ -65,6 +66,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
             send(&ClientMsg::Launch { name, command: command.clone(), args: argv, cwd_prompt: false }, &format!("launched {command}"))
         }
         "tile" => send(&ClientMsg::TileAll, "tiled"),
+        "show_desktop" => send(&ClientMsg::ShowDesktopToggle, "toggled show desktop"),
         "focus_next" => send(&ClientMsg::FocusNext, "focused the next window"),
         "maximize_focused" => send(&ClientMsg::MaximizeFocused, "maximized or restored"),
         "minimize_focused" => send(&ClientMsg::MinimizeFocused, "minimized"),
@@ -153,7 +155,7 @@ mod tests {
         assert_eq!(r["result"]["serverInfo"]["name"], "tetron-wm");
         let r = handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["status", "list_windows", "launch", "tile", "set_theme", "screenshot"] {
+        for n in ["status", "list_windows", "launch", "tile", "show_desktop", "set_theme", "screenshot"] {
             assert!(names.contains(&n), "{n}");
         }
     }

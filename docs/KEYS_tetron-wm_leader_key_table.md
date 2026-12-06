@@ -29,6 +29,7 @@ The leader key exists so tetron-wm shortcuts never collide with your terminal, t
 | `[`, `left` | `snap_left` | Snap the focused window to the left half of the screen |
 | `]`, `right` | `snap_right` | Snap the focused window to the right half of the screen |
 | `t` | `tile` | Tile all windows into the grid once |
+| `H` | `show_desktop` | Show the desktop: minimize every window; again brings back the ones it minimized (the menubar button right of the assistant) |
 | `.` | `context_menu` | Right-click menu for the selected file in Files, or on the desktop when no window is focused; arrows and Enter pick, Esc closes |
 | `T` | `auto_tile` | Toggle auto-tile mode (new windows re-tile the grid automatically) |
 | `1` to `9` | none (fixed) | Send the focused window to grid cell N (row-major, 1-based) |
@@ -63,7 +64,7 @@ These keys are unused after the leader and safe to bind in `[keys]` or to claim 
 | Type | Free |
 | --- | --- |
 | lowercase | `a b e g j k u` |
-| uppercase | `B E F G H I J K L O P U V W X Y Z` |
+| uppercase | `B E F G I J K L O P U V W X Y Z` |
 | digit | `0` |
 | symbols | `` ` ; ' / \ ! @ # $ % ^ & * ( ) _ + { } | : " < > ~ `` |
 

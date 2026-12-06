@@ -4,7 +4,8 @@
 //! prompt and never open this dialog.
 //!
 //! Like [`crate::powermenu`], the widget is pure UI state + geometry — it never
-//! touches the session. A confirmed click/key reports the [`WindowId`] to close.
+//! touches the session. A confirmed click/key reports the [`WindowId`]s to close.
+//! It also confirms closing several app windows at once (Close all).
 
 use crate::buffer::CellBuffer;
 use crate::cell::Cell;
@@ -12,11 +13,12 @@ use crate::compositor::Layer;
 use crate::geometry::{Point, Rect};
 use crate::window::WindowId;
 
-/// Modal confirm-close dialog. Holds the window awaiting confirmation (with its
-/// title for the message), or `None` when nothing is pending.
+/// Modal confirm-close dialog. Holds the windows awaiting confirmation (with
+/// the title for the message when there is one), or `None` when nothing is
+/// pending.
 #[derive(Default)]
 pub struct ConfirmClose {
-    target: Option<(WindowId, String)>,
+    target: Option<(Vec<WindowId>, String)>,
 }
 
 // ── Geometry (shared by render + hit-test so they can never drift) ──────────────
@@ -51,7 +53,14 @@ impl ConfirmClose {
 
     /// Open the dialog for `id` (showing `title` in the message).
     pub fn open(&mut self, id: WindowId, title: String) {
-        self.target = Some((id, title));
+        self.target = Some((vec![id], title));
+    }
+
+    /// Open the dialog for several app windows at once (Close all).
+    pub fn open_many(&mut self, ids: Vec<WindowId>) {
+        if !ids.is_empty() {
+            self.target = Some((ids, String::new()));
+        }
     }
 
     /// Dismiss without closing the window.
@@ -59,35 +68,31 @@ impl ConfirmClose {
         self.target = None;
     }
 
-    /// The window awaiting confirmation, if any.
+    /// The first window awaiting confirmation, if any.
     pub fn target(&self) -> Option<WindowId> {
-        self.target.as_ref().map(|(id, _)| *id)
+        self.target.as_ref().and_then(|(ids, _)| ids.first().copied())
     }
 
-    /// Route a click while open. Returns the window to close when the Close
-    /// button is hit; otherwise the click is consumed (Cancel, or a click
-    /// outside the box, dismisses the dialog).
-    pub fn on_click(&mut self, p: Point, w: i32, h: i32) -> Option<WindowId> {
-        let id = match self.target {
-            Some((id, _)) => id,
-            None => return None,
-        };
+    /// Route a click while open. Returns the windows to close when the Close
+    /// button is hit; otherwise none, and the click is consumed (Cancel, or a
+    /// click outside the box, dismisses the dialog).
+    pub fn on_click(&mut self, p: Point, w: i32, h: i32) -> Vec<WindowId> {
+        if self.target.is_none() {
+            return Vec::new();
+        }
         let (cancel, close) = dialog_buttons(w, h);
         if close.contains(p) {
-            self.close();
-            return Some(id);
+            return self.confirm();
         }
         if cancel.contains(p) || !dialog_rect(w, h).contains(p) {
             self.close();
         }
-        None
+        Vec::new()
     }
 
-    /// Keyboard confirm (Enter / y). Returns the window to close.
-    pub fn confirm(&mut self) -> Option<WindowId> {
-        let id = self.target();
-        self.close();
-        id
+    /// Keyboard confirm (Enter / y). Returns the windows to close.
+    pub fn confirm(&mut self) -> Vec<WindowId> {
+        self.target.take().map(|(ids, _)| ids).unwrap_or_default()
     }
 
     /// Keyboard cancel (Esc / n). Dismisses without closing.
@@ -98,7 +103,7 @@ impl ConfirmClose {
     /// Compositor layer for the dialog (empty when closed). Same visual style as
     /// the power-menu confirm dialog so the two read as one design.
     pub fn render(&self, w: i32, h: i32) -> Vec<Layer> {
-        let (_, title) = match &self.target {
+        let (ids, title) = match &self.target {
             Some(t) => t,
             None => return Vec::new(),
         };
@@ -135,7 +140,11 @@ impl ConfirmClose {
         } else {
             title.clone()
         };
-        let msg = format!("{head}{shown}\"{suffix}");
+        let msg = if ids.len() > 1 {
+            format!("Close {} app windows? This quits the apps.", ids.len())
+        } else {
+            format!("{head}{shown}\"{suffix}")
+        };
         buf.write_str(2, 2, &msg, t.text, t.window_bg);
         // Buttons (local coords; pad labels to fill their hit rects).
         let (cancel, close) = dialog_buttons(w, h);
@@ -170,7 +179,7 @@ mod tests {
         let mut c = ConfirmClose::new();
         c.open(WindowId(3), "htop".into());
         let (_, close) = dialog_buttons(w, h);
-        assert_eq!(c.on_click(center(close), w, h), Some(WindowId(3)));
+        assert_eq!(c.on_click(center(close), w, h), vec![WindowId(3)]);
         assert!(!c.is_open());
     }
 
@@ -180,7 +189,7 @@ mod tests {
         let mut c = ConfirmClose::new();
         c.open(WindowId(3), "htop".into());
         let (cancel, _) = dialog_buttons(w, h);
-        assert_eq!(c.on_click(center(cancel), w, h), None);
+        assert!(c.on_click(center(cancel), w, h).is_empty());
         assert!(!c.is_open());
     }
 
@@ -189,7 +198,20 @@ mod tests {
         let (w, h) = (120, 40);
         let mut c = ConfirmClose::new();
         c.open(WindowId(3), "htop".into());
-        assert_eq!(c.on_click(Point::new(0, 0), w, h), None);
+        assert!(c.on_click(Point::new(0, 0), w, h).is_empty());
+        assert!(!c.is_open());
+    }
+
+    #[test]
+    fn many_windows_close_together_on_one_confirmation() {
+        let (w, h) = (120, 40);
+        let mut c = ConfirmClose::new();
+        c.open_many(vec![]);
+        assert!(!c.is_open(), "nothing to confirm");
+        c.open_many(vec![WindowId(1), WindowId(2)]);
+        assert_eq!(c.target(), Some(WindowId(1)));
+        let (_, close) = dialog_buttons(w, h);
+        assert_eq!(c.on_click(center(close), w, h), vec![WindowId(1), WindowId(2)]);
         assert!(!c.is_open());
     }
 
@@ -197,7 +219,7 @@ mod tests {
     fn keyboard_confirm_and_cancel() {
         let mut c = ConfirmClose::new();
         c.open(WindowId(9), "bash".into());
-        assert_eq!(c.confirm(), Some(WindowId(9)));
+        assert_eq!(c.confirm(), vec![WindowId(9)]);
         assert!(!c.is_open());
 
         c.open(WindowId(9), "bash".into());

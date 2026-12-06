@@ -7,8 +7,8 @@
 #   --repair removes the vtium boot links when the unit hangs, keeps them when the
 #   unit is fixed or no display manager is enabled, and points a full screen helper
 #   whose tetron-wm moved at the binary of now.
-#   --console refuses vtium when the boot would hang, and the default VT is 2 next
-#   to a display manager (it keeps VT 1), 1 without one.
+#   --console refuses vtium when the boot would hang, and the console VT is 3 with
+#   or without a display manager (WMINST-017).
 #   install-vtium.sh --check reports the hang.
 # Usage: tests/install-sh/suite_vtium_display_manager.test.sh. Needs docker.
 set -eu
@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 command -v docker >/dev/null 2>&1 || { echo "SKIP: no docker"; exit 0; }
 docker run --rm --network none -v "$ROOT:/src:ro" -i debian:trixie bash -s <<'IN'
 set -eu
-export USER=root
+export "USER=root"
 fails=0
 ok() { if eval "$2"; then echo "PASS: $1"; else echo "FAIL: $1"; echo "$out" | tail -12 | sed 's/^/    /'; fails=$((fails+1)); fi; }
 mkdir -p /stub
@@ -69,11 +69,11 @@ rm -rf $W/getty.target.wants $W/autovt@tty*.service
 echo lightdm.service > /stub/dm; echo "$HANG" > /stub/unit; console
 ok "--console: hang-prone unit + lightdm: vtium refused, not enabled" "echo \"\$out\" | grep -q 'Not making vtium the login console' && echo \"\$out\" | grep -q 'finished with problems: console'"
 echo lightdm.service > /stub/dm; echo "$FIXED" > /stub/unit; console
-ok "--console: fixed unit + lightdm: vtium set up on tty2" "echo \"\$out\" | grep -q 'tty2 is set' && ! echo \"\$out\" | grep -q 'Not making vtium'"
+ok "--console: fixed unit + lightdm: vtium set up on tty3" "echo \"\$out\" | grep -q 'tty3 is set' && ! echo \"\$out\" | grep -q 'Not making vtium'"
 echo lightdm.service > /stub/dm; console --dry-run
-ok "default VT 2 next to a display manager" "echo \"\$out\" | grep -q ' vt=2 '"
+ok "default VT 3 next to a display manager" "echo \"\$out\" | grep -q ' vt=3 '"
 : > /stub/dm; console --dry-run
-ok "default VT 1 without one" "echo \"\$out\" | grep -q ' vt=1 '"
+ok "default VT 3 without one" "echo \"\$out\" | grep -q ' vt=3 '"
 
 echo lightdm.service > /stub/dm; echo "$HANG" > /stub/unit; links
 out="$(bash /src/install-vtium.sh --check 2>&1)" || true

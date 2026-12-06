@@ -92,10 +92,10 @@ fn a_right_click_on_the_tray_mic_opens_its_menu_and_a_click_elsewhere_closes_it(
     let mut core = core();
     let mic = core.tray_segments_for_test().into_iter().find(|s| s.kind == SegmentKind::Mic).expect("the mic segment");
     core.apply(ClientMsg::MouseRightDown(Point::new(mic.rect.x, 0)));
-    let labels = core.mic_menu_labels().expect("menu open");
+    let labels = core.bar_menu_labels().expect("menu open");
     assert_eq!(labels, ["Show tetron-stt", "Start / stop listening", "Switch mode (segment / final)", "Dictation settings\u{2026}"]);
     core.apply(ClientMsg::MouseDown(Point::new(1, 20)));
-    assert!(core.mic_menu_labels().is_none(), "a click outside closes it");
+    assert!(core.bar_menu_labels().is_none(), "a click outside closes it");
     assert_eq!(core.take_dictate_request(), None, "and does nothing else");
     core.shutdown();
 }

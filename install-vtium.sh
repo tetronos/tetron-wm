@@ -318,7 +318,7 @@ main() {
 	${B}vtium is installed.${N} This script changed no login or VT settings.
 	Check it with:          ${B}install-vtium.sh --check${N}
 	Try it on a free VT:    ${B}sudo systemctl start vtium@tty3${N}  (then Ctrl+Alt+F3)
-	Make it the console on tty1 with tetron-wm starting at login:
+	Make it the tetron console on tty3 with tetron-wm starting at login:
 	                        ${B}install-tetron-wm-suite.sh --console --autostart${N}
 	EOF
 }

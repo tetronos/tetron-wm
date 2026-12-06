@@ -192,6 +192,11 @@ fn suite_state_text() -> String {
         .unwrap_or_default()
 }
 
+/// Whether this is TetronOS: tetronos-core is installed (dpkg).
+pub fn is_tetronos() -> bool {
+    Path::new(DPKG_INFO).join("tetronos-core.list").exists()
+}
+
 /// The installed size on this machine (reads dpkg's records and the suite
 /// state each call: cheap file checks, so the Settings row stays current).
 pub fn installed_size() -> Size {

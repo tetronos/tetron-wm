@@ -57,6 +57,7 @@ pub mod kittygfx;
 pub mod imgstats;
 pub mod contextmenu;
 pub mod fullscreen;
+pub mod console;
 pub mod imageview;
 pub mod openwith;
 pub mod fileops;

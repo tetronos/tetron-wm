@@ -80,7 +80,7 @@ tetron-wm
 ```
 
 1. **Open the launcher.** Click the button at the top left, or press `Ctrl+Space` then `l`. The first entry is a **Shell**.
-2. **Move windows.** Drag a titlebar to move, an edge to resize. The titlebar buttons minimize, maximize and close. From the keyboard, `Ctrl+Space` then `Tab` focuses the next window (keep pressing `Tab` to cycle), `Ctrl+Space` then `f` lists every window to pick one by number, and `Ctrl+Space` then `w` moves the focused window with the arrow keys (`r` to resize, Enter when done).
+2. **Move windows.** Drag a titlebar to move, an edge to resize. The titlebar buttons minimize, maximize and close. From the keyboard, `Ctrl+Space` then `Tab` focuses the next window (keep pressing `Tab` to cycle), `Ctrl+Space` then `f` lists every window to pick one by number, and `Ctrl+Space` then `w` moves the focused window with the arrow keys (`r` to resize, Enter when done). The menubar button right of the assistant (`▼`) shows the desktop: it minimizes every window, and a second click (`▲`) brings back exactly those (`Ctrl+Space` then `H` does the same). Right-click it for Window list, Restore all, Minimize all, Tile all, Close all and New shell.
 3. **Get apps.** Open the **Store** (`Ctrl+Space`, then `S`), search and install. The Store is its own program, [tetron-appstore](https://github.com/tetronos/tetron-appstore), installed with the desktop set and usable in any terminal; inside tetron-wm it opens installs and apps in windows and follows your theme. If it is missing, opening the Store installs it first. If an app needs a toolchain you do not have, the installer notices and offers to set it up first. Right-click an app (or press `Alt+O`) for its menu: Install or Launch, open or copy its project link, and open or copy its GitHub releases page when it has prebuilt binaries. Clicking either link in the details offers Open and Copy for that link.
 4. **Find things fast.** `Ctrl+Space` then `space` opens a search over every app.
 5. **Open files.** Double-click a desktop icon or a file in **Files**. Right-click it (or `Ctrl+Space` then `.`) for **Open with…** (for example fresh for text, or tetron-ladybird, tetron-browser, carbonyl, w3m or lynx for a web page), **Set as wallpaper**, **Extract here**, **Compress…** and **Encrypt…** (a password-protected `.7z` by default, opens on any OS; the password is asked in a window), **Cast to Chromecast** (media files, needs [catt](https://github.com/skorokithakis/catt)), **Copy path**, **Open terminal here**, **Get Info** and **Send to…** a saved system. Videos play right in the window with mpv; images open in the built-in viewer on any terminal; on a plain Linux console, **View full screen** and **Play full screen** use fbi and mpv, and under kmscon both work after the suite installer's optional full screen helper (`--fullscreen`: a service as you on a spare VT, no sudo to play). The helper is opt-in: **Settings → Windows → Full screen helper service** starts or stops it (with a sudo prompt), and `fullscreen = false` hides the full screen items and skips the hardware probes. A window's title bar has its own right-click menu.
@@ -132,6 +132,8 @@ Common first changes:
 | Less memory per window                   | `scrollback = 2000` (lines kept per window; default 10000)                                                                 |
 | Mono (no color), or fewer colors       | Settings → Appearance → Colors, or `colors = "mono"` (also `"16"`, `"256"`, `"truecolor"`)                                  |
 | Images always drawn as characters        | `image_viewer = "cells"` (default `"auto"` uses Kitty graphics where the terminal has them)                                 |
+| Desktop icons as text glyphs, not pictures | Settings → Appearance → Desktop icons → cells, or `desktop_icons = "cells"` (the glyphs follow `icon_style`)              |
+| No files on the desktop                  | Settings → Appearance → Desktop show files, or `desktop_enabled = false`                                                   |
 
 ## Bare console (no X11 or Wayland)
 
@@ -141,7 +143,17 @@ tetron-wm draws everything as cells, so it also runs on a raw Linux console. For
 curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash
 ```
 
-It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile gui`, `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan.
+It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile gui`, `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan. For scripts, `--appliance` sets up the console with tetron-wm starting after the login.
+
+The console layout is the same as on TetronOS:
+
+| Keys | What is there |
+|---|---|
+| Ctrl+Alt+F3 | the tetron console: VTium (or kmscon), a login prompt, then tetron-wm |
+| Ctrl+Alt+F4, F5 | more users at the same time, each with their own login and tetron-wm (VTium) |
+| Ctrl+Alt+F1 | a plain login: the rescue console when tetron-wm or the console will not start |
+
+At boot the screen shows F3, unless a desktop login (lightdm, gdm, sddm) is enabled: then that shows, and F3 is one key away. `sudo tetron-wm console boot console` keeps the desktop installed but shows F3 at boot (`desktop` turns it back on). Automatic login is off unless you ask for it: `sudo tetron-wm console autologin on NAME` (`off`, `status`). A re-run of the script moves a console that an earlier version set up on tty1 or tty2 to tty3, and says so.
 
 - Step-by-step: [docs/SETUP_tetron-wm_bare_console_kmscon.md](docs/SETUP_tetron-wm_bare_console_kmscon.md)
 - Why each piece is needed, with diagrams: [the bare console guide](https://tetronos.github.io/tetron-wm/tetron-wm_bare_console_guide.html)

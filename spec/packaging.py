@@ -555,8 +555,8 @@ class SuiteConsoleNeverHangsBoot(Requirement):
     because a drop-in can not remove an ordering and systemctl show resolves the
     alias to the display manager's own name. With both, the console step does not
     enable vtium, says why and how to fix it (update vtium, run --console again),
-    and reports the step as failed. Next to a display manager the default VT is 2
-    (it keeps VT 1); 1 otherwise. install-vtium.sh updates such a vtium from apt
+    and reports the step as failed. The console VT is 3 with or without a display
+    manager (WMINST-017). install-vtium.sh updates such a vtium from apt
     when vtium is already installed and its --check fails on a vtium boot link next
     to a display manager. `--repair` updates vtium from apt and, if the unit still
     waits, removes the getty.target.wants/vtium@ttyN and autovt@ttyN links (works
@@ -565,6 +565,81 @@ class SuiteConsoleNeverHangsBoot(Requirement):
     refresh also runs after the tetron-wm step. Checked by
     tests/install-sh/suite_vtium_display_manager.test.sh.
     """
+
+
+class SuiteConsoleLayout(Requirement):
+    """REQUIREMENT-ID: WMINST-017
+
+    Depends on WMINST-016. The suite script's console step uses the layout of
+    TetronOS (tetron-os TetronosConsoleLayout), so a machine looks the same
+    whichever way the console was set up. F1 stays getty@tty1, the rescue login;
+    the script never disables it. The console runs on tty3 (Ctrl+Alt+F3): no
+    display manager uses it (lightdm F7, gdm and sddm greeters F1, gdm's first
+    session F2) and logind keeps F6. `--vt N` still chooses another VT. With
+    vtium, F4 and F5 get vtium login prompts for more users: per-instance links
+    /etc/systemd/system/autovt@tty4.service and autovt@tty5.service to vtium@.service,
+    never the template autovt@.service (logind would then put vtium on tty1 too).
+    The console program runs with --no-switchvt; the script writes
+    /etc/systemd/system/tetron-console-switch-to-tty3.service (marked as its own) and
+    enables it, unless the system ships that unit in /usr/lib/systemd/system: a
+    oneshot, After= the console unit on tty3, that runs chvt 3 at boot when no display
+    manager is enabled (ConditionPathExists=!/etc/systemd/system/display-manager.service).
+    With the console on another VT (`--vt N`) the unit is not written.
+
+    Autologin is never the default: `--autologin` asks for it, and the drop-in is the
+    one `tetron-wm console autologin` writes (WMCON-001). `--appliance` (and
+    `--no-appliance`) is the console, autostart on tty3 and nothing else; there is no
+    `--tty1`. The full screen video helper (tty9) is no longer installed unless
+    `--fullscreen` is given, and the menu does not offer it; a helper installed
+    earlier is left running. The profile autostart block starts tetron-wm in a login
+    shell whose ancestor is vtium or kmscon, or on the raw console VT, so it works on
+    F3, F4 and F5.
+
+    A re-run on a machine whose suite state says the console is on another VT, with
+    no `--vt` given, moves it to tty3 and says so: the console unit, autovt link and
+    drop-ins of the old VT go, getty comes back there, the autologin drop-in moves to
+    tty3, the autostart block and the state say tty3. It never stops a running
+    console; the move takes effect at the next boot. `--uninstall` removes the switch
+    unit it wrote and the autovt links of tty3 to tty5 that point to vtium@.service,
+    and gives the VTs back to getty. `--repair` knows these links. Checked by
+    tests/install-sh/suite_vtium_display_manager.test.sh and
+    tests/install-sh/suite_console_layout.test.sh.
+    """
+
+
+class ConsoleAutologinCommand(Requirement):
+    """REQUIREMENT-ID: WMCON-001
+
+    `tetron-wm console autologin on NAME | off | status` is the one way to turn
+    automatic login on the tetron console on or off, used by the suite script, the
+    TetronOS installer and later the tetron-users app. `on` and `off` need root
+    (run through sudo) and refuse otherwise; `status` does not. `on` checks that NAME
+    is a local account and writes
+    /etc/systemd/system/vtium@tty3.service.d/autologin.conf and
+    /etc/systemd/system/kmsconvt@tty3.service.d/autologin.conf (the fallback console),
+    each the unit's own ExecStart with agetty's --autologin NAME added; `off` removes
+    them; both run systemctl daemon-reload and never restart a unit, so a running
+    session is untouched and the change shows at the next login prompt. `status` prints
+    the user or `off`. The drop-in text is built by a pure function from the unit's
+    ExecStart and tested without systemd. Every step is logged.
+    """
+
+
+class ConsoleBootCommand(Requirement):
+    """REQUIREMENT-ID: WMCON-002
+
+    `tetron-wm console boot desktop | console | status` chooses what a machine with
+    a desktop installed shows at boot. `desktop` enables the installed display
+    manager (the one /etc/X11/default-display-manager names, else the first of gdm3,
+    gdm, lightdm, sddm with a unit) and makes graphical.target the default target
+    when it is multi-user.target; the desktop login comes up at boot and the tetron
+    console stays on F3. `console` disables the display manager, so
+    tetron-console-switch-to-tty3.service shows F3 at boot; the desktop stays
+    installed and `console boot desktop` brings it back. Neither stops or starts a
+    running display manager. `desktop` and `console` need root; `status` prints
+    desktop or console and the display manager found, or that none is installed.
+    """
+
 
 class SuiteGitDepsPinnedToReleaseTags(Requirement):
     """REQUIREMENT-ID: WMDEP-001

@@ -6,6 +6,30 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.39] — 2026-12-05
+
+### Changed
+- The console moves to tty3, the same layout as TetronOS v0.15.15. Ctrl+Alt+F3 is the tetron console: vtium (or kmscon), a login prompt, then tetron-wm. Ctrl+Alt+F4 and F5 give more users their own login and tetron-wm at the same time (vtium). Ctrl+Alt+F1 stays a plain login, the rescue console when tetron-wm or the console will not start. tty3 collides with no display manager: lightdm uses tty7, gdm and sddm put their login on tty1 and gdm's first session on tty2. At boot the screen shows tty3 unless a desktop login is enabled; then that shows, and tty3 is one key away. This replaces the 0.15.37 rule that moved the console to tty2 next to any display manager.
+- **Moving an existing install**: run the suite installer again (`curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash`). A console that an earlier version set up on tty1 or tty2 moves to tty3, with its console program, autologin and autostart, and the script says so. The old console is disabled, not stopped: your running session goes on until the next boot. `--vt N` keeps a console where it is.
+- Automatic login is never a default any more: `--appliance`, `--profile appliance` and `--all` set up the console and tetron-wm after the login, and only `--autologin` skips the password.
+- The suite installer no longer offers the full screen video helper (tty9): vtium plays video at full resolution itself. `--fullscreen` still installs it, and a helper installed earlier keeps running.
+- The autostart block in your shell profile starts tetron-wm under vtium or kmscon on any VT (F3, F4, F5), not only on one VT.
+- A re-run never restarts the console unit: a running console keeps its sessions.
+- The menubar "+" button is now a Show Desktop button. A click minimizes every window; a second click brings back exactly the windows it minimized, so windows you minimized yourself stay minimized. Opening, restoring or focusing any window in between starts over: the next click minimizes everything again. The glyph shows what a click does: `▼` hides the windows, `▲` brings them back. Leader `H` (`show_desktop` in `[keys]`), `tetron-wm show-desktop` and the assistant's `show_desktop` desktop tool do the same.
+
+### Added
+- Settings > Appearance > **Desktop icons** (`desktop_icons = auto | graphics | cells`): `cells` draws the desktop icons as text glyphs in your icon style also on a terminal that shows pictures (VTium, kitty, Ghostty). The row that turned the desktop files on and off is now **Desktop show files** (`desktop_enabled`).
+- `tetron-wm console autologin on NAME | off | status` turns automatic login on the tetron console on or off (sudo). It writes `autologin.conf` drop-ins for vtium@tty3 and kmsconvt@tty3 from the units' own command lines, takes effect at the next login prompt and never ends a running session. The suite installer, the TetronOS installer and the later tetron-users app use it.
+- `tetron-wm console boot desktop | console | status`: with a desktop installed, choose what shows at boot. `console` keeps the desktop installed but shows the tetron console; `desktop` turns the desktop login back on (and makes graphical.target the default when it was multi-user.target).
+- `--help` has a CONSOLE section; the README, the install and bare console guides and the in-app assistant describe the layout.
+- Right-click the Show Desktop button for a menu of actions on all windows: Window list (the leader `f` picker), Restore all, Minimize all, Tile all, Close all (one confirmation for all app windows) and New shell, which keeps the old "+" action one click away.
+
+### Removed
+- `install-tetron-wm-suite.sh --tty1` and `--no-tty1`. Use `--appliance` (the console and tetron-wm after the login on tty3; add `--autologin` for no password) and `--no-appliance`.
+
+### Fixed
+- The suite installer stopped at once under `set -e` when it read a value from a suite state file that did not exist yet, which `--uninstall` on a machine without one could hit.
+
 ## [0.15.37] — 2026-12-05
 
 ### Fixed

@@ -53,6 +53,7 @@ pub const DEFAULTS: &[(&str, &[&str], &str)] = &[
     ("help", &["?", "h"], "shortcut help"),
     ("rename", &["r", "R"], "rename focused window"),
     ("tile", &["t"], "tile all windows into the grid"),
+    ("show_desktop", &["H"], "show the desktop: minimize every window; again brings them back (the menubar button)"),
     ("context_menu", &["."], "right-click menu for the selected file (Files or desktop), arrows and Enter pick"),
     ("auto_tile", &["T"], "toggle auto-tile"),
     ("screensaver", &["z"], "start the screensaver (any key or mouse wakes it)"),

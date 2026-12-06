@@ -133,6 +133,10 @@ pub struct Config {
     /// chafa cell art), "graphics" (the picture whenever Kitty graphics work),
     /// "cells" (always chafa cell art).
     pub wallpaper_mode: String,
+    /// How desktop icons draw: "auto" and "graphics" (picture icons and photo
+    /// thumbnails where the terminal shows Kitty graphics, else the `icon_style`
+    /// glyphs), "cells" (always the `icon_style` glyphs). Settings > Appearance.
+    pub desktop_icons: String,
     /// The Chromecast for the right-click "Cast to Chromecast": a device name
     /// or IP, as catt's `-d` takes it. Empty = catt's own default device.
     pub cast_device: String,
@@ -407,6 +411,7 @@ impl Default for Config {
             colors: "auto".into(),
             console_text_size: "default".into(),
             wallpaper_mode: "auto".into(),
+            desktop_icons: "auto".into(),
             cast_device: String::new(),
             cast_command: String::new(),
             cast_fps: 15,

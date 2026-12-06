@@ -9,6 +9,7 @@ They are how you open windows and arrange the user's desktop.
     printed first, instead of a window that prints usage and dies. Passing
     args runs the command exactly as given.
 - `tetron-wm tile`                       tile all windows into the configured grid
+- `tetron-wm show-desktop`               minimize every window; again brings them back
 - `tetron-wm theme <name>`               switch theme (newmoon|midnight|nord|gruvbox|dracula|pastoral)
 - `tetron-wm reload`                     reload the UI (apps keep running)
 - `tetron-wm msg '<json>'`               raw control message (ClientMsg JSON), e.g.

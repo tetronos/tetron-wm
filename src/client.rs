@@ -473,6 +473,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             (Some("help"), _) => send(&mut out_stream, &ClientMsg::ToggleHelp)?,
                             (Some("rename"), _) => send(&mut out_stream, &ClientMsg::RenameFocused)?,
                             (Some("tile"), _) => send(&mut out_stream, &ClientMsg::TileAll)?,
+                            (Some("show_desktop"), _) => send(&mut out_stream, &ClientMsg::ShowDesktopToggle)?,
                             (Some("context_menu"), _) => send(&mut out_stream, &ClientMsg::ContextMenuOpen)?,
                             (Some("screensaver"), _) => send(&mut out_stream, &ClientMsg::Screensaver { mode: crate::screensaver::SaverMode::Toggle, effect: None })?,
                             (Some("cast"), _) => send(&mut out_stream, &ClientMsg::CastToggle)?,

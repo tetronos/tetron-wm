@@ -68,6 +68,7 @@ fn main() -> std::io::Result<()> {
             Ok(())
         }
         Some("clip") => std::process::exit(tetron_wm::clipcli::run_clip(&rest)),
+        Some("console") => std::process::exit(tetron_wm::console::run(&rest)),
         Some("mcp") => tetron_wm::mcp::run(),
         Some("kill") => kill(),
         Some("kill-app") => kill_app(&rest),
@@ -149,6 +150,7 @@ fn main() -> std::io::Result<()> {
         }
         Some("cast") => cast_cmd(&rest),
         Some("tile") => ctl(&tetron_wm::session::ClientMsg::TileAll),
+        Some("show-desktop") => ctl(&tetron_wm::session::ClientMsg::ShowDesktopToggle),
         Some("type") => type_cmd(&rest),
         Some("dictation-state") => dictation_state_cmd(&rest),
         Some("drives") => drives_cmd(&rest),

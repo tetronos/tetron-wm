@@ -44,7 +44,8 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("default_apps", "built-in", "[default_apps] file role -> handler"),
     ("open_with", "none", "[open_with] extra right-click Open with... programs per role, e.g. video = [\"casttui\"]"),
     ("filemanager_view", "-", "default file manager view: icon | list"),
-    ("desktop_enabled", "true", "show desktop icons"),
+    ("desktop_enabled", "true", "show the files and shortcuts on the desktop (Settings: Desktop show files)"),
+    ("desktop_icons", "auto", "desktop icons: auto | graphics (picture icons where the terminal shows Kitty graphics) | cells (always icon_style glyphs)"),
     ("desktop_scrim", "off", "icon label backdrop over wallpaper: on (#000000c8) or a color; unset/none/off is no backdrop"),
     ("desktop_pins", "[]", "[[desktop_pins]] pinned desktop shortcuts"),
     ("desktop_positions", "{}", "legacy: now in ~/.local/share/tetron-wm/state.toml"),
@@ -131,6 +132,9 @@ COMMANDS:\n\
 \x20 launch <cmd> [args]   open an app window in the running desktop; a built-in by name:\n\
 \x20                       @files [dir], @settings, @store, @activity, @logs, @image <file>\n\
 \x20 tile                  tile all windows into the grid\n\
+\x20 show-desktop          minimize every window; run again to bring them back (the\n\
+\x20                       menubar button right of the assistant; right-click it for\n\
+\x20                       Window list, Restore all, Minimize all, Tile all, Close all, New shell)\n\
 \x20 screenshot [file.png] save a PNG of the whole screen (needs an attached client)\n\
 \x20 type [--enter] [text]  paste text (or stdin) into the focused app, clipboard untouched;\n\
 \x20                       from the focused window itself it goes to the clipboard (dictation)\n\
@@ -148,7 +152,7 @@ COMMANDS:\n\
 \x20                       In the app: Settings > Config Edit (open in editor, create, reset\n\
 \x20                       keeping config.toml.bak, reload)\n\
 \x20 mcp                   MCP server over stdio (desktop tools for an AI agent: windows,\n\
-\x20                       launch, tile, theme, screenshot). The agent starts it; with\n\
+\x20                       launch, tile, show desktop, theme, screenshot). The agent starts it; with\n\
 \x20                       assistant_mcp = true the AI agent is told to start it\n\
 \x20                       (Settings > AI > Desktop tools)\n\
 \x20 theme <name>          switch theme\n\
@@ -170,6 +174,8 @@ COMMANDS:\n\
 \x20 msg '<json>'          send a raw ClientMsg\n\
 \x20 clip copy|paste|list|clear|pin N|delete N   the clipboard history (see `clip` alone)\n\
 \x20 service [install|uninstall|status]  per-user apphost service (default session only)\n\
+\x20 console autologin on NAME|off|status  automatic login on the tetron console (sudo)\n\
+\x20 console boot desktop|console|status  with a desktop installed: what shows at boot (sudo)\n\
 \x20 suite-apps            print the suite installer's app list of the catalog in use\n\
 \x20 --daemon, --apphost   run the daemon / app host directly\n\n\
 SESSIONS:\n\
@@ -188,6 +194,16 @@ SESSIONS:\n\
 \x20 Windows opened inside a session inherit it (TETRON_WM_SESSION), so tetron-wm commands run\n\
 \x20 in a window reach that window's session. Names: 1-32 chars of A-Z a-z 0-9 _ -.\n\
 \x20 The launcher button shows the session name with launcher_label = \"@session\".\n\n\
+CONSOLE (Linux, TetronOS or install-tetron-wm-suite.sh --console):\n\
+\x20 Ctrl+Alt+F3 is the tetron console: vtium (kmscon when vtium fails) with a login prompt,\n\
+\x20 then tetron-wm. Ctrl+Alt+F4 and F5 give more users their own login and tetron-wm.\n\
+\x20 Ctrl+Alt+F1 is a plain login, the rescue console when tetron-wm or vtium will not start.\n\
+\x20 At boot the screen shows F3, unless a desktop (lightdm, gdm, sddm) is enabled: then its\n\
+\x20 login shows and F3 is one key away. sudo tetron-wm console boot console keeps the desktop\n\
+\x20 installed but shows F3 at boot; console boot desktop turns it back on. Automatic login\n\
+\x20 is off unless you turn it on: sudo tetron-wm console autologin on NAME (anyone at the\n\
+\x20 keyboard then gets that account), off to ask for a password again. Both take effect at\n\
+\x20 the next boot or login prompt and never end a running session.\n\n\
 DICTATION (optional addon, needs tetron-stt; models are downloaded only on request):\n\
 \x20 Leader d starts and stops listening, leader D switches between live segments and one\n\
 \x20 final pass, and a click on MIC in the menubar toggles. The live text shows on the bottom\n\

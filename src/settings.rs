@@ -670,7 +670,7 @@ impl Settings {
     fn item_count(&self) -> usize {
         match self.section {
             WINDOWS => 10,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service
-            APPEARANCE => 8 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop icons, colors, get more themes [, install chafa]
+            APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop show files, desktop icons, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
             LAUNCHER => self.cfg.launcher.len() + 3,  // custom apps, "＋ Add app…", Power menu, Launcher label
             CONFIG_EDIT => 4,                          // open in editor, create or reset, reload, log level
@@ -971,13 +971,19 @@ impl Settings {
             }
             (APPEARANCE, 5) => self.cfg.desktop_enabled = flip(self.cfg.desktop_enabled, dir),
             (APPEARANCE, 6) => {
+                let all = DESKTOP_ICON_CHOICES;
+                let cur = all.iter().position(|v| crate::imageview::Method::parse(v) == crate::imageview::Method::parse(&self.cfg.desktop_icons)).unwrap_or(0);
+                let next = if dir == -1 { (cur + all.len() - 1) % all.len() } else { (cur + 1) % all.len() };
+                self.cfg.desktop_icons = all[next].to_string();
+            }
+            (APPEARANCE, 7) => {
                 let cur = COLOR_CHOICES.iter().position(|(v, _)| crate::display::ColorDepth::parse(v) == crate::display::ColorDepth::parse(&self.cfg.colors)).unwrap_or(0);
                 let n = COLOR_CHOICES.len();
                 let next = if dir == -1 { (cur + n - 1) % n } else { (cur + 1) % n };
                 self.cfg.colors = COLOR_CHOICES[next].0.to_string();
             }
-            (APPEARANCE, 8) if dir == 0 && self.chafa_missing() => self.action = Some(SettingsAction::InstallChafa),
-            (APPEARANCE, 7) if dir == 0 && !self.themes_busy => {
+            (APPEARANCE, 9) if dir == 0 && self.chafa_missing() => self.action = Some(SettingsAction::InstallChafa),
+            (APPEARANCE, 8) if dir == 0 && !self.themes_busy => {
                 self.themes_busy = true;
                 self.themes_status = "Starting".into();
                 self.action = Some(SettingsAction::GetThemes);
@@ -1490,29 +1496,31 @@ impl Settings {
                 self.row(&mut buf, cx, 5, 2, "Wallpaper file", file_val);
                 self.row(&mut buf, cx, 6, 3, "Icon label scrim", toggle_val(scrim_on(&self.cfg)));
                 self.row(&mut buf, cx, 7, 4, "Icon style", format!("\u{25C2} {} \u{25B8}", icon_style_name(self.cfg.icon_style)));
-                self.row(&mut buf, cx, 8, 5, "Desktop icons", toggle_val(self.cfg.desktop_enabled));
-                self.row(&mut buf, cx, 9, 6, "Colors", format!("\u{25C2} {} \u{25B8}", color_choice_name(&self.cfg.colors)));
+                self.row(&mut buf, cx, 8, 5, "Desktop show files", toggle_val(self.cfg.desktop_enabled));
+                self.row(&mut buf, cx, 9, 6, "Desktop icons", format!("\u{25C2} {} \u{25B8}", desktop_icons_name(&self.cfg.desktop_icons)));
+                self.row(&mut buf, cx, 10, 7, "Colors", format!("\u{25C2} {} \u{25B8}", color_choice_name(&self.cfg.colors)));
                 let themes_val = if self.themes_status.is_empty() { "Enter (downloads from GitHub)".to_string() } else { self.themes_status.clone() };
-                self.row(&mut buf, cx, 10, 7, "Get more themes", themes_val);
+                self.row(&mut buf, cx, 11, 8, "Get more themes", themes_val);
                 // A wallpaper problem goes on the spacer line under the rows,
                 // in the accent colour so it is not mistaken for a hint.
                 let theme_note = (!crate::theme::known(&self.cfg.theme)).then(|| format!("Theme '{}' not found, using midnight.", self.cfg.theme));
                 if self.chafa_missing() {
                     // Takes the note line: it says why the desktop is plain.
-                    self.row(&mut buf, cx, 11, 8, "Install chafa", "Enter or click (no image wallpaper without it)".into());
+                    self.row(&mut buf, cx, 12, 9, "Install chafa", "Enter or click (no image wallpaper without it)".into());
                 } else {
                     // A cached "chafa is not installed" is stale once it is: drop it.
                     let wall = self.wallpaper_note.as_ref().filter(|n| n.as_str() != crate::wallpaper::NO_CHAFA_NOTE);
                     if let Some(n) = wall.or(theme_note.as_ref()) {
-                        buf.write_str(cx, 11, n, pal_accent(), pal_bg());
+                        buf.write_str(cx, 12, n, pal_accent(), pal_bg());
                     }
                 }
-                buf.write_str(cx, 12, "Wallpaper: default (follows the theme), black, #rrggbb,", pal_dim(), pal_bg());
-                buf.write_str(cx, 13, "none, a file in ~/.config/tetron-wm/themes/, or a full path.", pal_dim(), pal_bg());
-                buf.write_str(cx, 14, "Scrim: dark backing behind icon labels over a wallpaper.", pal_dim(), pal_bg());
-                buf.write_str(cx, 15, "Icon style: auto | ascii | unicode | nerd | emoji.", pal_dim(), pal_bg());
-                buf.write_str(cx, 16, "Colors: auto follows the terminal; mono is no color; TETRON_WM_COLORS wins.", pal_dim(), pal_bg());
-                buf.write_str(cx, 17, "New themes are saved in ~/.local/share/tetron-wm/themes/.", pal_dim(), pal_bg());
+                buf.write_str(cx, 13, "Wallpaper: default (follows the theme), black, #rrggbb,", pal_dim(), pal_bg());
+                buf.write_str(cx, 14, "none, a file in ~/.config/tetron-wm/themes/, or a full path.", pal_dim(), pal_bg());
+                buf.write_str(cx, 15, "Scrim: dark backing behind icon labels over a wallpaper.", pal_dim(), pal_bg());
+                buf.write_str(cx, 16, "Icon style: auto | ascii | unicode | nerd | emoji.", pal_dim(), pal_bg());
+                buf.write_str(cx, 17, "Desktop icons: pictures (auto, graphics) or cells (the icon style).", pal_dim(), pal_bg());
+                buf.write_str(cx, 18, "Colors: auto follows the terminal; mono is no color; TETRON_WM_COLORS wins.", pal_dim(), pal_bg());
+                buf.write_str(cx, 19, "New themes are saved in ~/.local/share/tetron-wm/themes/.", pal_dim(), pal_bg());
             }
             UPDATES => {
                 self.row(&mut buf, cx, 3, 0, "Check for updates", String::new());
@@ -1958,6 +1966,14 @@ fn color_choice_name(v: &str) -> &'static str {
     COLOR_CHOICES.iter().find(|(c, _)| crate::display::ColorDepth::parse(c) == d).map_or("Auto", |(_, n)| n)
 }
 
+/// The Desktop icons row's choices (`desktop_icons`), parsed like `image_viewer`.
+const DESKTOP_ICON_CHOICES: [&str; 3] = ["auto", "graphics", "cells"];
+
+fn desktop_icons_name(v: &str) -> &'static str {
+    let m = crate::imageview::Method::parse(v);
+    DESKTOP_ICON_CHOICES.iter().copied().find(|c| crate::imageview::Method::parse(c) == m).unwrap_or("auto")
+}
+
 fn icon_style_name(s: crate::iconset::IconStyle) -> &'static str {
     use crate::iconset::IconStyle::*;
     match s { Auto => "auto", Ascii => "ascii", Unicode => "unicode", Nerd => "nerd", Emoji => "emoji" }
@@ -2142,13 +2158,13 @@ mod tests {
             (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, 11).map_or(' ', |c| c.ch)).collect::<String>()
         };
         if s.chafa_missing() {
-            assert_eq!(s.item_count(), 9, "the eight rows and Install chafa");
+            assert_eq!(s.item_count(), 10, "the nine rows and Install chafa");
             assert!(line(&s).contains("Install chafa"), "{}", line(&s));
-            s.sel = 8;
+            s.sel = 9;
             s.toggle();
             assert!(matches!(s.take_action(), Some(SettingsAction::InstallChafa)));
         } else {
-            assert_eq!(s.item_count(), 8, "no install row with chafa installed");
+            assert_eq!(s.item_count(), 9, "no install row with chafa installed");
             assert!(!line(&s).contains("Install chafa"));
             // A note cached before chafa was installed is not shown any more.
             s.wallpaper_note = Some(crate::wallpaper::NO_CHAFA_NOTE.into());
@@ -2678,8 +2694,8 @@ mod tests {
         s.toggle();
         assert!(!s.config().fullscreen);
         s.section = APPEARANCE;
-        assert_eq!(s.item_count(), 8 + s.chafa_missing() as usize);
-        s.sel = 6;
+        assert_eq!(s.item_count(), 9 + s.chafa_missing() as usize);
+        s.sel = 7;
         for want in ["mono", "16", "256", "truecolor", "auto"] {
             s.right();
             assert_eq!(s.config().colors, want, "Colors cycles and wraps");
@@ -2698,6 +2714,14 @@ mod tests {
         s.sel = 5;
         s.toggle();
         assert!(!s.config().desktop_enabled);
+        s.sel = 6;
+        assert_eq!(s.config().desktop_icons, "auto");
+        for want in ["graphics", "cells", "auto"] {
+            s.right();
+            assert_eq!(s.config().desktop_icons, want, "Desktop icons cycles and wraps");
+        }
+        s.left();
+        assert_eq!(s.config().desktop_icons, "cells");
         for sec in 0..SECTIONS.len() {
             s.section = sec;
             let _ = s.render(100, 30);
@@ -2991,7 +3015,7 @@ mod tests {
     #[test]
     fn get_more_themes_asks_once_until_the_worker_is_done() {
         let mut s = Settings::new(Config::default());
-        s.sel = 7;
+        s.sel = 8;
         assert!(screen(&s).contains("Get more themes"));
         s.toggle();
         assert_eq!(s.take_action(), Some(SettingsAction::GetThemes));

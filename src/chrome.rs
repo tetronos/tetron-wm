@@ -50,11 +50,11 @@ const ASSIST_X: i32 = 13;
 /// Three cells wide in every icon style.
 fn assist_label() -> String { format!(" {} ", crate::glyphs::get(crate::glyphs::Glyph::Assistant)) }
 
-/// Column of the "+" new-shell button (reuses the old focused-app slot).
-const NEW_SHELL_X: i32 = 17;
+/// Column of the Show Desktop button (reuses the old focused-app slot).
+const SHOW_DESKTOP_X: i32 = 17;
 
-/// Column where the taskbar pills begin (after the "+" button + a 1-cell gap).
-/// `NEW_SHELL_LABEL` (" + ") is 3 cells wide, + a 1-cell gap.
+/// Column where the taskbar pills begin (after the Show Desktop button + a
+/// 1-cell gap). `show_desktop_label` is 3 cells wide, + a 1-cell gap.
 pub const TASKBAR_X: i32 = 21;
 
 /// Menubar view-mode toggle glyphs (shows the CURRENT mode; click to switch).
@@ -95,10 +95,12 @@ pub struct DockItem {
 ///
 /// The layer is 1 row tall, `width` columns wide, positioned at `(0, 0)`.
 /// Left to right: the brand button, the view-mode toggle, the assistant button,
-/// a "+" new-shell button, then the open-window taskbar pills; the status tray
+/// the Show Desktop button, then the open-window taskbar pills; the status tray
 /// occupies the right edge. Pills shrink to badge-only and finally collapse into
 /// a "…+N" overflow marker when they would collide with the tray.
-pub fn render_menubar(width: i32, items: &[DockItem], segments: &[crate::tray::Segment], simple: bool, label: &str) -> Layer {
+/// `desktop_shown` picks the button's glyph: true while its last click hid the
+/// windows (the next click brings them back).
+pub fn render_menubar(width: i32, items: &[DockItem], segments: &[crate::tray::Segment], simple: bool, label: &str, desktop_shown: bool) -> Layer {
     let t = crate::theme::current();
     let mut buf = CellBuffer::new(width, 1);
     buf.fill(crate::cell::Cell { ch: ' ', fg: t.text, bg: t.menubar_bg, attrs: Default::default() });
@@ -108,8 +110,8 @@ pub fn render_menubar(width: i32, items: &[DockItem], segments: &[crate::tray::S
     let mode = if simple { mode_simple() } else { mode_desktop() };
     buf.write_str(MODE_X, 0, &mode, t.accent, t.active_bg);
     buf.write_str(ASSIST_X, 0, &assist_label(), t.accent, t.active_bg);
-    // The "+" new-shell button, just right of the assistant.
-    buf.write_str(NEW_SHELL_X, 0, NEW_SHELL_LABEL, t.accent_fg, t.accent);
+    // The Show Desktop button, just right of the assistant.
+    buf.write_str(SHOW_DESKTOP_X, 0, &show_desktop_label(desktop_shown), t.accent_fg, t.accent);
     // Status-tray segments occupy the right side, out to the screen edge (the
     // power button moved into the launcher's system section).
     let tray_left = menubar_tray_left(width, segments);
@@ -122,7 +124,7 @@ pub fn render_menubar(width: i32, items: &[DockItem], segments: &[crate::tray::S
             buf.write_str(s.rect.x, 0, &s.text, t.text, t.menubar_bg);
         }
     }
-    // Taskbar pills fill the gap between the "+" button and the tray.
+    // Taskbar pills fill the gap between the Show Desktop button and the tray.
     let (pills, marker) = taskbar_layout(TASKBAR_X, tray_left - 1, items);
     for (idx, r, badge_x, label_text) in &pills {
         let item = &items[*idx];
@@ -162,12 +164,17 @@ pub fn menubar_assistant_region() -> Rect {
     Rect::new(ASSIST_X, 0, assist_label().chars().count() as i32, 1)
 }
 
-/// The "new shell" quick-launch button in the menubar (" + ").
-const NEW_SHELL_LABEL: &str = " + ";
+/// The Show Desktop button's label: its glyph shows what a click does next
+/// (hide the windows, or bring them back). Three cells in every icon style.
+fn show_desktop_label(desktop_shown: bool) -> String {
+    let g = if desktop_shown { crate::glyphs::Glyph::RestoreDesktop } else { crate::glyphs::Glyph::ShowDesktop };
+    format!(" {} ", crate::glyphs::get(g))
+}
 
-/// Screen-space hit region for the menubar's "+" (new shell) button.
-pub fn menubar_new_shell_region() -> Rect {
-    Rect::new(NEW_SHELL_X, 0, NEW_SHELL_LABEL.chars().count() as i32, 1)
+/// Screen-space hit region for the menubar's Show Desktop button (left click
+/// toggles, right click opens its window menu).
+pub fn menubar_show_desktop_region() -> Rect {
+    Rect::new(SHOW_DESKTOP_X, 0, show_desktop_label(false).chars().count() as i32, 1)
 }
 
 /// Leftmost column of the status tray (or `width` when the tray is empty). The

@@ -955,6 +955,7 @@ impl<F: FsOps> FileManager<F> {
             A::NewFolder => self.begin_new_folder(),
             A::Unpin | A::CleanUp => {}
             A::Minimize | A::Maximize | A::MoveWindow | A::RenameWindow | A::CloseWindow
+            | A::WindowList | A::RestoreAll | A::MinimizeAll | A::TileAll | A::CloseAll | A::NewShell
             | A::DictationShow | A::DictationToggle | A::DictationMode | A::DictationSettings
             | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties | A::NetBrowse | A::NetMountOpen => {}
         }

@@ -11,7 +11,7 @@
 //! expose on a socket.
 
 use crate::chrome::{
-    render_menubar, menubar_new_shell_region, menubar_taskbar_regions, menubar_taskbar_overflow, menubar_assistant_region, menubar_brand_region, menubar_mode_region, DockItem, DockKind,
+    render_menubar, menubar_show_desktop_region, menubar_taskbar_regions, menubar_taskbar_overflow, menubar_assistant_region, menubar_brand_region, menubar_mode_region, DockItem, DockKind,
 };
 use crate::powermenu::{PowerClick, PowerMenu, PowerOutcome};
 use crate::confirmclose::ConfirmClose;
@@ -274,6 +274,15 @@ pub enum ClientMsg {
     SnapFocused(SnapZone),
     /// Tile all windows into the configured grid (one-shot).
     TileAll,
+    /// The menubar Show Desktop button: minimize every visible window, or
+    /// bring back the ones its last use minimized.
+    ShowDesktopToggle,
+    /// Minimize every window.
+    MinimizeAll,
+    /// Restore every minimized window.
+    RestoreAll,
+    /// Close every window (app windows after one confirmation).
+    CloseAll,
     /// Save a PNG of the next composited frame to this absolute path (daemon-side).
     Screenshot(String),
     /// Toggle auto-tile mode.
@@ -674,8 +683,14 @@ pub struct SessionCore {
     dock_ctx: Option<(WindowId, i32)>,
     /// The title bar right-click menu: its window and the shared menu widget.
     win_menu: Option<(WindowId, crate::contextmenu::ContextMenu)>,
-    /// The tray mic right-click menu.
-    mic_menu: Option<crate::contextmenu::ContextMenu>,
+    /// The menubar's own right-click menus (the tray mic, the Show Desktop
+    /// button): one at a time, anchored under the bar.
+    bar_menu: Option<crate::contextmenu::ContextMenu>,
+    /// The windows the Show Desktop button last minimized, bottom to top, so a
+    /// second click brings back exactly these. Emptied as soon as any window is
+    /// visible again (opened, restored, focused) and lost on a daemon reload,
+    /// so a click can never hide a window for good.
+    desktop_hidden: Vec<WindowId>,
     /// When the tetron-stt TUI was last checked for a stale tray state.
     stt_checked: std::time::Instant,
     /// Short host name (computed once at startup); used in the AI briefing.
@@ -848,7 +863,8 @@ impl SessionCore {
             dock_popup: None,
             dock_ctx: None,
             win_menu: None,
-            mic_menu: None,
+            bar_menu: None,
+            desktop_hidden: Vec::new(),
             stt_checked: std::time::Instant::now(),
             host_label: Self::host_short_label(),
             rename: None,
@@ -1756,7 +1772,7 @@ impl SessionCore {
 
     /// Render the title bar menu (empty when closed), above the windows.
     fn render_win_menu(&self) -> Vec<crate::compositor::Layer> {
-        let Some(menu) = self.win_menu.as_ref().map(|(_, m)| m).or(self.mic_menu.as_ref()) else { return Vec::new() };
+        let Some(menu) = self.win_menu.as_ref().map(|(_, m)| m).or(self.bar_menu.as_ref()) else { return Vec::new() };
         let b = self.win_menu_bounds();
         let r = menu.rect(b);
         let mut buf = crate::buffer::CellBuffer::new(self.w, self.h);
@@ -2800,10 +2816,16 @@ impl SessionCore {
         })
     }
 
-    /// A tray mic menu item.
-    fn run_mic_action(&mut self, action: crate::contextmenu::MenuAction) {
+    /// A menubar menu item (the tray mic menu, the Show Desktop menu).
+    fn run_bar_action(&mut self, action: crate::contextmenu::MenuAction) {
         use crate::contextmenu::MenuAction as A;
         match action {
+            A::WindowList => self.open_window_picker(),
+            A::RestoreAll => self.restore_all(),
+            A::MinimizeAll => self.minimize_all(),
+            A::TileAll => self.apply_msg(ClientMsg::TileAll),
+            A::CloseAll => self.close_all(),
+            A::NewShell => self.open_shell(),
             A::DictationShow => match self.stt_window() {
                 Some(id) => {
                     self.wm.unminimize(id);
@@ -3485,6 +3507,11 @@ or a remote-side error — its authorized_keys was left untouched)",
     /// dispatches to private sub-handlers so that none of the internal
     /// machinery (WM, PTY handles, drag state) leaks through the public API.
     pub fn apply(&mut self, msg: ClientMsg) {
+        self.apply_msg(msg);
+        self.prune_desktop_hidden();
+    }
+
+    fn apply_msg(&mut self, msg: ClientMsg) {
         if !matches!(
             msg,
             ClientMsg::MouseDown(_)
@@ -3565,7 +3592,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 // step. You can't teleport mid-drag, so this is a spurious/garbage
                 // terminal mouse report that would fling the window off-screen.
                 // (Only applied during an active drag — a plain click on a bottom-
-                // row control like the dock "+" must always go through.)
+                // row control like the Show Desktop button must always go through.)
                 if self.drag.is_some() && self.is_spurious_jump(p) {
                     return; // keep the last good cursor; ignore this event
                 }
@@ -3732,6 +3759,10 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             ClientMsg::Screenshot(path) => self.request_screenshot(path),
+            ClientMsg::ShowDesktopToggle => self.toggle_show_desktop(),
+            ClientMsg::MinimizeAll => self.minimize_all(),
+            ClientMsg::RestoreAll => self.restore_all(),
+            ClientMsg::CloseAll => self.close_all(),
             ClientMsg::TileAll => {
                 let grid = self.grid();
                 self.wm.tile_all(grid, self.cfg.tile_gap);
@@ -4017,11 +4048,18 @@ or a remote-side error — its authorized_keys was left untouched)",
                     || self.tray.open().is_some()
                     || self.clipmenu.is_open()
                     || self.win_menu.is_some()
-                    || self.mic_menu.is_some()
+                    || self.bar_menu.is_some()
                     || self.desktop.overlay_rect().is_some();
                 // Right-clicking the tray mic opens its menu.
                 if !overlay_open && p.y == 0 && self.tray_segments_now().iter().any(|s| s.kind == crate::tray::SegmentKind::Mic && s.rect.contains(p)) {
-                    self.mic_menu = Some(crate::contextmenu::ContextMenu::new(Point::new(p.x, 1), crate::contextmenu::mic_actions()));
+                    self.bar_menu = Some(crate::contextmenu::ContextMenu::new(Point::new(p.x, 1), crate::contextmenu::mic_actions()));
+                    return;
+                }
+                // Right-clicking the Show Desktop button opens its window menu.
+                if !overlay_open && menubar_show_desktop_region().contains(p) {
+                    self.dock_popup = None;
+                    let x = menubar_show_desktop_region().x;
+                    self.bar_menu = Some(crate::contextmenu::ContextMenu::new(Point::new(x, 1), crate::contextmenu::desktop_button_actions()));
                     return;
                 }
                 if !overlay_open && p.y == 0 {
@@ -4221,7 +4259,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             ClientMsg::ConfirmCloseYes => {
-                if let Some(id) = self.confirm_close.confirm() {
+                for id in self.confirm_close.confirm() {
                     self.close(id);
                 }
             }
@@ -4314,13 +4352,13 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             ClientMsg::LogsRefresh => { if let Some(l) = self.focused_logs_mut() { l.reload(); } }
-            ClientMsg::DesktopMenuKey(k) if self.mic_menu.is_some() => match k {
-                MenuKey::Up => { if let Some(m) = &mut self.mic_menu { m.up(); } }
-                MenuKey::Down => { if let Some(m) = &mut self.mic_menu { m.down(); } }
-                MenuKey::Esc => self.mic_menu = None,
+            ClientMsg::DesktopMenuKey(k) if self.bar_menu.is_some() => match k {
+                MenuKey::Up => { if let Some(m) = &mut self.bar_menu { m.up(); } }
+                MenuKey::Down => { if let Some(m) = &mut self.bar_menu { m.down(); } }
+                MenuKey::Esc => self.bar_menu = None,
                 MenuKey::Enter => {
-                    if let Some(action) = self.mic_menu.take().and_then(|m| m.selected().cloned()) {
-                        self.run_mic_action(action);
+                    if let Some(action) = self.bar_menu.take().and_then(|m| m.selected().cloned()) {
+                        self.run_bar_action(action);
                     }
                 }
             },
@@ -4846,14 +4884,110 @@ or a remote-side error — its authorized_keys was left untouched)",
         }
     }
 
-    /// The tray mic menu's labels while it is open (tests).
-    pub fn mic_menu_labels(&self) -> Option<Vec<String>> {
-        self.mic_menu.as_ref().map(|m| m.items.iter().map(|a| a.label()).collect())
+    /// Whether the Show Desktop button's last click hid the windows and none
+    /// has been shown since (its glyph then offers to bring them back).
+    pub fn desktop_shown(&self) -> bool { !self.desktop_hidden.is_empty() }
+
+    /// Forget closed windows, and the whole set once any window is visible:
+    /// the next click then hides everything again.
+    fn prune_desktop_hidden(&mut self) {
+        if self.desktop_hidden.is_empty() {
+            return;
+        }
+        let wm = &self.wm;
+        self.desktop_hidden.retain(|id| wm.get(*id).is_some());
+        if self.wm.z_ordered().iter().any(|w| !w.minimized) {
+            self.desktop_hidden.clear();
+        }
+    }
+
+    /// The Show Desktop button: minimize every visible window, or, when its
+    /// last click did that, bring back exactly those windows.
+    fn toggle_show_desktop(&mut self) {
+        self.prune_desktop_hidden();
+        if self.desktop_hidden.is_empty() {
+            let ids: Vec<WindowId> = self.wm.z_ordered().iter().filter(|w| !w.minimized).map(|w| w.id).collect();
+            for id in &ids {
+                self.wm.minimize(*id);
+            }
+            crate::dbg_log(&format!("show desktop: minimized {} windows", ids.len()));
+            self.desktop_hidden = ids;
+        } else {
+            let ids = std::mem::take(&mut self.desktop_hidden);
+            crate::dbg_log(&format!("show desktop: restored {} windows", ids.len()));
+            self.unminimize_in_order(&ids);
+        }
+    }
+
+    /// Minimize every window (the Show Desktop menu's Minimize all). Unlike the
+    /// toggle it remembers nothing.
+    fn minimize_all(&mut self) {
+        self.desktop_hidden.clear();
+        let ids: Vec<WindowId> = self.wm.z_ordered().iter().map(|w| w.id).collect();
+        for id in ids {
+            self.wm.minimize(id);
+        }
+    }
+
+    /// Restore every minimized window, hand-minimized ones included.
+    fn restore_all(&mut self) {
+        self.desktop_hidden.clear();
+        let ids: Vec<WindowId> = self.wm.z_ordered().iter().filter(|w| w.minimized).map(|w| w.id).collect();
+        self.unminimize_in_order(&ids);
+    }
+
+    /// Restore `ids` bottom to top, so the stacking (and focus, on the last
+    /// one) comes back as it was.
+    fn unminimize_in_order(&mut self, ids: &[WindowId]) {
+        for id in ids {
+            if self.wm.get(*id).is_some() {
+                self.wm.unminimize(*id);
+            }
+        }
+        if self.simple {
+            if let Some(id) = self.wm.focused() {
+                self.sync_app_size(id);
+            }
+        }
+    }
+
+    /// Close every window: built-in panels at once, app windows after one
+    /// confirmation for all of them (closing them quits the apps).
+    fn close_all(&mut self) {
+        let ids: Vec<WindowId> = self.wm.z_ordered().iter().map(|w| w.id).collect();
+        let (apps, panels): (Vec<WindowId>, Vec<WindowId>) =
+            ids.into_iter().partition(|id| matches!(self.contents.get(id), Some(WinContent::App(_))));
+        for id in panels {
+            self.close(id);
+        }
+        match apps.len() {
+            0 => {}
+            1 => self.request_close(apps[0]),
+            _ => self.confirm_close.open_many(apps),
+        }
+    }
+
+    /// Test helper: the titles of the minimized windows, sorted.
+    #[doc(hidden)]
+    pub fn minimized_titles_for_test(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .titles
+            .iter()
+            .filter(|(id, _)| self.wm.get(*id).is_some_and(|w| w.minimized))
+            .map(|(_, t)| t.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The open menubar menu's labels (tray mic or Show Desktop; tests).
+    pub fn bar_menu_labels(&self) -> Option<Vec<String>> {
+        self.bar_menu.as_ref().map(|m| m.items.iter().map(|a| a.label()).collect())
     }
 
     /// Whether the desktop right-click menu is open (keyboard routing).
     pub fn desktop_menu_open(&self) -> bool {
-        self.desktop.menu_open() || self.win_menu.is_some() || self.mic_menu.is_some()
+        self.desktop.menu_open() || self.win_menu.is_some() || self.bar_menu.is_some()
     }
 
     /// `true` when the focused window is an image viewer (keyboard routing).
@@ -5521,7 +5655,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         self.launch_in(name, command, args, None);
     }
 
-    /// Open a new shell window (the dock "+" button / quick-launch). Uses `$SHELL`
+    /// Open a new shell window (the Show Desktop menu's New shell). Uses `$SHELL`
     /// (falling back to `sh`); the window groups under the "Shell" app key.
     fn open_shell(&mut self) {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
@@ -5655,7 +5789,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             || self.compat_dialog
             || self.dock_ctx.is_some()
             || self.win_menu.is_some()
-            || self.mic_menu.is_some()
+            || self.bar_menu.is_some()
             || self.dirpicker.is_some()
             || self.power_menu.is_open()
             || self.confirm_close.is_open()
@@ -5803,9 +5937,9 @@ or a remote-side error — its authorized_keys was left untouched)",
         // action; anywhere else dismisses (consuming the click, like the
         // other transient menus).
         // The tray mic menu and the title bar menu capture the next click the same way.
-        if kind == MouseKind::Down && self.mic_menu.is_some() {
-            if let Some(action) = self.mic_menu.take().and_then(|m| m.item_at(p, self.win_menu_bounds()).cloned()) {
-                self.run_mic_action(action);
+        if kind == MouseKind::Down && self.bar_menu.is_some() {
+            if let Some(action) = self.bar_menu.take().and_then(|m| m.item_at(p, self.win_menu_bounds()).cloned()) {
+                self.run_bar_action(action);
             }
             return;
         }
@@ -5867,7 +6001,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         // The confirm-close dialog is modal while open: route the click to it and
         // close the window if confirmed.
         if kind == MouseKind::Down && self.confirm_close.is_open() {
-            if let Some(id) = self.confirm_close.on_click(p, self.w, self.h) {
+            for id in self.confirm_close.on_click(p, self.w, self.h) {
                 self.close(id);
             }
             return;
@@ -6009,10 +6143,10 @@ or a remote-side error — its authorized_keys was left untouched)",
                 return;
             }
 
-            // The menubar "+" button opens a new shell window.
-            if menubar_new_shell_region().contains(p) {
+            // The menubar Show Desktop button hides or brings back the windows.
+            if menubar_show_desktop_region().contains(p) {
                 self.dock_popup = None;
-                self.open_shell();
+                self.toggle_show_desktop();
                 return;
             }
 
@@ -6228,6 +6362,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             A::Minimize | A::Maximize | A::MoveWindow | A::RenameWindow | A::CloseWindow
+            | A::WindowList | A::RestoreAll | A::MinimizeAll | A::TileAll | A::CloseAll | A::NewShell
             | A::DictationShow | A::DictationToggle | A::DictationMode | A::DictationSettings
             | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties | A::NetBrowse | A::NetMountOpen => self.desktop.cancel_overlay(),
         }
@@ -6742,7 +6877,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         }
 
         let segs = self.tray_segments_now();
-        layers.push(render_menubar(self.w, &self.dock_items(), &segs, false, &self.launcher_label_now()));
+        layers.push(render_menubar(self.w, &self.dock_items(), &segs, false, &self.launcher_label_now(), self.desktop_shown()));
         layers.extend(self.render_dock_ctx());
         layers.extend(self.render_win_menu());
 
@@ -6848,7 +6983,8 @@ or a remote-side error — its authorized_keys was left untouched)",
         // Image placements for desktop icons (photo thumbnails or generated
         // file-type icons) not covered by a window. (Menu/overlay overlap is
         // handled uniformly for ALL images by the suppression pass below.)
-        if self.cfg.desktop_enabled {
+        // desktop_icons = cells keeps the icon_style glyphs the desktop layer draws under them.
+        if self.cfg.desktop_enabled && crate::imageview::Method::parse(&self.cfg.desktop_icons) != crate::imageview::Method::Cells {
             let occluded = |r: crate::geometry::Rect| {
                 self.wm
                     .z_ordered()
@@ -6952,7 +7088,7 @@ or a remote-side error — its authorized_keys was left untouched)",
 
         // Chrome: menubar (simple glyph) with the taskbar pills.
         let segs = self.tray_segments_now();
-        layers.push(render_menubar(self.w, &self.dock_items(), &segs, true, &self.launcher_label_now()));
+        layers.push(render_menubar(self.w, &self.dock_items(), &segs, true, &self.launcher_label_now(), self.desktop_shown()));
         layers.extend(self.render_dock_ctx());
         layers.extend(self.render_win_menu());
 

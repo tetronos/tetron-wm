@@ -33,7 +33,7 @@ Keys below are leader sequences: press `Ctrl+Space`, release, then the key. The 
 
 ## Launching apps
 
-- **Launcher.** A cascading menu from the top-left button (or leader `l`), with a one-click **Shell** at the top and your apps in categories. A `+` button in the menubar opens a new shell instantly.
+- **Launcher.** A cascading menu from the top-left button (or leader `l`), with a one-click **Shell** at the top and your apps in categories. The menubar button right of the assistant shows the desktop (minimizes every window; a second click brings them back), and its right-click menu holds Window list, Restore all, Minimize all, Tile all, Close all and New shell.
 - **Spotlight.** Leader `space` opens a search over every app.
 - **App store.** Leader `S`. The Store is tetron-appstore, its own program (also usable in any terminal), opened in a window that follows your theme. Browse, search and install from a catalog of 1,300+ terminal apps (TUIs and command line tools; `from:trove` shows one source list), including AI coding agents and a terminal office suite. The catalog is OS-aware, so Linux-only tools do not show on macOS. An install uses your system's package manager when it has the app (apt, dnf, pacman, or Homebrew on macOS), else the app's own release or language installer, and Homebrew on Linux only as the last resort. If an install needs a toolchain you lack (Go, Rust, Node, Python), you are offered it first.
 - **CLI tools.** Catalog entries that are commands rather than full-screen apps carry a `CLI` tag and open in a shell with `--help` printed, instead of a window that runs and vanishes.

@@ -24,6 +24,14 @@ copy it to their clipboard with `c`.
   isn't installed — re-run Systems → Add Remote.
 - **Mouse doesn't work on a bare Linux console**: gpm must be running
   (`sudo systemctl enable --now gpm`).
+- **Where is the console? / tetron-wm does not start at boot**: on TetronOS and
+  suite installs the tetron console is Ctrl+Alt+F3 (vtium, or kmscon when vtium
+  fails), F4 and F5 are more users' logins, and Ctrl+Alt+F1 is a plain rescue
+  login. With a desktop (lightdm, gdm, sddm) enabled, its login shows at boot
+  instead; `tetron-wm console boot status` says which, and `sudo tetron-wm
+  console boot console` (or `desktop`) changes it. Automatic login:
+  `tetron-wm console autologin status`, `sudo tetron-wm console autologin on
+  NAME` or `off`. Both apply at the next boot or login prompt.
 
 ## Fixing tetron-wm itself
 
