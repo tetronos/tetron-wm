@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""tetron-wm-startpage: your bookmarks as a start page with a search box, for text browsers (tetron-browser, w3m).
+"""tetron-wm-startpage: your bookmarks as a start page with a search box, for w3m and other text browsers.
 Usage: tetron-wm-startpage                          open tetron-ladybird on its own start page (else this page
-                                                    in tetron-browser, else w3m)
+                                                    in w3m)
        tetron-wm-startpage build                    create the page if missing (from bookmarks.txt once), print its path
        tetron-wm-startpage add TITLE URL [FOLDER]   add a bookmark at the top of FOLDER (default: Links)
        tetron-wm-startpage list                     print the bookmarks, one "Folder | Title | URL" per line
@@ -153,9 +153,9 @@ def main():
         lb = shutil.which("tetron-ladybird")
         if lb:
             os.execv(lb, [lb])  # no URL: its own start page, its bookmarks
-        browser = shutil.which("tetron-browser") or shutil.which("w3m")
+        browser = shutil.which("w3m")
         if not browser:
-            sys.exit("%s is ready; install tetron-ladybird, tetron-browser or w3m to view it" % PAGE)
+            sys.exit("%s is ready; install tetron-ladybird or w3m to view it" % PAGE)
         os.execv(browser, [browser, "file://" + PAGE])
 
 

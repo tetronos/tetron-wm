@@ -85,9 +85,9 @@ mod tests {
     /// its recipe fetches the script from tetronos/tetron-aimode.
     #[test]
     fn own_helpers_use_prefixed_names_backed_by_scripts() {
-        let app = catalog().iter().find(|a| a.name == "Start Page").expect("Start Page in the catalog");
+        let app = catalog().iter().find(|a| a.name == "Web Browser").expect("Web Browser in the catalog");
         assert_eq!(app.bin, "tetron-wm-startpage");
-        let r = recipe("Start Page").expect("Start Page recipe");
+        let r = recipe("Web Browser").expect("Web Browser recipe");
         assert!(r.install.contains("/scripts/tetron-wm-startpage "), "{}", r.install);
         assert!(r.install.contains("~/.local/bin/tetron-wm-startpage"), "{}", r.install);
         assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts").join("tetron-wm-startpage").is_file());
