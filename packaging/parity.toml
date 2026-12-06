@@ -112,4 +112,3 @@ what = "full screen video helper on tty9"
 deb = "tetron-wm-desktop ships tetron-wm-fullscreen@.service, not enabled"
 iso = "not enabled (vtium plays video at full resolution); an existing instance is left"
 inapp = "Settings > Windows > Full screen helper service"
-iso_units = ["tetron-wm-fullscreen@.service"]
