@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.39] — 2026-12-05
+
 ### Changed
 - The console moves to tty3, the same layout as TetronOS v0.15.15. Ctrl+Alt+F3 is the tetron console: vtium (or kmscon), a login prompt, then tetron-wm. Ctrl+Alt+F4 and F5 give more users their own login and tetron-wm at the same time (vtium). Ctrl+Alt+F1 stays a plain login, the rescue console when tetron-wm or the console will not start. tty3 collides with no display manager: lightdm uses tty7, gdm and sddm put their login on tty1 and gdm's first session on tty2. At boot the screen shows tty3 unless a desktop login is enabled; then that shows, and tty3 is one key away. This replaces the 0.15.37 rule that moved the console to tty2 next to any display manager.
 - **Moving an existing install**: run the suite installer again (`curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash`). A console that an earlier version set up on tty1 or tty2 moves to tty3, with its console program, autologin and autostart, and the script says so. The old console is disabled, not stopped: your running session goes on until the next boot. `--vt N` keeps a console where it is.
