@@ -21,7 +21,7 @@ tetronos apt repo), the CPU monitor the tray opens
 (htop), battery status (upower), the console mouse (gpm), clipboard sync
 (xclip, wl-clipboard), sound (alsa-utils), remote systems and their files
 (openssh-client, sshpass, sshfs), archives (7zip, unzip), encryption
-(gnupg), Start Page and AI Mode (python3), updates and theme downloads
+(gnupg), Web Browser and AI Mode (python3), updates and theme downloads
 (curl), console fonts for screenshots (console-setup-linux), a file manager
 (mc), an editor (vim) and fonts-dejavu-core.
 

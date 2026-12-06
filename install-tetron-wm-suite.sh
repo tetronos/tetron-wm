@@ -689,7 +689,7 @@ cast_tools_missing() {
 }
 
 # Small apps that are single stdlib Python 3 files, fetched into ~/.local/bin; the launcher
-# lists them once on PATH: Start Page (bookmarks start page, opened in carbonyl or w3m) from
+# lists them once on PATH: Web Browser (bookmarks start page, opened in tetron-ladybird or w3m) from
 # this repository's scripts/, AI Mode (Gemini Q&A) from its own repository, tetronos/tetron-aimode.
 OWN_APPS="tetron-wm-startpage tetron-aimode"
 own_app_url() {

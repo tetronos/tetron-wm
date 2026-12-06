@@ -6,6 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.40] — 2026-12-06
+
+### Changed
+- The launcher entry Web > Start Page is now **Web Browser**: it opens the best browser installed, tetron-ladybird else w3m. tetron-browser (deprecated, old Chromium) is no longer in its order. Catalog from tetron-appstore v0.15.4.
+
 ## [0.15.39] — 2026-12-05
 
 ### Changed
