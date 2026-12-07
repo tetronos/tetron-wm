@@ -550,6 +550,37 @@ fn tap_then_tap_and_hold_drags_the_window() {
 }
 
 #[test]
+fn tap_and_hold_drags_a_titlebar_lying_over_another_window() {
+    // The lower window's content (or title text) under the pointer must not
+    // take the second press from the titlebar on top of it.
+    for (dx, dy) in [(12, 3), (2, 0)] {
+        let mut core = SessionCore::new(120, 40, Config::default());
+        let launch = || ClientMsg::Launch { name: "a".into(), command: "sh".into(), args: vec!["-c".into(), "sleep 5".into()], cwd_prompt: false };
+        core.apply(launch());
+        let below = core.focused_window_rect_for_test().unwrap();
+        core.apply(launch());
+        let top = core.focused_window_rect_for_test().unwrap();
+        // Drag the top window so its titlebar lies over the lower window.
+        let grab = Point::new(top.x + 12, top.y);
+        let to = Point::new(below.x + 12, below.y + dy);
+        core.apply(ClientMsg::MouseDown(grab));
+        core.apply(ClientMsg::MouseDrag(to));
+        core.apply(ClientMsg::MouseUp(to));
+        let before = core.focused_window_rect_for_test().unwrap();
+        let p = Point::new(below.x + dx, before.y);
+        assert!(before.contains(p) && below.contains(p), "dx {dx}: overlap {before:?} {below:?}");
+        core.apply(ClientMsg::MouseDown(p));
+        core.apply(ClientMsg::MouseUp(p));
+        core.apply(ClientMsg::MouseDouble(p));
+        core.apply(ClientMsg::MouseDrag(Point::new(p.x + 5, p.y + 5)));
+        core.apply(ClientMsg::MouseUp(Point::new(p.x + 5, p.y + 5)));
+        let after = core.focused_window_rect_for_test().unwrap();
+        assert_eq!((after.x, after.y), (before.x + 5, before.y + 5), "dx {dx}: moved by the drag");
+        core.shutdown();
+    }
+}
+
+#[test]
 fn spurious_teleport_drag_does_not_fling_window() {
     // Repro of the real bug: while dragging, a single stray mouse report jumped
     // >half the screen (a click at the top yielded a drag to the bottom),
