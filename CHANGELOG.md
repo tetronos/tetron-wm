@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- A titlebar lying over another window now takes the click: click then click-drag moves the window, and a double-click renames the window on top, not one hidden beneath. A focused mouse app no longer takes clicks meant for a window covering it.
+
 ## [0.15.40] — 2026-12-06
 
 ### Changed

@@ -1351,40 +1351,30 @@ impl SessionCore {
         !self.wm.z_ordered().iter().any(|w| !w.minimized && w.rect.contains(p))
     }
 
-    /// Return the id of the topmost non-minimized window whose **titlebar row**
-    /// contains `p`, provided `p` is NOT on a control button (min/max/close).
-    /// Used by the double-click handler to start a rename.
-    /// The topmost window whose **title text** is at `p`. Rename triggers only on
-    /// the title text (not the whole titlebar), so a double-click on empty
-    /// titlebar space doesn't accidentally start a rename. The text is drawn at
-    /// column 2 of the titlebar, truncated to the same limit `render_window` uses.
-    fn topmost_window_title_text_at(&self, p: Point) -> Option<WindowId> {
-        self.wm
-            .z_ordered()
-            .iter()
-            .filter(|w| {
-                if w.minimized || w.rect.y != p.y {
-                    return false;
-                }
-                let r = w.rect;
-                let title_limit = if r.w >= 9 { (r.w - 10).max(0) } else { (r.w - 4).max(0) } as usize;
-                let len = w.title.chars().count().min(title_limit) as i32;
-                let start = r.x + 2;
-                p.x >= start && p.x < start + len
-            })
-            .map(|w| w.id)
-            .next_back()
+    /// The window the pointer is really on: the topmost non-minimized one by
+    /// its full frame, so a window hides everything beneath it.
+    fn top_window_at(&self, p: Point) -> Option<&crate::window::Window> {
+        self.wm.z_ordered().into_iter().rev().find(|w| !w.minimized && w.rect.contains(p))
     }
 
-    /// The topmost non-minimized window whose **content area** contains `p`, with
-    /// that content rect. `z_ordered` is bottom-to-top, so the last match is on top.
+    /// The window under `p`, when `p` is on its **title text**. Rename triggers
+    /// only there (not the whole titlebar), so a double-click on empty titlebar
+    /// space doesn't accidentally start a rename. The text is drawn at column 2
+    /// of the titlebar, truncated to the same limit `render_window` uses.
+    fn topmost_window_title_text_at(&self, p: Point) -> Option<WindowId> {
+        let w = self.top_window_at(p)?;
+        let r = w.rect;
+        let title_limit = if r.w >= 9 { (r.w - 10).max(0) } else { (r.w - 4).max(0) } as usize;
+        let len = w.title.chars().count().min(title_limit) as i32;
+        let start = r.x + 2;
+        (p.y == r.y && p.x >= start && p.x < start + len).then_some(w.id)
+    }
+
+    /// The window under `p` and its content rect, when `p` is in that content.
+    /// None on its titlebar or border, even over another window's content.
     fn topmost_window_content_at(&self, p: Point) -> Option<(WindowId, Rect)> {
-        self.wm
-            .z_ordered()
-            .iter()
-            .filter(|w| !w.minimized && w.content_rect().contains(p))
-            .map(|w| (w.id, w.content_rect()))
-            .next_back()
+        let w = self.top_window_at(p)?;
+        w.content_rect().contains(p).then(|| (w.id, w.content_rect()))
     }
 
     /// The App window whose **content** a point lands in, respecting occlusion:
@@ -1395,14 +1385,7 @@ impl SessionCore {
     /// NOT leak a click through to a lower window. Used for text selection and
     /// middle-click paste, which must never click through a titlebar.
     fn topmost_app_content_at(&self, p: Point) -> Option<(WindowId, AppId, Rect)> {
-        // z_ordered() is bottom-to-top; the last (topmost) window whose full
-        // frame contains the point is the one the user is actually clicking.
-        let top = self
-            .wm
-            .z_ordered()
-            .into_iter()
-            .rev()
-            .find(|w| !w.minimized && w.rect.contains(p))?;
+        let top = self.top_window_at(p)?;
         if !top.content_rect().contains(p) {
             return None; // the point is on this window's chrome, not content
         }
@@ -7253,7 +7236,14 @@ or a remote-side error — its authorized_keys was left untouched)",
         } else {
             let w = self.wm.get(fid)?;
             if w.minimized { return None; }
-            Some(w.content_rect())
+            // The client routes by this rect alone, so a window above that
+            // overlaps it (focus without raise) would lose its clicks.
+            let area = w.content_rect();
+            let covered = self.wm.z_ordered().iter().any(|o| {
+                let r = o.rect;
+                !o.minimized && o.z > w.z && r.x < area.x + area.w && area.x < r.x + r.w && r.y < area.y + area.h && area.y < r.y + r.h
+            });
+            (!covered).then_some(area)
         }
     }
 
