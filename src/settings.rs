@@ -3052,9 +3052,20 @@ mod tests {
         s.move_down();
         s.toggle();
         assert!(screen(&s).contains("[ Cancel ]"), "a size opens its confirmation");
+        // An apt host asks for the download size first; take that request.
+        let _ = s.take_action();
         s.right();
-        s.toggle();
-        let a = s.take_action();
+        // How long the list is depends on what this host has installed: until
+        // its end has been drawn, Enter on Install pages down instead.
+        let mut a = None;
+        for _ in 0..100 {
+            let _ = screen(&s);
+            s.toggle();
+            a = s.take_action();
+            if a.is_some() {
+                break;
+            }
+        }
         assert!(matches!(a, Some(SettingsAction::InstallApps(crate::packaging::Size::Recommended, true))), "{a:?}");
         assert!(!s.is_editing(), "installing closes the dialog");
         s.toggle();
