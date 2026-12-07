@@ -107,6 +107,15 @@ pub fn log_warn(msg: &str) {
 /// that repeat on every refresh (wallpaper loads, desktop reloads, systems
 /// loads): the log keeps the change, not the repeats.
 pub fn log_changed(kind: &'static str, value: &str, msg: &str) {
+    log_changed_at(logfile::Level::Info, kind, value, msg);
+}
+
+/// [`log_changed`] for a warning: `warn` on change, `debug` for the repeats.
+pub fn log_warn_changed(kind: &'static str, value: &str, msg: &str) {
+    log_changed_at(logfile::Level::Warn, kind, value, msg);
+}
+
+fn log_changed_at(level: logfile::Level, kind: &'static str, value: &str, msg: &str) {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static LAST: Mutex<Option<HashMap<&'static str, String>>> = Mutex::new(None);
@@ -120,7 +129,7 @@ pub fn log_changed(kind: &'static str, value: &str, msg: &str) {
             true
         }
     };
-    logfile::write(if changed { logfile::Level::Info } else { logfile::Level::Debug }, msg);
+    logfile::write(if changed { level } else { logfile::Level::Debug }, msg);
 }
 
 /// Log a failure (level `error`).

@@ -6775,7 +6775,9 @@ or a remote-side error — its authorized_keys was left untouched)",
                 Some(buf)
             }
             None => {
-                crate::log_warn(&format!("wallpaper: chafa failed/missing for {} — solid fallback (install chafa)", path.display()));
+                // Rebuilt on every resize and reload: warn once per picture. The
+                // kind is shared with the "loaded" line, so a later change logs.
+                crate::log_warn_changed("wallpaper", &format!("failed {}", path.display()), &format!("wallpaper: chafa failed/missing for {} — solid fallback (install chafa)", path.display()));
                 None
             }
         }

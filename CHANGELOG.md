@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- Without `chafa` installed, the wallpaper warning is logged once, not on every resize.
+
+### Changed
+- `tetron-proto` follows tetron v0.15.12.
+
 ## [0.15.41] — 2026-12-07
 
 ### Fixed
