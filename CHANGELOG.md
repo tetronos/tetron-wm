@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.42] — 2026-12-07
+
 ### Fixed
 - Without `chafa` installed, the wallpaper warning is logged once, not on every resize.
 
