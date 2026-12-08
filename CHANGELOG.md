@@ -6,6 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.43] — 2026-12-07
+
+### Fixed
+- Opening the launcher from the menubar button rescans installed apps, as the keyboard does, so an app installed during the session shows up.
+
 ## [0.15.42] — 2026-12-07
 
 ### Fixed

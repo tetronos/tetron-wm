@@ -7746,6 +7746,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn menubar_launcher_button_rescans_apps() {
+        let mut core = SessionCore::new(120, 30, Config { apps: vec![], desktop_enabled: false, ..Config::default() });
+        // An app that appears after the launcher list was built. `sh` is on
+        // every host, so only the rescan decides whether it is listed.
+        core.cfg.apps.push(crate::config::AppEntry { name: "Late App".into(), ..entry_for("sh") });
+        core.apply(ClientMsg::MouseDown(Point::new(0, 0)));
+        assert!(core.launcher_open(), "the brand button opens the launcher");
+        assert!(core.launcher.filtered().iter().any(|a| a.name == "Late App"), "listed after a mouse open");
+        core.shutdown();
+    }
+
     /// An hour of ordinary use (a refresh a second: menus, focus, resizes,
     /// desktop and wallpaper reloads) logs a handful of lines at `info`, not
     /// one per message. The level is the default `info` for every test thread.
