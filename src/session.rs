@@ -1481,25 +1481,22 @@ impl SessionCore {
                     self.theme_job = Some(crate::themefetch::spawn());
                 }
             }
-            Some(crate::settings::SettingsAction::InstallApps(size, scripts)) => {
-                // Settings > App Collections (WMINST-007, WMINST-011): the suite
-                // installer for that size in a window, so sudo asks where the
-                // user can answer.
-                crate::dbg_log(&format!("apps: install the {} collection with the suite installer (script apps: {scripts})", size.name()));
-                let raw = "https://raw.githubusercontent.com/tetronos/tetron-wm";
-                // The list Settings counted from, so the script installs the same one.
-                let list = crate::packaging::write_apps_list();
-                let cmd = crate::packaging::apps_install_command(raw, size, list.as_deref(), scripts);
-                // "install:" titles rescan $PATH when the window closes (reap_dead).
-                self.launch(format!("install: {} apps", size.name()), "sh".into(), vec!["-lc".into(), cmd]);
-            }
-            Some(crate::settings::SettingsAction::RemoveApps(size)) => {
-                let pkgs = crate::packaging::remove_debs_here(size);
-                if !pkgs.is_empty() {
-                    crate::dbg_log(&format!("apps: remove set {} ({})", size.name(), pkgs.join(" ")));
-                    let cmd = crate::packaging::apps_remove_command(&pkgs);
-                    self.launch(format!("install: remove {} set", size.name()), "sh".into(), vec!["-lc".into(), cmd]);
+            Some(crate::settings::SettingsAction::ApplyCollections { install, remove, scripts }) => {
+                // Settings > App Collections (WMINST-011): tetron-appstore installs and
+                // removes in a window, so sudo asks where the user can answer.
+                match crate::collections::appstore_bin() {
+                    Some(bin) => {
+                        crate::dbg_log(&format!("apps: collections install [{}] remove [{}] (script apps: {scripts})", install.join(" "), remove.join(" ")));
+                        let cmd = crate::collections::apply_command(&bin, &install, &remove, scripts);
+                        // "install:" titles rescan $PATH when the window closes (reap_dead).
+                        self.launch("install: app collections".into(), "sh".into(), vec!["-lc".into(), cmd]);
+                    }
+                    None => crate::log_warn("apps: tetron-appstore is gone; the collections were not changed"),
                 }
+            }
+            Some(crate::settings::SettingsAction::InstallAppstore) => {
+                crate::dbg_log("apps: no tetron-appstore with the collection command; opening a window that installs it");
+                self.launch("install: tetron-appstore".into(), "sh".into(), vec!["-lc".into(), STORE_INSTALL.into()]);
             }
             Some(crate::settings::SettingsAction::AppsDownloadSize) => {
                 let pkgs = self.focused_settings_mut().map(|s| s.apps_download_pkgs()).unwrap_or_default();

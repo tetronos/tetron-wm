@@ -26,6 +26,7 @@ pub mod dictation;
 pub mod catalog;
 pub mod settings;
 pub mod appsdlg;
+pub mod collections;
 pub mod listpicker;
 pub mod mcp;
 pub mod activity;

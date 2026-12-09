@@ -52,31 +52,26 @@ The Store is the program in `store_app` (default `tetron-appstore`, https://gith
 
 ## 3. Settings > App Collections
 
-Source: `src/appsdlg.rs`, `src/packaging.rs`, `src/settings.rs`. The dialog only decides; the work runs in a terminal window.
+Source: `src/appsdlg.rs`, `src/collections.rs`, `src/settings.rs`. tetron-appstore owns the collections: Settings asks `tetron-appstore collection list --json` what is chosen and missing, and runs `tetron-appstore collection install` and `remove` in a terminal window. The Store and the command line use the same command, so all three give one answer.
 
 ### What it shows
 
-- `Installed: <collection>`: the collection packages dpkg has (largest wins), else the `size` recorded in `~/.config/tetron-wm/suite-state` by the last suite installer run, else minimal.
-- One row per collection, `Essentials` and `Recommended`, plus `Extras` once the list has extras apps. Each row says `all installed`, `N to add`, or `needs curl`.
+- `Chosen: <collections>, N missing`: the collections tetron-appstore records as chosen (`~/.local/state/tetron-appstore/collections.json`; on its first run it imports the collection debs dpkg has and the `size` in `~/.config/tetron-wm/suite-state`), and how many of their apps are missing here.
+- One box per collection of the catalog (desktop, essentials, recommended, extras), ticked when chosen. Each row says `all installed`, `N missing`, `N to add` (ticked, not chosen yet), `remove` (chosen, unticked) or `N apps`.
+- Ticking a collection also ticks the collections it advises (recommended advises essentials and desktop); they can be unticked again. The help line names the advised collections left unticked.
 - `[x] also the apps with their own installers`: ticked by default; unticked passes `--no-scripts`.
-- `Remove set: <collection>`, only on Debian and Ubuntu when `tetron-wm-essentials` is installed.
+- `[ Apply ]`.
+- Without a tetron-appstore that has the `collection` command, the row reads `needs tetron-appstore` and Enter opens a window that installs it.
 
-**How "N to add" is counted:** from the suite list of the catalog in use (section 2), for the chosen collection and the smaller ones, with the presence checks of section 5. `gui` rows count only with a desktop session, `gpm` only with a mouse device (`/dev/input/mice`), `services` never, the helper scripts only when tetron-wm is not the apt package. A package row counts on Linux when any of its apt, dnf or pacman names is filled in (the first filled one is shown), whether or not this machine's package manager has it; `release` rows are not counted separately (their app is a normal row too).
+**How "missing" is counted:** by tetron-appstore's presence checks (section 5) over the collection's suite list rows: `gui` rows only with a desktop session, `gpm` only with a mouse device, `services` never, the helper scripts only when tetron-wm is not the apt package, `release` rows once.
 
-### Install
+### Apply
 
-Enter on a collection opens a confirmation with focus on Cancel. It lists the apps to add (those with their own installer marked "(its own installer)"), and on apt hosts the download size and disk growth from apt (computed in the background). In a live session it also shows the RAM-backed free space and warns when the collection does not fit. It says: "Needs the network and your sudo password. Apps already here are kept." and how to undo.
+Apply opens a confirmation with focus on Cancel. It lists the apps to install (each once; "(its own installer)" and "(release download)" marked) and, for each chosen collection that was unticked, what `tetron-appstore collection plan NAME --remove --json` says removing it takes: only the apps tetron-appstore installed for it that no other chosen collection lists, and its collection deb. On apt hosts it shows the download size and disk growth from apt (computed in the background); in a live session the RAM-backed free space, with a warning when the change does not fit. OK stays off until the end of the list has been on screen.
 
-Install opens a terminal window that:
+OK opens a terminal window that runs `tetron-appstore collection install NAME... --yes` (plus `--no-scripts`) for the ticked collections that are new or have missing apps, then `tetron-appstore collection remove NAME... --yes` for the unticked ones, writes each exit status to the tetron-wm log and waits for Enter.
 
-1. writes the suite list in use to `~/.local/share/tetron-wm/suite-apps.txt`, so the installer installs exactly what was counted;
-2. downloads `install-tetron-wm-suite.sh` **from this tetron-wm's own release tag** (for 0.15.6, `v0.15.6`), and from `main` only when that tag does not exist (a local build). A fix to the suite installer on main therefore reaches Settings only with the next tetron-wm release;
-3. runs it with `--size <collection> --no-wm --no-config --no-themes --no-convert --no-kmscon --no-console --no-autologin --no-autostart --no-fullscreen --apps-list <file>`, plus `--no-scripts` when the box is unticked. So it only installs apps (section 4, steps 4 to 7);
-4. writes the exit status to the tetron-wm log and waits for Enter.
-
-### Remove set
-
-Only on Debian and Ubuntu with the collection packages. It removes the collection package of the installed collection and the larger ones (`tetron-wm-desktop`, the tools tetron-wm itself uses, is never removed), then runs `apt-get autoremove`, which lists the apps no other package needs and asks before removing them. Apps installed by their own installer (uv tools, files in `~/.local/bin`) stay; the confirmation names them and how to remove one by hand.
+**Remove** never touches an app tetron-appstore did not install, nor a package another installed package needs: apt is asked first (`apt-get -s remove`) and such a package stays.
 
 ## 4. The suite installer (`install-tetron-wm-suite.sh`)
 

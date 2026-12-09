@@ -112,13 +112,13 @@ pub enum SettingsAction {
     ReloadConfig,
     /// Appearance > Get more themes: download missing theme files on a worker.
     GetThemes,
-    /// App Collections: install the apps of this size with the suite script in
-    /// a terminal window (WMINST-007, WMINST-011); `bool`: with the apps no
-    /// distribution packages.
-    InstallApps(crate::packaging::Size, bool),
-    /// App Collections > Remove set: remove the size debs of this size and
-    /// larger with apt in a terminal window (WMINST-011).
-    RemoveApps(crate::packaging::Size),
+    /// App Collections: install these collections, then remove those, with
+    /// tetron-appstore in a terminal window (WMINST-011); `scripts`: with the
+    /// apps with their own installers.
+    ApplyCollections { install: Vec<String>, remove: Vec<String>, scripts: bool },
+    /// App Collections without a tetron-appstore that has the `collection`
+    /// command: install it in a terminal window (WMINST-007).
+    InstallAppstore,
     /// App Collections: compute the confirmation's download size off the loop
     /// (the packages come from [`Settings::apps_download_pkgs`]).
     AppsDownloadSize,
@@ -248,19 +248,24 @@ pub struct Settings {
     /// About: how tetron-wm was installed and the size (WMINST-005), read on
     /// open and on entering About, never per frame.
     install_info: String,
-    /// App Collections: the installed size and the chosen target, read on
-    /// open and on entering App Collections.
-    apps_size: crate::packaging::Size,
-    /// Apps of the installed size this machine lacks (WMINST-007).
-    apps_missing: Vec<String>,
-    have_curl: bool,
+    /// App Collections: the chosen collections, read on open and on entering
+    /// App Collections (WMINST-007).
+    apps_chosen: Vec<String>,
+    /// How many apps of the chosen collections this machine lacks.
+    apps_missing: usize,
+    /// tetron-appstore answered (it has the `collection` command).
+    apps_cli: bool,
+    /// How the collections are read: tetron-appstore here; a fixed list in tests.
+    apps_lister: fn() -> Option<Vec<crate::collections::Coll>>,
+    /// What removing collections takes: tetron-appstore here; fixed in tests.
+    apps_remove_planner: fn(&[String]) -> Option<crate::collections::RemovePlan>,
     /// The Apps dialog, while open (WMINST-011).
     apps_dlg: Option<crate::appsdlg::AppsDlg>,
     /// The pick list, while open, and what it sets.
     picker: Option<(PickFor, crate::listpicker::ListPicker)>,
 }
 
-/// "apt package, collection essentials" for Settings > About.
+/// "apt package, collections desktop, essentials" for Settings > About.
 /// The tetronos-ssh-temp helper is installed: on PATH, wherever the system
 /// puts it (WMNIX-004).
 pub fn remote_available() -> bool {
@@ -273,7 +278,7 @@ pub fn remote_on() -> bool {
 }
 
 fn install_info() -> String {
-    format!("{}, collection {}", crate::packaging::install_method(), crate::packaging::installed_size().name())
+    format!("{}, collections {}", crate::packaging::install_method(), crate::collections::names_text(&crate::collections::chosen_here()))
 }
 
 /// Whether the config file is on disk.
@@ -291,7 +296,10 @@ impl Settings {
             sound: None, outputs: Vec::new(), in_sidebar: false, wallpaper_note: None,
             waiter: crate::fullscreen::service_state(), apphost_svc: crate::service::app_service(), brightness: crate::brightness::read_pct(), cfg_exists: config_file_exists(), reset_armed: false,
             themes_status: String::new(), themes_busy: false, install_info: install_info(),
-            apps_size: crate::packaging::installed_size(), apps_missing: Vec::new(), apps_dlg: None, picker: None, have_curl: crate::catalog::is_installed("curl"),
+            apps_chosen: crate::collections::chosen_here(), apps_missing: 0, apps_cli: true, apps_dlg: None, picker: None,
+            // Tests never run the host's tetron-appstore: they set a fixed list.
+            apps_lister: if cfg!(test) { || None } else { crate::collections::list },
+            apps_remove_planner: crate::collections::remove_plan,
         }.with_wallpaper_note()
     }
 
@@ -419,12 +427,30 @@ impl Settings {
         self.themes_busy = !done;
     }
 
-    /// Re-read the installed size and curl (after an install window closed).
+    /// Re-read the chosen collections and what they lack (after an install
+    /// window closed, or on entering App Collections): asks tetron-appstore.
     pub fn refresh_apps(&mut self) {
-        self.apps_size = crate::packaging::installed_size();
-        self.apps_missing = crate::packaging::missing_apps(self.apps_size);
-        self.have_curl = crate::catalog::is_installed("curl");
+        if crate::paths::running_from_nix() {
+            return;
+        }
+        crate::catalog::refresh_installed();
+        self.set_collections((self.apps_lister)().as_deref());
         self.install_info = install_info();
+    }
+
+    /// Take tetron-appstore's answer (None: no such command here).
+    fn set_collections(&mut self, colls: Option<&[crate::collections::Coll]>) {
+        self.apps_cli = colls.is_some();
+        match colls {
+            Some(c) => {
+                self.apps_chosen = c.iter().filter(|c| c.chosen).map(|c| c.name.clone()).collect();
+                self.apps_missing = c.iter().filter(|c| c.chosen).flat_map(|c| &c.missing).map(|a| &a.id).collect::<std::collections::BTreeSet<_>>().len();
+            }
+            None => {
+                self.apps_chosen = crate::collections::chosen_here();
+                self.apps_missing = 0;
+            }
+        }
     }
 
     /// Re-check whether the config file exists (after Create / Reset).
@@ -456,33 +482,25 @@ impl Settings {
         self.edit.is_some() || self.text.is_some() || self.apps_dlg.is_some() || self.picker.is_some()
     }
 
-    /// Open the Apps dialog: reads the missing apps (font checks run fc-list)
-    /// and the size debs Remove set would remove.
-    /// PATH is scanned again first, so apps installed outside tetron-wm since
-    /// Settings opened count (the row's count follows).
+    /// Open the Apps dialog with tetron-appstore's answer (its presence
+    /// checks run fc-list); PATH is scanned again first, so apps installed
+    /// outside tetron-wm since Settings opened count (the row's count
+    /// follows). Without a tetron-appstore that answers, a window installs it.
     fn open_apps_dlg(&mut self) {
-        use crate::packaging::{self as pk, Size};
-        // Nix owns the apps on a Nix install: no apt, no suite script (WMNIX-004).
+        // Nix owns the apps on a Nix install (WMNIX-004).
         if crate::paths::running_from_nix() {
             return;
         }
         crate::catalog::refresh_installed();
-        let size = pk::installed_size();
-        let missing = pk::missing_rows_here(Size::Extras);
-        self.apps_size = size;
-        self.apps_missing = missing.iter().filter(|m| m.size <= size).map(|m| m.name.clone()).collect();
-        self.apps_dlg = Some(crate::appsdlg::AppsDlg::new(
-            size,
-            self.have_curl,
-            std::path::Path::new("/usr/bin/apt-get").exists(),
-            missing,
-            pk::list_has_size(crate::catalog::suite_apps(), Size::Extras),
-            pk::remove_debs_here(size),
-            pk::kept_scripts_here(size),
-        ));
-        if let Some(d) = self.apps_dlg.as_mut() {
-            d.set_live_free(pk::live_free_bytes());
-        }
+        let colls = (self.apps_lister)();
+        self.set_collections(colls.as_deref());
+        let Some(colls) = colls else {
+            self.action = Some(SettingsAction::InstallAppstore);
+            return;
+        };
+        let mut d = crate::appsdlg::AppsDlg::new(colls, std::path::Path::new("/usr/bin/apt-get").exists());
+        d.set_live_free(crate::packaging::live_free_bytes());
+        self.apps_dlg = Some(d);
     }
 
     fn apps_outcome(&mut self, o: crate::appsdlg::Outcome) {
@@ -490,13 +508,17 @@ impl Settings {
         match o {
             Outcome::None => {}
             Outcome::Close => self.apps_dlg = None,
-            Outcome::Install(s, scripts) => {
-                self.apps_dlg = None;
-                self.action = Some(SettingsAction::InstallApps(s, scripts));
+            Outcome::Plan => {
+                let planner = self.apps_remove_planner;
+                if let Some(d) = self.apps_dlg.as_mut() {
+                    let plan = planner(&d.to_remove());
+                    let next = d.confirm_with(plan);
+                    self.apps_outcome(next);
+                }
             }
-            Outcome::Remove(s) => {
+            Outcome::Apply { install, remove, scripts } => {
                 self.apps_dlg = None;
-                self.action = Some(SettingsAction::RemoveApps(s));
+                self.action = Some(SettingsAction::ApplyCollections { install, remove, scripts });
             }
             Outcome::Download => self.action = Some(SettingsAction::AppsDownloadSize),
         }
@@ -1713,14 +1735,18 @@ impl Settings {
         buf
     }
 
-    /// App Collections value: the installed size and the chosen action.
+    /// App Collections value: the chosen collections and what they lack.
     fn apps_value(&self) -> String {
         if crate::paths::running_from_nix() {
             return "managed by Nix".into();
         }
-        let have = match self.apps_missing.len() {
-            0 => self.apps_size.name().to_string(),
-            n => format!("{}, {n} missing", self.apps_size.name()),
+        if !self.apps_cli {
+            return "needs tetron-appstore: Enter installs it".into();
+        }
+        let names = crate::collections::names_text(&self.apps_chosen);
+        let have = match self.apps_missing {
+            0 => names,
+            n => format!("{names}, {n} missing"),
         };
         format!("{have}: Enter for the choices")
     }
@@ -1758,8 +1784,8 @@ impl Settings {
             buf.write_str(cx, 5, "tetron-wm is installed by Nix: add apps to the system", pal_dim(), pal_bg());
             buf.write_str(cx, 6, "configuration or a Nix profile, not with apt.", pal_dim(), pal_bg());
         } else {
-            buf.write_str(cx, 5, "Install Essentials, Recommended or Extras, or remove a set;", pal_dim(), pal_bg());
-            buf.write_str(cx, 6, "each choice is confirmed first. sudo asks in a window.", pal_dim(), pal_bg());
+            buf.write_str(cx, 5, "Tick the collections to have, untick one to remove it;", pal_dim(), pal_bg());
+            buf.write_str(cx, 6, "Apply is confirmed first. tetron-appstore runs it in a window.", pal_dim(), pal_bg());
         }
         if let Some(v) = crate::catalog::version() {
             buf.write_str(cx, 8, &format!("Catalog {v}"), pal_dim(), pal_bg());
@@ -2103,6 +2129,7 @@ mod tests {
         assert_eq!(s.section, WINDOWS, "and the click switched the section");
 
         let mut s = Settings::new(Config::default());
+        s.apps_lister = fake_collections;
         s.enter_section(APP_COLLECTIONS);
         s.open_apps_dlg();
         assert!(s.apps_dlg.is_some());
@@ -2166,6 +2193,7 @@ mod tests {
     #[test]
     fn wheel_and_page_keys_reach_the_apps_dialog() {
         let mut s = Settings::new(Config::default());
+        s.apps_lister = fake_collections;
         s.enter_section(APP_COLLECTIONS);
         s.open_apps_dlg();
         assert!(s.wheel_at(Point::new(SIDEBAR_W + 4, 8), -1), "the wheel is used by the dialog");
@@ -3076,30 +3104,48 @@ mod tests {
         s.enter_section(SECTIONS.len() - 1);
         let text = screen(&s);
         assert!(text.contains("Installed"), "{text}");
-        assert!(text.contains(", collection "), "{text}");
+        assert!(text.contains(", collections "), "{text}");
+    }
+
+    /// desktop and essentials chosen (essentials lacks tmux), recommended not.
+    fn fake_collections() -> Option<Vec<crate::collections::Coll>> {
+        use crate::collections::{App, Coll};
+        let c = |name: &str, advises: &[&str], chosen: bool, missing: &[&str]| Coll {
+            name: name.into(),
+            description: format!("The {name} apps."),
+            advises: advises.iter().map(|s| s.to_string()).collect(),
+            chosen,
+            apps: 5,
+            missing: missing.iter().map(|m| App { id: m.to_string(), kind: "package".into(), package: m.to_string() }).collect(),
+        };
+        Some(vec![c("desktop", &[], true, &[]), c("essentials", &["desktop"], true, &["tmux"]), c("recommended", &["essentials", "desktop"], false, &["lazygit", "tmux"])])
     }
 
     #[test]
     fn collections_row_opens_the_dialog_and_esc_closes_it() {
         let mut s = Settings::new(Config::default());
+        s.apps_lister = fake_collections;
+        s.apps_remove_planner = |_| Some(crate::collections::RemovePlan::default());
         s.enter_section(APP_COLLECTIONS);
-        s.have_curl = true;
         s.sel = 0;
-        assert!(screen(&s).contains("Enter for the choices"));
+        assert!(screen(&s).contains("desktop, essentials, 1 missing: Enter for the cho"), "{}", screen(&s));
         s.toggle();
         assert!(s.is_editing(), "the dialog takes the keys");
         let sc = screen(&s);
-        assert!(sc.contains("App Collections") && sc.contains("Essentials") && sc.contains("Recommended"), "{sc}");
+        assert!(sc.contains("App Collections") && sc.contains("[x] Essentials") && sc.contains("[ ] Recommended"), "{sc}");
         s.next_section();
         assert_eq!(s.section, APP_COLLECTIONS, "no section change while the dialog is open");
         s.move_down();
-        s.toggle();
-        assert!(screen(&s).contains("[ Cancel ]"), "a size opens its confirmation");
+        s.move_down();
+        s.toggle(); // tick Recommended
+        for _ in 0..2 {
+            s.move_down();
+        }
+        s.toggle(); // Apply
+        assert!(screen(&s).contains("[ Cancel ]"), "Apply opens its confirmation");
         // An apt host asks for the download size first; take that request.
         let _ = s.take_action();
         s.right();
-        // How long the list is depends on what this host has installed: until
-        // its end has been drawn, Enter on Install pages down instead.
         let mut a = None;
         for _ in 0..100 {
             let _ = screen(&s);
@@ -3109,13 +3155,25 @@ mod tests {
                 break;
             }
         }
-        assert!(matches!(a, Some(SettingsAction::InstallApps(crate::packaging::Size::Recommended, true))), "{a:?}");
-        assert!(!s.is_editing(), "installing closes the dialog");
-        s.toggle();
+        let want = SettingsAction::ApplyCollections { install: vec!["essentials".into(), "recommended".into()], remove: vec![], scripts: true };
+        assert_eq!(a, Some(want));
+        assert!(!s.is_editing(), "applying closes the dialog");
         s.toggle();
         s.cancel_edit();
-        assert!(s.is_editing(), "Esc leaves the confirmation for the choices");
-        s.cancel_edit();
+        assert!(!s.is_editing(), "Esc closes the dialog");
+    }
+
+    #[test]
+    fn without_the_collection_command_the_row_installs_tetron_appstore() {
+        let mut s = Settings::new(Config::default());
+        s.enter_section(APP_COLLECTIONS);
+        if crate::paths::running_from_nix() {
+            return;
+        }
+        assert!(s.apps_value().starts_with("needs tetron-appstore"), "{}", s.apps_value());
+        s.sel = 0;
+        s.toggle();
+        assert_eq!(s.take_action(), Some(SettingsAction::InstallAppstore));
         assert!(!s.is_editing());
     }
 
@@ -3208,14 +3266,13 @@ mod tests {
 
     #[test]
     fn collections_row_says_how_many_apps_are_missing() {
-        use crate::packaging::Size;
         let mut s = Settings::new(Config::default());
         s.enter_section(APP_COLLECTIONS);
-        s.apps_size = Size::Essentials;
-        s.have_curl = true;
-        s.apps_missing = vec!["fresh".into(), "uv".into()];
-        assert!(s.apps_value().starts_with("essentials, 2 missing"), "{}", s.apps_value());
-        s.apps_missing.clear();
-        assert!(s.apps_value().starts_with("essentials:"), "{}", s.apps_value());
+        s.set_collections(fake_collections().as_deref());
+        assert!(s.apps_value().starts_with("desktop, essentials, 1 missing"), "{}", s.apps_value());
+        s.apps_missing = 0;
+        assert!(s.apps_value().starts_with("desktop, essentials:"), "{}", s.apps_value());
+        s.apps_chosen.clear();
+        assert!(s.apps_value().starts_with("none:"), "{}", s.apps_value());
     }
 }

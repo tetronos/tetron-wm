@@ -1,0 +1,256 @@
+//! The app collections, as tetron-appstore answers them (WMINST-005,
+//! WMINST-007, WMINST-011): Settings asks `tetron-appstore collection ...
+//! --json` what is chosen and missing, and runs its install and remove in a
+//! terminal window, so Settings, the Store and the command line give one
+//! answer and share one installer.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// The program that owns the collections.
+pub const APPSTORE: &str = "tetron-appstore";
+
+/// A missing app of a collection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub id: String,
+    /// "package", "release" or "script" (its own installer).
+    pub kind: String,
+    /// The package to install with this host's manager ("" for none).
+    pub package: String,
+}
+
+impl App {
+    /// An app with its own installer: left out by `--no-scripts`.
+    pub fn is_script(&self) -> bool {
+        self.kind == "script"
+    }
+}
+
+/// A collection of the catalog, as `collection list --json` gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coll {
+    pub name: String,
+    pub description: String,
+    /// The collections it advises (ticked with it, may be unticked).
+    pub advises: Vec<String>,
+    pub chosen: bool,
+    /// How many of its apps apply on this host.
+    pub apps: usize,
+    pub missing: Vec<App>,
+}
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The collections in `collection list --json` output; None when it is not
+/// that document (an older tetron-appstore without the command).
+pub fn parse_list(json: &str) -> Option<Vec<Coll>> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let list = v.get("collections")?.as_array()?;
+    Some(
+        list.iter()
+            .map(|c| Coll {
+                name: c["name"].as_str().unwrap_or_default().to_string(),
+                description: c["description"].as_str().unwrap_or_default().trim().to_string(),
+                advises: strs(&c["advises"]),
+                chosen: c["chosen"].as_bool().unwrap_or(false),
+                apps: c["apps"].as_u64().unwrap_or(0) as usize,
+                missing: c["missing"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|m| {
+                                Some(App {
+                                    id: m["id"].as_str()?.to_string(),
+                                    kind: m["kind"].as_str().unwrap_or("package").to_string(),
+                                    package: m["package"].as_str().unwrap_or_default().to_string(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .filter(|c| !c.name.is_empty())
+            .collect(),
+    )
+}
+
+/// What removing collections would remove, from `collection plan NAME...
+/// --remove --json`: their debs and the apps tetron-appstore installed for
+/// them that no other chosen collection lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemovePlan {
+    pub debs: Vec<String>,
+    pub apps: Vec<String>,
+}
+
+pub fn parse_remove_plan(json: &str) -> Option<RemovePlan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    (v["action"] == "remove").then(|| RemovePlan {
+        debs: strs(&v["metapackages"]),
+        apps: v["apps"].as_array().map(|a| a.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect()).unwrap_or_default(),
+    })
+}
+
+/// tetron-appstore's path: on PATH, else in ~/.local/bin (where its
+/// install.sh puts it, which a login PATH may lack).
+pub fn appstore_bin() -> Option<PathBuf> {
+    crate::paths::which(APPSTORE).or_else(|| {
+        let p = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin").join(APPSTORE);
+        p.is_file().then_some(p)
+    })
+}
+
+fn run(args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(appstore_bin()?).arg("collection").args(args).arg("--json").stderr(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The collections here, or None without a tetron-appstore that has the
+/// `collection` command. Runs the presence checks (fc-list among them), so
+/// call it on entering the section or opening the dialog, not per frame.
+pub fn list() -> Option<Vec<Coll>> {
+    parse_list(&run(&["list"])?)
+}
+
+/// [`RemovePlan`] for `names` here (no apt call: cheap enough on Apply).
+pub fn remove_plan(names: &[String]) -> Option<RemovePlan> {
+    if names.is_empty() {
+        return Some(RemovePlan::default());
+    }
+    let mut a = vec!["plan"];
+    a.extend(names.iter().map(String::as_str));
+    a.push("--remove");
+    parse_remove_plan(&run(&a)?)
+}
+
+/// The chosen collections, without a shell-out (WMINST-005): the names in
+/// tetron-appstore's state file, else what it imports on its first run (the
+/// collection debs dpkg has and the suite installer's size).
+pub fn chosen_from(state: Option<&str>, suite_state: &str, has_deb: &dyn Fn(&str) -> bool) -> Vec<String> {
+    const ALL: [&str; 4] = ["desktop", "essentials", "recommended", "extras"];
+    if let Some(m) = state.and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("collections")?.as_object().cloned()) {
+        let mut names: Vec<String> = m.keys().cloned().collect();
+        // Catalog order first, then any other name.
+        names.sort_by_key(|n| (ALL.iter().position(|a| a == n).unwrap_or(ALL.len()), n.clone()));
+        return names;
+    }
+    let size = suite_state.lines().filter_map(|l| l.strip_prefix("size=")).next_back().unwrap_or("");
+    let upto = match size.trim() {
+        "essentials" | "desktop" => 2,
+        "recommended" => 3,
+        "extras" => 4,
+        _ => 0,
+    };
+    ALL.iter().enumerate().filter(|&(i, n)| i < upto || has_deb(&format!("tetron-wm-{n}"))).map(|(_, n)| n.to_string()).collect()
+}
+
+/// tetron-appstore's state file.
+fn state_path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_STATE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(dir.join("tetron-appstore/collections.json"))
+}
+
+/// [`chosen_from`] on this machine.
+pub fn chosen_here() -> Vec<String> {
+    let state = state_path().and_then(|p| std::fs::read_to_string(p).ok());
+    let suite = crate::config::config_dir().and_then(|d| std::fs::read_to_string(d.join("suite-state")).ok()).unwrap_or_default();
+    let info = Path::new("/var/lib/dpkg/info");
+    chosen_from(state.as_deref(), &suite, &|p| info.join(format!("{p}.list")).is_file())
+}
+
+/// "desktop, essentials" (or "none") for Settings and About.
+pub fn names_text(names: &[String]) -> String {
+    if names.is_empty() { "none".into() } else { names.join(", ") }
+}
+
+/// The terminal command that installs the collections `install` and then
+/// removes `remove`, with tetron-appstore (already confirmed in Settings, so
+/// `--yes`); `scripts` false adds `--no-scripts`. Waits for Enter at the end.
+pub fn apply_command(bin: &Path, install: &[String], remove: &[String], scripts: bool) -> String {
+    let q = |s: &str| crate::systems::sh_quote(s);
+    let bin = q(&bin.to_string_lossy());
+    let names = |v: &[String]| v.iter().map(|n| q(n)).collect::<Vec<_>>().join(" ");
+    let mut steps = Vec::new();
+    if !install.is_empty() {
+        let no = if scripts { "" } else { " --no-scripts" };
+        steps.push(format!(
+            "echo 'Installing the collections: {list}'; echo; {bin} collection install {n} --yes{no}; s=$?; \
+echo \"apps: tetron-appstore collection install {list} exited with status $s\" >> {log}; echo",
+            list = install.join(" "),
+            n = names(install),
+            log = crate::logfile::shell_path(),
+        ));
+    }
+    if !remove.is_empty() {
+        steps.push(format!(
+            "echo 'Removing the collections: {list}'; echo; {bin} collection remove {n} --yes; s=$?; \
+echo \"apps: tetron-appstore collection remove {list} exited with status $s\" >> {log}; echo",
+            list = remove.join(" "),
+            n = names(remove),
+            log = crate::logfile::shell_path(),
+        ));
+    }
+    format!("clear; {}; printf 'Press Enter to close. '; read _", steps.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: &str = r#"{"collections":[
+        {"name":"desktop","description":"The tools tetron-wm uses.","advises":[],"chosen":true,"apps":24,"missing":[]},
+        {"name":"essentials","description":"One good app per need.","advises":["desktop"],"chosen":true,"apps":34,
+         "missing":[{"id":"nerd-font","key":"nerd-font","kind":"script","package":"","present":false}]},
+        {"name":"recommended","description":"A curated pick.","advises":["essentials","desktop"],"chosen":false,"apps":77,
+         "missing":[{"id":"newsboat","key":"newsboat","kind":"package","package":"newsboat","present":false}]}]}"#;
+
+    #[test]
+    fn list_json_parses_into_collections() {
+        let c = parse_list(LIST).unwrap();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[2].advises, ["essentials", "desktop"]);
+        assert!(c[1].chosen && !c[2].chosen && c[2].apps == 77);
+        assert!(c[1].missing[0].is_script() && !c[2].missing[0].is_script());
+        assert_eq!(c[2].missing[0].package, "newsboat");
+        assert!(parse_list("{\"error\":\"unknown\"}").is_none(), "not a list: an older tetron-appstore");
+        assert!(parse_list("Usage: ...").is_none());
+    }
+
+    #[test]
+    fn remove_plan_json_parses() {
+        let p = parse_remove_plan(r#"{"action":"remove","metapackages":["tetron-wm-extras"],"apps":[{"id":"glow"}],"kept_for_other_collections":[]}"#).unwrap();
+        assert_eq!(p, RemovePlan { debs: vec!["tetron-wm-extras".into()], apps: vec!["glow".into()] });
+        assert!(parse_remove_plan(r#"{"action":"install"}"#).is_none());
+    }
+
+    #[test]
+    fn chosen_reads_the_state_file_else_the_import_rule() {
+        let none = |_: &str| false;
+        let st = r#"{"collections":{"recommended":{"installed":[]},"desktop":{"installed":["x"]}}}"#;
+        assert_eq!(chosen_from(Some(st), "size=extras\n", &none), ["desktop", "recommended"], "the file wins, catalog order");
+        assert!(chosen_from(Some(r#"{"collections":{}}"#), "size=extras\n", &none).is_empty(), "an empty file: none chosen");
+        assert_eq!(chosen_from(None, "size=desktop\n", &none), ["desktop", "essentials"]);
+        let debs = |p: &str| matches!(p, "tetron-wm-desktop" | "tetron-wm-essentials" | "tetron-wm-recommended");
+        assert_eq!(chosen_from(None, "", &debs), ["desktop", "essentials", "recommended"]);
+        assert!(chosen_from(None, "", &none).is_empty());
+        assert_eq!(names_text(&[]), "none");
+    }
+
+    #[test]
+    fn apply_command_is_valid_sh_and_runs_install_then_remove() {
+        let bin = Path::new("/home/a b/.local/bin/tetron-appstore");
+        let c = apply_command(bin, &["recommended".into(), "essentials".into()], &["extras".into()], false);
+        assert!(std::process::Command::new("sh").args(["-n", "-c", &c]).status().unwrap().success(), "{c}");
+        assert!(c.contains("'/home/a b/.local/bin/tetron-appstore' collection install 'recommended' 'essentials' --yes --no-scripts"), "{c}");
+        assert!(c.find("collection install").unwrap() < c.find("collection remove 'extras' --yes").unwrap(), "{c}");
+        assert!(c.ends_with("read _"), "{c}");
+        let only = apply_command(bin, &["desktop".into()], &[], true);
+        assert!(!only.contains("--no-scripts") && !only.contains("remove"), "{only}");
+    }
+}

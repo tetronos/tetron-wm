@@ -167,6 +167,7 @@ def check_suite_deps() -> dict:
 FIXED_PATHS_ALLOWED = {
     ("src/cli_help.rs", "install.sh/updater install dir (default /usr/local/bin)"),  # help text
     ("src/packaging.rs", "/var/lib/dpkg/info"),  # dpkg support (WMDEB-005, WMINST-005)
+    ("src/collections.rs", "/var/lib/dpkg/info"),  # the collection debs dpkg has (WMINST-005)
     ("src/packaging.rs", "/var/lib/dpkg/diversions"),  # dpkg support (WMINST-013)
     ("src/packaging.rs", "/usr/bin/apt-get"),  # apt host check (WMINST-011)
     ("src/settings.rs", "/usr/bin/apt-get"),  # apt host check (WMINST-011)

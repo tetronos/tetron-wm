@@ -115,7 +115,7 @@ tetron-wm reload
 - [config.example.toml](config.example.toml) is a ready-to-copy file with every option at its default and a note on each.
 - [docs/CONFIG.md](docs/CONFIG.md) is the full reference plus copy-paste recipes: tiling grids, themes, wallpaper, launcher entries, clipboard, servers that must stay up, and more.
 - [The theming guide](https://tetronos.github.io/tetron-wm/tetron-wm_theming_guide.html) teaches you to make your own theme: every color key shown on a picture of the desktop, screenshots of the built-in themes, and a step-by-step walkthrough.
-- Many options are also in the app under **Settings** (`Ctrl+Space`, then `,`). It opens on **Appearance**, where **Get more themes** downloads the themes new on GitHub. **Launcher** holds your own menu apps (Add app) and the Power menu switch, **Config Edit** the config file rows (open it in your editor, create it from the example, reset it to defaults, the old file is kept as `config.toml.bak`, reload it after a hand edit) and the log level. **App Collections** installs or removes the Essentials, Recommended and Extras sets.
+- Many options are also in the app under **Settings** (`Ctrl+Space`, then `,`). It opens on **Appearance**, where **Get more themes** downloads the themes new on GitHub. **Launcher** holds your own menu apps (Add app) and the Power menu switch, **Config Edit** the config file rows (open it in your editor, create it from the example, reset it to defaults, the old file is kept as `config.toml.bak`, reload it after a hand edit) and the log level. **App Collections** ticks the collections to have (Desktop, Essentials, Recommended, Extras; ticking one ticks the ones it advises) and applies the change with tetron-appstore.
 
 Common first changes:
 
