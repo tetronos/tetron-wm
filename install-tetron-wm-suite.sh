@@ -1014,6 +1014,36 @@ install_nerd_font() {
   rm -rf "$tmp"
 }
 
+# tetron-appstore with the collection command (WMINST-001), on PATH or in
+# ~/.local/bin; prints its path. Until such a release is out the steps above
+# install the apps.
+appstore_collections() {
+  local b
+  b="$(command -v tetron-appstore 2>/dev/null || true)"
+  [ -n "$b" ] || { [ -x "$HOME/.local/bin/tetron-appstore" ] && b="$HOME/.local/bin/tetron-appstore"; }
+  [ -n "$b" ] && "$b" collection list --json >/dev/null 2>&1 && printf '%s\n' "$b"
+}
+
+# The collections of a size: each size advises the ones below it.
+size_collections() {
+  case "$1" in
+    essentials) echo "desktop essentials" ;;
+    recommended) echo "desktop essentials recommended" ;;
+    extras) echo "desktop essentials recommended extras" ;;
+  esac
+}
+
+install_with_appstore() {
+  local b; b="$(appstore_collections)" || return 1
+  local args=(collection install)
+  # shellcheck disable=SC2207
+  args+=($(size_collections "$SIZE"))
+  args+=(--yes)
+  [ "$NO_SCRIPTS" = 1 ] && args+=(--no-scripts)
+  log "apps: tetron-appstore ${args[*]}"
+  "$b" "${args[@]}"
+}
+
 # ── Step 3: the console program ─────────────────────────────────────────────────
 # Run install-vtium.sh (this checkout's copy, else the one on $BRANCH) with $@.
 vtium_script() {
@@ -1764,14 +1794,19 @@ main() {
   [ "$method" = binary ] && [ "$will_be_deb" = 1 ] && method="binary (package kept, its binary diverted)"
   if [ "$DRY_RUN" = 1 ]; then
     log "plan (dry run, nothing changed): size=$SIZE method=$method wm=$WANT_WM config=$WANT_CONFIG themes=$WANT_THEMES services=$WANT_SERVICES${services:+ ($services)} console_program=${CONSOLE_PROG:-none} kmscon=$WANT_KMSCON console=$WANT_CONSOLE vt=$VT${MIGRATE_FROM:+ (moved from tty$MIGRATE_FROM)} autologin=$WANT_AUTOLOGIN autostart=$WANT_AUTOSTART fullscreen=$WANT_FULLSCREEN$([ "$WANT_FULLSCREEN" = y ] && echo " (tty$FSVT)")"
-    if [ "$use_debs" = 1 ]; then log "apps: apt install $(size_debs) (from release $(release_tag) and the tetronos apt repo)$(no_mouse && echo ', without gpm (no mouse device)')${shown:+; missing now: $shown}"
+    if [ "$SIZE" != minimal ] && appstore_collections >/dev/null; then log "apps: tetron-appstore collection install $(size_collections "$SIZE")"
+    elif [ "$use_debs" = 1 ]; then log "apps: apt install $(size_debs) (from release $(release_tag) and the tetronos apt repo)$(no_mouse && echo ', without gpm (no mouse device)')${shown:+; missing now: $shown}"
     else log "apps: ${shown:-none}"; fi
     return 0
   fi
   [ "$WANT_WM" = y ]        && install_wm && { refresh_fullscreen_unit || true; }
   [ "$WANT_CONFIG" = y ]    && seed_config
   [ "$WANT_THEMES" = y ]    && install_themes
-  if [ "$SIZE" != minimal ]; then
+  if [ "$SIZE" != minimal ] && appstore_collections >/dev/null; then
+    # tetron-appstore owns the collections (WMINST-001): it installs the
+    # apps, as Settings > App Collections and the Store do.
+    install_with_appstore || FAILED="$FAILED $SIZE-apps"
+  elif [ "$SIZE" != minimal ]; then
     if [ "$use_debs" = 1 ] && wm_packaged && install_size_debs; then
       install_size_recommends || FAILED="$FAILED $SIZE-apps"
     else

@@ -198,11 +198,11 @@ class AppListSingleSource(Requirement):
     tetron-wm's features call), essentials, recommended and extras, each
     including the smaller one. tetron-appstore's build writes the suite
     installer's list, `assets/suite-apps.txt` (one
-    `size:group:check:apt:dnf:pacman:brew` line per member with a check,
-    `size:script:name` per app the suite script installs by its own method,
-    `size:release:check:repo:amd64-asset:arm64-asset` per member with a
-    release to fall back on; size is the suite size, desktop and essentials
-    are essentials), carried in the catalog as `suite_apps`, and the
+    `collection:group:check:apt:dnf:pacman:brew` line per member with a check,
+    `collection:script:name` per app installed by its own method,
+    `collection:release:check:repo:amd64-asset:arm64-asset` per member with a
+    release to fall back on; a reader that knows only sizes reads desktop as
+    essentials), carried in the catalog as `suite_apps`, and the
     Recommends of each collection's metapackage. tetron-wm has no app list:
     it reads the suite list from the catalog (`tetron_catalog::suite_apps`),
     and `packaging/desktop.toml` Recommends exactly what the catalog's
@@ -219,6 +219,11 @@ class SuiteScriptSizes(Requirement):
     WMINST-003 (other systems), since both replace the same hand-written
     lists. `install-tetron-wm-suite.sh`:
 
+    - When a tetron-appstore with the `collection` command is installed (on
+      PATH or in ~/.local/bin), the apps step is `tetron-appstore collection
+      install <the size's collections> --yes` (essentials: desktop and
+      essentials; each larger size adds its own; `--no-scripts` passed on),
+      and the steps below that install apps are skipped.
     - Asks every user the size: minimal (tetron-wm only), essentials (the
       default, preselected), recommended or extras; `--size` answers it,
       `-y` takes essentials, `--no-extras` means minimal, `--extras` keeps
@@ -284,17 +289,18 @@ class InstallShBinaryOnly(Requirement):
 class InstallMethodAndSize(Requirement):
     """REQUIREMENT-ID: WMINST-005
 
-    tetron-wm knows how it was installed and which size is present, without
-    a shell-out: the method is "apt package" when dpkg owns the running
-    binary, "cargo" when it runs from a cargo bin directory, else "binary";
-    the size is extras, recommended or essentials when dpkg has the
-    tetron-wm-extras, tetron-wm-recommended or tetron-wm-essentials
-    package, else the `size` in the suite script's
-    `~/.config/tetron-wm/suite-state` (desktop read as essentials), else
-    minimal; tetron-wm-desktop alone (an install from before the sets) is
-    minimal plus tools, shown as minimal so the row offers essentials. Settings > About shows
-    both. `packaging/desktop.toml` suggests `kmscon (>= 9.1)`, since Debian
-    12 ships kmscon 9.0.0 without truecolor and mouse passthrough.
+    tetron-wm knows how it was installed and which app collections are
+    chosen, without a shell-out: the method is "apt package" when dpkg owns
+    the running binary, "cargo" when it runs from a cargo bin directory,
+    else "binary"; the chosen collections are the names in tetron-appstore's
+    state file (`$XDG_STATE_HOME/tetron-appstore/collections.json`, default
+    `~/.local/state`), and before that file exists what tetron-appstore
+    imports on its first run: the installed collection debs
+    (tetron-wm-desktop, -essentials, -recommended, -extras) and the ladder
+    of the `size` in the suite script's `~/.config/tetron-wm/suite-state`
+    (desktop read as essentials). None chosen reads "none". Settings > About
+    shows both. `packaging/desktop.toml` suggests `kmscon (>= 9.1)`, since
+    Debian 12 ships kmscon 9.0.0 without truecolor and mouse passthrough.
     """
 
 
@@ -302,59 +308,62 @@ class SettingsAppsRow(Requirement):
     """REQUIREMENT-ID: WMINST-007
 
     Depends on WMINST-002 and WMINST-005. Settings > App Collections has a
-    row showing the installed size and how many apps of it are missing
-    ("essentials, 3 missing"), by the checks of the catalog's suite list
-    (`tetron_catalog::suite_apps`, the copy in use): the rows of that size and the smaller
-    ones, package rows only where this OS has a name for them, gui rows
-    only with a desktop session, gpm only with a mouse device, never the
-    services, and the helper scripts only when tetron-wm is not the deb.
-    So a size installed through apt alone, which brings no script-only
-    app, shows what the suite script would still add. The row re-reads the
-    size when General is entered. Enter opens the Apps dialog (WMINST-011).
+    row showing the chosen collections and how many of their apps are
+    missing ("desktop, essentials, 3 missing"). tetron-appstore answers
+    which apps are missing (`tetron-appstore collection list --json`, its
+    presence checks: the collection's rows, package rows only where this
+    OS has a name for them, gui rows only with a desktop session, gpm only
+    with a mouse device, never the services, the helper scripts only when
+    tetron-wm is not the deb), so Settings, the Store and the command line
+    give one answer. The row re-reads it when General is entered. Enter
+    opens the Apps dialog (WMINST-011). Without a tetron-appstore that has
+    the `collection` command, the row reads "needs tetron-appstore" and
+    Enter opens a terminal window that installs it (its install.sh, the
+    same as the Store row).
     """
 
 
 class SettingsAppsDialog(Requirement):
     """REQUIREMENT-ID: WMINST-011
 
-    Depends on WMINST-007. The Apps dialog, inside Settings, lists
-    Essentials, Recommended and Extras (Extras only when the app list has
-    extras apps), each with what it adds (the description of its
-    collection in the catalog) and how many of its apps are
-    missing here (PATH is scanned again when the dialog opens, and
-    /usr/sbin and /sbin count, which a Debian user's PATH lacks); a
-    checkbox "also the apps with their own installers", ticked by default;
-    and, on a Debian or Ubuntu host where tetron-wm-essentials is installed,
-    "Remove set: <installed size>". Up and Down move, Enter or Space
-    chooses, Left / Right or Space flip the checkbox, Esc closes; section
-    changes wait until it is closed.
+    Depends on WMINST-007. The Apps dialog, inside Settings, lists every
+    collection of the catalog (tetron-appstore's `collection list --json`,
+    read when the dialog opens) as a box, ticked when the collection is
+    chosen, each with how many of its apps are missing here (or "to add"
+    when not chosen); a box "also the apps with their own installers",
+    ticked by default; and an Apply row. Ticking a collection also ticks the
+    collections it advises (recommended advises essentials and desktop),
+    which the user may untick again; the selected collection's description
+    and the advised ones it does not have ticked are shown below the list.
+    Up and Down move, Space or Enter flip a box, Left / Right flip a box
+    too, Enter on Apply goes on, Esc closes; section changes wait until it is
+    closed.
 
-    Every choice opens a confirmation first, with focus on Cancel (Left /
-    Right switch the buttons, Esc goes back). Installing a size shows the
-    missing apps it adds (a script app marked "its own installer"), their
-    count, on an apt host the download size of the packages among them
+    Apply opens a confirmation, with focus on Cancel (Left / Right switch
+    the buttons, Esc goes back). It lists the missing apps of the ticked
+    collections (each once; an app with its own installer marked "its own
+    installer", left out when the box is not ticked), and the apps the
+    unticked chosen collections would remove (`tetron-appstore collection
+    plan NAME... --remove --json`: only what tetron-appstore installed for
+    them and no other chosen collection lists, plus their collection debs;
+    apt is asked first and a package another one needs stays). It gives
+    the counts, on an apt host the download size of the packages to install
     (`apt-cache policy` keeps the names this release has and that are not
-    installed, `apt-get
-    install --print-uris` sums the sizes, run as the user off the main
-    loop), that it needs the network and the sudo password, and how to
-    undo it. With no package lists (apt has no candidate for any name) the
-    size reads "unknown". In a live session (a live medium and an overlay
-    or tmpfs root, so changes are kept in RAM) it also gives the free room
-    on / and, when apt has said, what the set needs (download plus apt's
-    disk growth plus 150 MB per app with its own installer), with a NOT
-    ENOUGH ROOM warning when it does not fit; Install stays possible. Install runs `install-tetron-wm-suite.sh --size
-    <size>` of this binary's release tag (main only when that tag does not
-    exist, a local build), so the installer knows the sizes this Settings
-    offers, in a terminal window as before, with `--no-scripts` when the box is not
-    ticked, which leaves out the script apps. Without curl a size does
-    nothing and says it needs curl. Remove set lists the size debs it
-    removes: the installed size's and the larger ones dpkg has, never
-    tetron-wm-desktop; then runs `sudo apt-get remove <debs> && sudo
-    apt-get autoremove` in a terminal window without -y, so apt lists the
-    apps and asks. Apps the user installed by hand stay (apt marks them
-    manual), and so do the script apps, which the confirmation names. All
-    text wraps at the panel width. On Fedora, Arch and macOS there is
-    no Remove set: nothing records which apps a set added.
+    installed, `apt-get install --print-uris` sums the sizes, run as the
+    user off the main loop; "unknown" with no package lists), that it needs
+    the network and the sudo password, and, in a live session (a live
+    medium and an overlay or tmpfs root, so changes are kept in RAM), the
+    free room on / and what the change needs (download plus apt's disk
+    growth plus 150 MB per app with its own installer), with a NOT ENOUGH
+    ROOM warning when it does not fit; Install stays possible. Until the
+    last line of the list has been on screen, Enter on the OK button pages
+    down instead. OK runs, in a terminal window, `tetron-appstore collection
+    install NAME... --yes` (with `--no-scripts` when the box is not ticked)
+    for the ticked collections that are new or have missing apps, then
+    `tetron-appstore collection remove NAME... --yes` for the unticked
+    chosen ones. Nothing to change: Apply says so and opens nothing. All
+    text wraps at the panel width. On a Nix install the dialog does not
+    open: Nix owns the apps.
     """
 
 

@@ -93,80 +93,6 @@ pub fn running_is_packaged() -> bool {
     })
 }
 
-/// How much of the app sets is installed (WMINST-005): the suite script's
-/// sizes, the same as the tetron-wm, tetron-wm-essentials (with
-/// tetron-wm-desktop), tetron-wm-recommended and tetron-wm-extras debs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Size {
-    Minimal,
-    Essentials,
-    Recommended,
-    Extras,
-}
-
-impl Size {
-    pub const ALL: [Size; 4] = [Size::Minimal, Size::Essentials, Size::Recommended, Size::Extras];
-
-    /// The size's name with a capital, for the Apps dialog.
-    pub fn title(self) -> &'static str {
-        match self {
-            Size::Minimal => "Minimal",
-            Size::Essentials => "Essentials",
-            Size::Recommended => "Recommended",
-            Size::Extras => "Extras",
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Size::Minimal => "minimal",
-            Size::Essentials => "essentials",
-            Size::Recommended => "recommended",
-            Size::Extras => "extras",
-        }
-    }
-
-    /// A size recorded in the suite state. "desktop" (before the sets) had
-    /// only the tools tetron-wm uses, so it counts as minimal and the Apps
-    /// row offers essentials.
-    fn parse(s: &str) -> Option<Size> {
-        match s.trim() {
-            "minimal" | "desktop" => Some(Size::Minimal),
-            "essentials" => Some(Size::Essentials),
-            "recommended" => Some(Size::Recommended),
-            "extras" => Some(Size::Extras),
-            _ => None,
-        }
-    }
-}
-
-/// Whether dpkg has package `name` installed: its file list exists (dpkg
-/// deletes it when the package is removed).
-fn dpkg_has(info_dir: &Path, name: &str) -> bool {
-    info_dir.join(format!("{name}.list")).is_file()
-}
-
-/// The last `key=value` for `key` in the suite script's state file.
-pub fn state_value(state: &str, key: &str) -> Option<String> {
-    let prefix = format!("{key}=");
-    state.lines().rev().find_map(|l| l.strip_prefix(&prefix)).map(str::to_string)
-}
-
-/// The installed size: the largest metapackage dpkg has, else the suite
-/// script's record, else minimal. tetron-wm-desktop alone (an install from
-/// before the sets) is not a size of its own.
-pub fn size_from(info_dir: &Path, state: &str) -> Size {
-    if dpkg_has(info_dir, "tetron-wm-extras") {
-        Size::Extras
-    } else if dpkg_has(info_dir, "tetron-wm-recommended") {
-        Size::Recommended
-    } else if dpkg_has(info_dir, "tetron-wm-essentials") {
-        Size::Essentials
-    } else {
-        state_value(state, "size").and_then(|s| Size::parse(&s)).unwrap_or(Size::Minimal)
-    }
-}
-
 /// What Settings > Updates says instead of updating a tetron-wm installed by
 /// Nix: the store is read-only and Nix owns upgrades (WMNIX-002).
 pub const NIX_UPDATE_MSG: &str = "Managed by Nix: nixos-rebuild switch, or nix profile upgrade.";
@@ -186,53 +112,15 @@ pub fn method_name(nix: bool, packaged: bool, diverted: bool, exe: &Path) -> &'s
     }
 }
 
-fn suite_state_text() -> String {
-    crate::config::config_dir()
-        .and_then(|d| std::fs::read_to_string(d.join("suite-state")).ok())
-        .unwrap_or_default()
-}
-
 /// Whether this is TetronOS: tetronos-core is installed (dpkg).
 pub fn is_tetronos() -> bool {
     Path::new(DPKG_INFO).join("tetronos-core.list").exists()
-}
-
-/// The installed size on this machine (reads dpkg's records and the suite
-/// state each call: cheap file checks, so the Settings row stays current).
-pub fn installed_size() -> Size {
-    size_from(Path::new(DPKG_INFO), &suite_state_text())
 }
 
 /// The install method of the running binary.
 pub fn install_method() -> &'static str {
     let exe = std::env::current_exe().unwrap_or_default();
     method_name(crate::paths::running_from_nix(), running_is_packaged(), running_is_diverted(), &exe)
-}
-
-/// The terminal command that installs the apps of `size` with the suite
-/// script from `raw` (the branch's raw URL): apps only, no tetron-wm,
-/// config, themes, conversion or console steps; waits for Enter at the end.
-/// `list` is the app list Settings counted from ([`write_apps_list`]), handed
-/// to the script so it installs the same list (WMCAT-004).
-/// `scripts` false adds `--no-scripts`: the apps no distribution packages
-/// (opencode, fresh, uv, catt, casttui, the Nerd Font) are left out.
-pub fn apps_install_command(raw: &str, size: Size, list: Option<&Path>, scripts: bool) -> String {
-    let s = size.name();
-    let no_scripts = if scripts { "" } else { " --no-scripts" };
-    let list = list.map(|p| format!(" --apps-list '{}'", p.to_string_lossy().replace('\'', "'\\''"))).unwrap_or_default();
-    // The installer of this binary's own release tag, so its sizes and options
-    // match this Settings; main only when the tag does not exist (a local build).
-    format!(
-        "clear; echo 'Installing the {s} apps for tetron-wm (the suite installer)…'; echo; \
-f=install-tetron-wm-suite.sh; if t=$(curl -fsSL {raw}/{tag}/$f); then b={tag}; else b=main; t=$(curl -fsSL {raw}/main/$f); fi; \
-if [ -n \"$t\" ]; then printf '%s\\n' \"$t\" | BRANCH=$b bash -s -- --size {s} --no-wm --no-config --no-themes \
---no-convert --no-kmscon --no-console --no-autologin --no-autostart --no-fullscreen{no_scripts}{list}; \
-else echo 'Could not download the suite installer.'; false; fi; \
-echo \"apps: suite installer for {s} exited with status $?\" >> {log}; \
-echo; printf 'Press Enter to close. '; read _",
-        tag = release_tag(),
-        log = crate::logfile::shell_path(),
-    )
 }
 
 /// An optional addon the Settings tabs can install (Cast, Dictation).
@@ -298,172 +186,6 @@ elif command -v dnf >/dev/null; then echo 'Run: sudo dnf install {pkg}'; false; 
 elif command -v pacman >/dev/null; then echo 'Run: sudo pacman -S {pkg}'; false; \
 elif command -v zypper >/dev/null; then echo 'Run: sudo zypper install {pkg}'; false; \
 else echo 'No known package manager here: install {pkg} with your system tools.'; false; fi"
-    )
-}
-
-/// The git tag of this binary's release (`v0.15.6`).
-pub fn release_tag() -> String {
-    format!("v{}", env!("CARGO_PKG_VERSION"))
-}
-
-/// Write the app list in use (the catalog's suite list, WMCAT-003) to
-/// `~/.local/share/tetron-wm/suite-apps.txt` for the suite script.
-pub fn write_apps_list() -> Option<std::path::PathBuf> {
-    let path = crate::theme::data_home_dir()?.join("tetron-wm/suite-apps.txt");
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    std::fs::write(&path, crate::catalog::suite_apps()).ok()?;
-    Some(path)
-}
-
-/// What decides which rows of the app list apply to this machine.
-#[derive(Clone, Copy, Debug)]
-pub struct Host {
-    pub linux: bool,
-    /// A desktop session (X11 or Wayland): the gui rows apply.
-    pub graphical: bool,
-    /// A mouse device: gpm applies.
-    pub mouse: bool,
-    /// tetron-wm is the deb, which ships the helper scripts.
-    pub packaged: bool,
-}
-
-impl Host {
-    pub fn probe() -> Host {
-        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        Host {
-            linux: cfg!(target_os = "linux"),
-            graphical: set("DISPLAY") || set("WAYLAND_DISPLAY"),
-            mouse: Path::new("/dev/input/mice").exists(),
-            packaged: running_is_packaged(),
-        }
-    }
-}
-
-/// The size of a list line; "desktop" is the essentials lines of a list
-/// written before the sets.
-fn size_rank(s: &str) -> u8 {
-    match s {
-        "essentials" | "desktop" => 1,
-        "recommended" => 2,
-        "extras" => 3,
-        _ => u8::MAX,
-    }
-}
-
-fn size_level(s: Size) -> u8 {
-    s as u8
-}
-
-/// A missing app of the list: its display name, the package to install
-/// with this host's manager ("" for a script app) and the size that brings it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Missing {
-    pub name: String,
-    pub pkg: String,
-    pub size: Size,
-}
-
-impl Missing {
-    pub fn is_script(&self) -> bool {
-        self.pkg.is_empty()
-    }
-}
-
-/// The apps of `size` and the smaller sizes in `list` (the suite-apps.txt
-/// format) that `present` says are missing on `host`. Services never count:
-/// they are a separate, default-no choice.
-pub fn missing_rows(list: &str, size: Size, host: &Host, present: &dyn Fn(&str) -> bool) -> Vec<Missing> {
-    let mut out = Vec::new();
-    for line in list.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let f: Vec<&str> = line.split(':').collect();
-        let rank = size_rank(f[0]);
-        if f.len() < 3 || rank > size_level(size) {
-            continue;
-        }
-        let at = Size::ALL[rank as usize];
-        if f[1] == "script" {
-            let (name, check) = match f[2] {
-                "helpers" if host.packaged => continue,
-                "helpers" => ("helpers", "tetron-wm-startpage"),
-                n => (n, n),
-            };
-            if !present(check) {
-                out.push(Missing { name: name.to_string(), pkg: String::new(), size: at });
-            }
-            continue;
-        }
-        if f.len() < 7 || f[1] == "services" || (f[1] == "gui" && !host.graphical) || (f[2] == "gpm" && !host.mouse) {
-            continue;
-        }
-        let names = if host.linux { &f[3..6] } else { &f[6..7] };
-        let Some(name) = names.iter().find(|n| !n.is_empty()) else { continue };
-        if !present(f[2]) {
-            out.push(Missing { name: name.to_string(), pkg: name.to_string(), size: at });
-        }
-    }
-    out
-}
-
-/// The apps with their own installers of `from` and the larger sizes in
-/// `list` that `present` finds: Remove set (apt) leaves them, so its
-/// confirmation names them (the helpers come with the deb, the Nerd Font is
-/// not an app, so neither is named).
-pub fn kept_scripts(list: &str, from: Size, present: &dyn Fn(&str) -> bool) -> Vec<String> {
-    list.lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split(':').collect();
-            (f.len() == 3 && f[1] == "script" && size_rank(f[0]) >= size_level(from) && !matches!(f[2], "helpers" | "nerd-font") && present(f[2]))
-                .then(|| f[2].to_string())
-        })
-        .collect()
-}
-
-/// [`missing_rows`] by display name.
-pub fn missing_in(list: &str, size: Size, host: &Host, present: &dyn Fn(&str) -> bool) -> Vec<String> {
-    missing_rows(list, size, host, present).into_iter().map(|m| m.name).collect()
-}
-
-/// Whether `list` has any line of `size` (extras is offered only then).
-pub fn list_has_size(list: &str, size: Size) -> bool {
-    list.lines().filter(|l| !l.starts_with('#')).any(|l| l.split(':').next().is_some_and(|s| size_rank(s) == size as u8))
-}
-
-/// The size debs that make up `size`, smallest first.
-pub fn size_debs(size: Size) -> &'static [&'static str] {
-    const ALL: [&str; 4] = ["tetron-wm-desktop", "tetron-wm-essentials", "tetron-wm-recommended", "tetron-wm-extras"];
-    &ALL[..(size as usize + usize::from(size != Size::Minimal)).min(4)]
-}
-
-/// Settings > App Collections > Remove set (WMINST-011): the size debs dpkg
-/// has for `size` and the larger sizes, so the next smaller size stays. Empty
-/// when tetron-wm-essentials is not installed (nothing the set added is
-/// recorded); tetron-wm-desktop, the tools tetron-wm uses, is never removed.
-pub fn remove_debs(info_dir: &Path, size: Size) -> Vec<&'static str> {
-    if size == Size::Minimal || !dpkg_has(info_dir, "tetron-wm-essentials") {
-        return Vec::new();
-    }
-    size_debs(Size::Extras)[size as usize..].iter().copied().filter(|p| dpkg_has(info_dir, p)).collect()
-}
-
-/// The size debs to remove for the installed size on this machine.
-pub fn remove_debs_here(size: Size) -> Vec<&'static str> {
-    if !Path::new("/usr/bin/apt-get").exists() {
-        return Vec::new();
-    }
-    remove_debs(Path::new(DPKG_INFO), size)
-}
-
-/// The terminal command that removes `pkgs` and then lets apt list the apps
-/// they brought and ask before removing them (`apt-get autoremove`).
-pub fn apps_remove_command(pkgs: &[&str]) -> String {
-    let list = pkgs.join(" ");
-    format!(
-        "clear; echo 'Removing {list}. apt then lists the apps no other package needs and asks before removing them.'; echo; \
-sudo apt-get remove {list} && sudo apt-get autoremove; \
-echo \"apps: removed {list} (status $?)\" >> {log}; \
-echo; printf 'Press Enter to close. '; read _",
-        log = crate::logfile::shell_path(),
     )
 }
 
@@ -592,64 +314,6 @@ pub fn fmt_download(bytes: u64) -> String {
     format!("about {} MB", (bytes / 1_000_000).max(1))
 }
 
-/// Whether a check of the app list holds here: a command on PATH, in
-/// ~/.local/bin, /usr/sbin or /sbin, alternatives with `|`, `font=NAME`, `consolefonts`, or
-/// `nerd-font`.
-fn check_present(check: &str) -> bool {
-    if check.contains('|') {
-        return check.split('|').any(check_present);
-    }
-    let fonts = |pattern: &str| {
-        std::process::Command::new("fc-list")
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&pattern.to_lowercase()))
-    };
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let any_file = |dirs: &[PathBuf], prefix: &str| {
-        dirs.iter().any(|d| {
-            std::fs::read_dir(d).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().starts_with(prefix)))
-        })
-    };
-    match check {
-        // Console fonts and the font fallbacks come from the XDG data dirs (WMNIX-005).
-        "consolefonts" => any_file(&crate::paths::consolefont_dirs(), ""),
-        "nerd-font" => fonts("nerd font").unwrap_or_else(|| {
-            any_file(&[home.join(".local/share/fonts")], "SymbolsNerdFont")
-                || crate::paths::has_file_with_prefix(&crate::paths::font_dirs(), "SymbolsNerdFont", 3)
-        }),
-        c if c.starts_with("font=") => fonts(&c[5..])
-            .unwrap_or_else(|| crate::paths::has_file_with_prefix(&crate::paths::font_dirs(), "DejaVuSansMono", 3)),
-        // The suite's yt-dlp is the uv one: a distribution's copy falls behind the sites (WMINST-012).
-        "yt-dlp" => home.join(".local/bin/yt-dlp").is_file(),
-        // /usr/sbin and /sbin: a normal user's PATH lacks them on Debian and
-        // Ubuntu, where gpm, parted, ufw, nethogs and others live.
-        c => {
-            crate::catalog::is_installed(c)
-                || [home.join(".local/bin"), PathBuf::from("/usr/sbin"), PathBuf::from("/sbin")].iter().any(|d| d.join(c).is_file())
-        }
-    }
-}
-
-/// The apps of `size` missing on this machine (WMINST-007). Runs fc-list once
-/// per font check, so call it on entering Settings, not per frame.
-pub fn missing_apps(size: Size) -> Vec<String> {
-    missing_rows_here(size).into_iter().map(|m| m.name).collect()
-}
-
-/// [`kept_scripts`] for this machine.
-pub fn kept_scripts_here(from: Size) -> Vec<String> {
-    if from == Size::Minimal {
-        return Vec::new();
-    }
-    kept_scripts(crate::catalog::suite_apps(), from, &check_present)
-}
-
-/// [`missing_rows`] for this machine (runs the checks, so not per frame).
-pub fn missing_rows_here(size: Size) -> Vec<Missing> {
-    missing_rows(crate::catalog::suite_apps(), size, &Host::probe(), &check_present)
-}
-
 /// The step of every update command that updates the apps with their own
 /// updater (WMINST-009): uv itself when no package owns it, then the uv tools;
 /// then opencode in ~/.local/bin when upstream's latest (stable) release
@@ -714,107 +378,14 @@ mod tests {
 
     use super::*;
 
-    fn host(linux: bool, graphical: bool, mouse: bool, packaged: bool) -> Host {
-        Host { linux, graphical, mouse, packaged }
-    }
 
-    const LIST: &str = "# header\n\
-essentials:apps:mpv:mpv:mpv:mpv:mpv\n\
-essentials:apps:gpm:gpm:gpm:gpm:\n\
-essentials:gui:xclip:xclip:xclip:xclip:\n\
-essentials:apps:tetron-browser:tetron-browser:::\n\
-essentials:services:nmcli:network-manager:NetworkManager:networkmanager:\n\
-recommended:apps:lazygit:lazygit::lazygit:lazygit\n\
-extras:apps:git:git:git:git:git\n\
-essentials:apps:uv::uv:uv:uv\n\
-essentials:apps:blueutil::::blueutil\n\
-essentials:script:fresh\n\
-essentials:script:nerd-font\n\
-essentials:script:helpers\n\
-essentials:script:opencode\n";
 
-    #[test]
-    fn missing_counts_the_size_and_smaller_never_services() {
-        let none = |_: &str| false;
-        let h = host(true, false, true, false);
-        assert!(missing_in(LIST, Size::Minimal, &h, &none).is_empty(), "minimal has no apps");
-        let d = missing_in(LIST, Size::Essentials, &h, &none);
-        assert_eq!(d, ["mpv", "gpm", "tetron-browser", "uv", "fresh", "nerd-font", "helpers", "opencode"]);
-        let r = missing_in(LIST, Size::Recommended, &h, &none);
-        assert!(r.contains(&"lazygit".to_string()) && r.len() == d.len() + 1, "recommended adds its own rows: {r:?}");
-        let e = missing_in(LIST, Size::Extras, &h, &none);
-        assert!(e.contains(&"git".to_string()) && e.len() == r.len() + 1, "extras adds its own rows: {e:?}");
-        assert!(!e.iter().any(|n| n == "network-manager"), "services never count");
-    }
 
-    #[test]
-    fn missing_follows_the_host() {
-        let none = |_: &str| false;
-        let d = missing_in(LIST, Size::Essentials, &host(true, true, false, true), &none);
-        assert!(d.contains(&"xclip".to_string()), "gui rows with a desktop session: {d:?}");
-        assert!(!d.contains(&"gpm".to_string()), "no mouse device: no gpm");
-        assert!(!d.contains(&"helpers".to_string()), "the deb ships the helpers");
-        let mac = missing_in(LIST, Size::Essentials, &host(false, false, true, false), &none);
-        assert!(mac.contains(&"blueutil".to_string()) && !mac.contains(&"gpm".to_string()), "brew names on macOS: {mac:?}");
-        assert!(!mac.contains(&"tetron-browser".to_string()), "no brew name: not counted");
-    }
 
-    #[test]
-    fn a_list_from_before_the_sets_reads_desktop_as_essentials() {
-        let none = |_: &str| false;
-        let old = "desktop:apps:mpv:mpv:mpv:mpv:mpv\nextras:apps:git:git:git:git:git\n";
-        let h = host(true, false, true, false);
-        assert_eq!(missing_in(old, Size::Essentials, &h, &none), ["mpv"]);
-    }
 
-    #[test]
-    fn missing_rows_carry_the_package_and_size() {
-        let none = |_: &str| false;
-        let r = missing_rows(LIST, Size::Recommended, &host(true, false, true, false), &none);
-        let lazygit = r.iter().find(|m| m.name == "lazygit").unwrap();
-        assert_eq!((lazygit.pkg.as_str(), lazygit.size), ("lazygit", Size::Recommended));
-        let fresh = r.iter().find(|m| m.name == "fresh").unwrap();
-        assert!(fresh.is_script() && fresh.size == Size::Essentials);
-    }
 
-    #[test]
-    fn extras_is_offered_only_with_extras_lines() {
-        assert!(list_has_size(LIST, Size::Extras));
-        assert!(!list_has_size(crate::catalog::suite_apps(), Size::Extras), "no extras apps yet");
-        assert!(list_has_size(crate::catalog::suite_apps(), Size::Recommended));
-    }
 
-    #[test]
-    fn size_debs_add_up() {
-        assert!(size_debs(Size::Minimal).is_empty());
-        assert_eq!(size_debs(Size::Essentials), ["tetron-wm-desktop", "tetron-wm-essentials"]);
-        assert_eq!(size_debs(Size::Extras).len(), 4);
-    }
 
-    #[test]
-    fn remove_set_removes_the_size_and_larger_never_the_tools() {
-        let d = tmp("remove");
-        std::fs::write(d.join("tetron-wm-desktop.list"), "/.\n").unwrap();
-        assert!(remove_debs(&d, Size::Essentials).is_empty(), "only the tools: nothing recorded");
-        std::fs::write(d.join("tetron-wm-essentials.list"), "/.\n").unwrap();
-        std::fs::write(d.join("tetron-wm-recommended.list"), "/.\n").unwrap();
-        assert_eq!(remove_debs(&d, Size::Recommended), ["tetron-wm-recommended"]);
-        assert_eq!(remove_debs(&d, Size::Essentials), ["tetron-wm-essentials", "tetron-wm-recommended"]);
-        assert!(remove_debs(&d, Size::Minimal).is_empty());
-        std::fs::remove_dir_all(&d).ok();
-        let cmd = apps_remove_command(&["tetron-wm-recommended"]);
-        assert!(std::process::Command::new("sh").args(["-n", "-c", &cmd]).status().unwrap().success(), "{cmd}");
-        assert!(cmd.contains("sudo apt-get remove tetron-wm-recommended && sudo apt-get autoremove"), "{cmd}");
-        assert!(!cmd.contains(" -y"), "apt asks before removing: {cmd}");
-    }
-
-    #[test]
-    fn kept_scripts_are_the_removed_sizes_script_apps_here() {
-        let list = format!("{LIST}recommended:script:croft\nrecommended:script:freebuff\n");
-        let here = |c: &str| matches!(c, "fresh" | "nerd-font" | "helpers" | "croft");
-        assert_eq!(kept_scripts(&list, Size::Essentials, &here), ["fresh", "croft"], "no helpers, no font, only what is here");
-        assert_eq!(kept_scripts(&list, Size::Recommended, &here), ["croft"], "essentials stays, so its apps are not named");
-    }
 
     #[test]
     fn apt_growth_line_is_parsed() {
@@ -845,21 +416,7 @@ essentials:script:opencode\n";
         assert_eq!(fmt_download(123_400_000), "about 123 MB");
     }
 
-    #[test]
-    fn present_apps_are_not_missing() {
-        let have = |c: &str| matches!(c, "mpv" | "gpm" | "tetron-browser" | "uv" | "fresh" | "nerd-font" | "tetron-wm-startpage" | "opencode");
-        assert!(missing_in(LIST, Size::Essentials, &host(true, false, true, false), &have).is_empty());
-    }
 
-    #[test]
-    fn the_compiled_list_parses_and_every_row_applies_somewhere() {
-        let none = |_: &str| false;
-        let linux = missing_in(crate::catalog::suite_apps(), Size::Extras, &host(true, true, true, false), &none);
-        assert!(linux.len() > 20, "{linux:?}");
-        assert!(linux.contains(&"fresh".to_string()) && linux.contains(&"git".to_string()));
-        let ess = missing_in(crate::catalog::suite_apps(), Size::Essentials, &host(true, true, true, false), &none);
-        assert!(ess.contains(&"git".to_string()) && !ess.contains(&"lazygit".to_string()), "{ess:?}");
-    }
 
     #[test]
     fn tool_updates_snippet_is_valid_sh() {
@@ -949,24 +506,6 @@ essentials:script:opencode\n";
         std::fs::remove_dir_all(&d).ok();
     }
 
-    #[test]
-    fn size_prefers_dpkg_then_suite_state_then_minimal() {
-        let d = tmp("size");
-        assert_eq!(size_from(&d, ""), Size::Minimal);
-        assert_eq!(size_from(&d, "vt=1\nsize=desktop\nsize=extras\n"), Size::Extras, "last value wins");
-        assert_eq!(size_from(&d, "size=bogus\n"), Size::Minimal);
-        assert_eq!(size_from(&d, "size=desktop\n"), Size::Minimal, "desktop before the sets: offer essentials");
-        assert_eq!(size_from(&d, "size=recommended\n"), Size::Recommended);
-        std::fs::write(d.join("tetron-wm-desktop.list"), "/.\n").unwrap();
-        assert_eq!(size_from(&d, "size=essentials\n"), Size::Essentials, "tetron-wm-desktop alone is no size");
-        std::fs::write(d.join("tetron-wm-essentials.list"), "/.\n").unwrap();
-        assert_eq!(size_from(&d, "size=minimal\n"), Size::Essentials, "dpkg wins over the record");
-        std::fs::write(d.join("tetron-wm-recommended.list"), "/.\n").unwrap();
-        assert_eq!(size_from(&d, ""), Size::Recommended);
-        std::fs::write(d.join("tetron-wm-extras.list"), "/.\n").unwrap();
-        assert_eq!(size_from(&d, ""), Size::Extras);
-        std::fs::remove_dir_all(&d).ok();
-    }
 
     #[test]
     fn method_from_ownership_and_path() {
@@ -1000,20 +539,4 @@ essentials:script:opencode\n";
         assert!(script.lines().any(|l| l == want), "install-tetron-wm-suite.sh needs {want}");
     }
 
-    #[test]
-    fn apps_command_is_valid_sh_and_installs_apps_only() {
-        let cmd = apps_install_command("https://raw.githubusercontent.com/o/r", Size::Extras, None, true);
-        assert!(std::process::Command::new("sh").args(["-n", "-c", &cmd]).status().unwrap().success(), "{cmd}");
-        assert!(!cmd.contains("--apps-list"), "{cmd}");
-        let odd = Path::new("/home/a b/it's/suite-apps.txt");
-        let with = apps_install_command("https://raw.githubusercontent.com/o/r", Size::Essentials, Some(odd), false);
-        assert!(std::process::Command::new("sh").args(["-n", "-c", &with]).status().unwrap().success(), "{with}");
-        assert!(with.contains("--apps-list '/home/a b/it'\\''s/suite-apps.txt'"), "{with}");
-        assert!(with.contains("--no-scripts") && !cmd.contains("--no-scripts"), "{with}");
-        assert!(cmd.contains("--size extras") && cmd.contains("--no-wm") && cmd.contains("--no-console"), "{cmd}");
-        assert!(cmd.contains("install-tetron-wm-suite.sh"), "{cmd}");
-        assert!(cmd.contains("read _"), "the window stays until Enter: {cmd}");
-        let tag = format!("o/r/v{}/$f", env!("CARGO_PKG_VERSION"));
-        assert!(cmd.contains(&tag) && cmd.contains("o/r/main/$f") && cmd.contains("BRANCH=$b"), "own tag first, then main: {cmd}");
-    }
 }

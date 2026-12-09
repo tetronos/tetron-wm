@@ -65,6 +65,11 @@ printf "#!/bin/sh\necho own\n" > /usr/bin/tetron-wm; chmod +x /usr/bin/tetron-wm
 dpkg-divert --local --rename --divert /usr/bin/tetron-wm.packaged --add /usr/bin/tetron-wm >/dev/null; printf "#!/bin/sh\necho own\n" > /usr/bin/tetron-wm; chmod +x /usr/bin/tetron-wm
 out="$(plan)"; ok "own build (diverted): kept under -y" "echo \"\$out\" | grep -q \"method=own wm=n\""
 out="$(plan --method deb)"; ok "own build with --method deb: back to the deb" "echo \"\$out\" | grep -q \"method=deb wm=y\""
+printf "#!/bin/sh\n[ \"\$1 \$2\" = \"collection list\" ] && echo {}\n" > /usr/local/bin/tetron-appstore; chmod +x /usr/local/bin/tetron-appstore
+out="$(plan --size recommended)"; ok "tetron-appstore with the collection command installs the apps" "echo \"\$out\" | grep -q \"apps: tetron-appstore collection install desktop essentials recommended\""
+printf "#!/bin/sh\nexit 2\n" > /usr/local/bin/tetron-appstore
+out="$(plan --size recommended)"; ok "an older tetron-appstore: the suite installs the apps" "! echo \"\$out\" | grep -q \"tetron-appstore collection\""
+rm /usr/local/bin/tetron-appstore
 '
 run fedora:latest '
 out="$(plan)"; ok "fedora: dnf names from the list" "echo \"\$out\" | grep -q \"method=binary\" && echo \"\$out\" | grep -q \"fuse-sshfs\" && echo \"\$out\" | grep -q \"vim-enhanced\" && echo \"\$out\" | grep -q \"dejavu-sans-mono-fonts\""
