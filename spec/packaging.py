@@ -97,13 +97,14 @@ class DesktopMetapackage(Requirement):
     `tetron-wm-desktop` (`packaging/desktop.toml`, a metapackage: no
     binary, Architecture all) Depends `tetron-wm (>= {minor})`, so any
     later tetron-wm satisfies it and it never blocks an upgrade, and
-    Recommends the apps tetron-wm calls (the desktop set of WMINST-001), by
+    `tetron-appstore`, which Settings > App Collections and the Store run
+    (from the tetronos apt repo, amd64 and arm64), and Recommends the apps
+    tetron-wm calls (the tetron-wm-tools set of WMINST-001, less tetron-appstore), by
     names present in Debian 12 and 13 and Ubuntu 22.04 and 24.04 (apt installs Recommends by default, so
-    `apt install tetron-wm-desktop` brings the full set). Two Recommends
-    are the exception to those names, from the tetronos apt repo
+    `apt install tetron-wm-desktop` brings the full set). One Recommends
+    is the exception to those names, from the tetronos apt repo
     (https://tetronos.github.io/apt): tetron-browser (amd64), the web
-    browser tetron-wm opens pages in, and tetron-appstore (amd64, arm64),
-    the Store (WMCAT-008); apt skips them where that repo is not
+    browser tetron-wm opens pages in; apt skips it where that repo is not
     configured or has no build for the architecture, and the suite
     script's one-by-one apt path skips every name apt has no candidate
     for, so a missing one never fails the batch. Services
@@ -144,8 +145,8 @@ class EssentialsMetapackage(Requirement):
 
     `tetron-wm-essentials` (a metapackage, Architecture all, built and
     published by tetron-appstore's catalog release from its
-    `packaging/essentials.toml`, not by tetron-wm) Depends `tetron-wm-desktop (>= {minor})` and
-    Recommends the essentials set of WMINST-001: one good pick per need
+    `packaging/essentials.toml`, not by tetron-wm) depends on no other
+    collection package and Recommends the essentials set of WMINST-001: one good pick per need
     (files and disks, system, an editor, web, network, images,
     programming, sound). tetron-wm-desktop keeps the tools tetron-wm's own
     features call and the systemd units (WMDEB-007), so no file moves
@@ -157,8 +158,8 @@ class RecommendedMetapackage(Requirement):
     """REQUIREMENT-ID: WMDEB-011
 
     `tetron-wm-recommended` (a metapackage, Architecture all, built by
-    tetron-appstore like tetron-wm-essentials) Depends `tetron-wm-essentials (>= {minor})` and
-    Recommends the recommended set of WMINST-001: a curated pick in every
+    tetron-appstore like tetron-wm-essentials) depends on no other
+    collection package and Recommends the recommended set of WMINST-001: a curated pick in every
     category. A package it brings that has a service or a firewall is
     installed, never enabled, by this package.
     """
@@ -168,11 +169,16 @@ class ExtrasMetapackage(Requirement):
     """REQUIREMENT-ID: WMDEB-009
 
     `tetron-wm-extras` (a metapackage, Architecture all, built by
-    tetron-appstore like tetron-wm-essentials) Depends `tetron-wm-recommended (>= {minor})` and Recommends the
-    extras set of WMINST-001, apps added over time beyond the recommended
-    set (empty while none is chosen). Four sizes result: minimal
-    (tetron-wm), essentials (tetron-wm-desktop and tetron-wm-essentials),
-    recommended, extras. tetron-wm's release CI builds tetron-wm-desktop
+    tetron-appstore like tetron-wm-essentials) depends on no other
+    collection package and Recommends the extras set of WMINST-001, further
+    apps for special needs (empty while none is chosen). The collection
+    packages stand alone, so each installs only its own set; the suite
+    installer's sizes install them together: minimal (tetron-wm), essentials
+    (tetron-wm-desktop and tetron-wm-essentials), recommended (and
+    tetron-wm-recommended), extras (and tetron-wm-extras). A system with
+    the older chained packages keeps them through tetron-appstore's
+    `collection migrate`, which marks one apt installed as a dependency as
+    manually installed. tetron-wm's release CI builds tetron-wm-desktop
     once, on the amd64 job, and checks its Recommends install together
     with the tetron-wm deb; tetron-appstore's catalog release builds and
     checks the other three, versioned 0.15.N on their own (its
@@ -194,20 +200,21 @@ class AppListSingleSource(Requirement):
     """REQUIREMENT-ID: WMINST-001
 
     The app sets are tetron-appstore's collections, defined once there
-    (`collections/<name>.toml`, one app id per line): desktop (the tools
-    tetron-wm's features call), essentials, recommended and extras, each
-    including the smaller one. tetron-appstore's build writes the suite
+    (`collections/<name>.toml`, one app id per line): tetron-wm-tools (the
+    tools tetron-wm's features call; desktop in older catalogs),
+    essentials, recommended and extras. Each stands alone; a larger one
+    advises the smaller ones, which a picker ticks with it. tetron-appstore's build writes the suite
     installer's list, `assets/suite-apps.txt` (one
     `collection:group:check:apt:dnf:pacman:brew` line per member with a check,
     `collection:script:name` per app installed by its own method,
     `collection:release:check:repo:amd64-asset:arm64-asset` per member with a
-    release to fall back on; a reader that knows only sizes reads desktop as
-    essentials), carried in the catalog as `suite_apps`, and the
+    release to fall back on; tetron-wm-tools lines keep the name desktop,
+    which a reader that knows only sizes reads as essentials), carried in the catalog as `suite_apps`, and the
     Recommends of each collection's metapackage. tetron-wm has no app list:
     it reads the suite list from the catalog (`tetron_catalog::suite_apps`),
     and `packaging/desktop.toml` Recommends exactly what the catalog's
-    desktop collection recommends (CON-WD05), so a change to the desktop
-    collection reaches tetron-wm-desktop at the next tetron-wm release that
+    tetron-wm-tools collection recommends, less its Depends (CON-WD05), so
+    a change to that collection reaches tetron-wm-desktop at the next tetron-wm release that
     updates the crate.
     """
 

@@ -130,11 +130,15 @@ pub fn remove_plan(names: &[String]) -> Option<RemovePlan> {
 /// tetron-appstore's state file, else what it imports on its first run (the
 /// collection debs dpkg has and the suite installer's size).
 pub fn chosen_from(state: Option<&str>, suite_state: &str, has_deb: &dyn Fn(&str) -> bool) -> Vec<String> {
-    const ALL: [&str; 4] = ["desktop", "essentials", "recommended", "extras"];
+    const ALL: [&str; 4] = ["tetron-wm-tools", "essentials", "recommended", "extras"];
+    // The deb that brings each collection (tetron-wm-tools: tetron-wm-desktop).
+    const DEBS: [&str; 4] = ["tetron-wm-desktop", "tetron-wm-essentials", "tetron-wm-recommended", "tetron-wm-extras"];
     if let Some(m) = state.and_then(|s| serde_json::from_str::<Value>(s).ok()).and_then(|v| v.get("collections")?.as_object().cloned()) {
-        let mut names: Vec<String> = m.keys().cloned().collect();
+        // A state file from before the rename calls tetron-wm-tools desktop.
+        let mut names: Vec<String> = m.keys().map(|k| if k == "desktop" { ALL[0].to_string() } else { k.clone() }).collect();
         // Catalog order first, then any other name.
         names.sort_by_key(|n| (ALL.iter().position(|a| a == n).unwrap_or(ALL.len()), n.clone()));
+        names.dedup();
         return names;
     }
     let size = suite_state.lines().filter_map(|l| l.strip_prefix("size=")).next_back().unwrap_or("");
@@ -144,7 +148,7 @@ pub fn chosen_from(state: Option<&str>, suite_state: &str, has_deb: &dyn Fn(&str
         "extras" => 4,
         _ => 0,
     };
-    ALL.iter().enumerate().filter(|&(i, n)| i < upto || has_deb(&format!("tetron-wm-{n}"))).map(|(_, n)| n.to_string()).collect()
+    ALL.iter().zip(DEBS).enumerate().filter(|&(i, (_, d))| i < upto || has_deb(d)).map(|(_, (n, _))| n.to_string()).collect()
 }
 
 /// tetron-appstore's state file.
@@ -164,7 +168,7 @@ pub fn chosen_here() -> Vec<String> {
     chosen_from(state.as_deref(), &suite, &|p| info.join(format!("{p}.list")).is_file())
 }
 
-/// "desktop, essentials" (or "none") for Settings and About.
+/// "tetron-wm-tools, essentials" (or "none") for Settings and About.
 pub fn names_text(names: &[String]) -> String {
     if names.is_empty() { "none".into() } else { names.join(", ") }
 }
@@ -204,17 +208,17 @@ mod tests {
     use super::*;
 
     const LIST: &str = r#"{"collections":[
-        {"name":"desktop","description":"The tools tetron-wm uses.","advises":[],"chosen":true,"apps":24,"missing":[]},
-        {"name":"essentials","description":"One good app per need.","advises":["desktop"],"chosen":true,"apps":34,
+        {"name":"tetron-wm-tools","description":"The tools tetron-wm uses.","advises":[],"chosen":true,"apps":24,"missing":[]},
+        {"name":"essentials","description":"One good app per need.","advises":["tetron-wm-tools"],"chosen":true,"apps":34,
          "missing":[{"id":"nerd-font","key":"nerd-font","kind":"script","package":"","present":false}]},
-        {"name":"recommended","description":"A curated pick.","advises":["essentials","desktop"],"chosen":false,"apps":77,
+        {"name":"recommended","description":"A curated pick.","advises":["essentials","tetron-wm-tools"],"chosen":false,"apps":77,
          "missing":[{"id":"newsboat","key":"newsboat","kind":"package","package":"newsboat","present":false}]}]}"#;
 
     #[test]
     fn list_json_parses_into_collections() {
         let c = parse_list(LIST).unwrap();
         assert_eq!(c.len(), 3);
-        assert_eq!(c[2].advises, ["essentials", "desktop"]);
+        assert_eq!(c[2].advises, ["essentials", "tetron-wm-tools"]);
         assert!(c[1].chosen && !c[2].chosen && c[2].apps == 77);
         assert!(c[1].missing[0].is_script() && !c[2].missing[0].is_script());
         assert_eq!(c[2].missing[0].package, "newsboat");
@@ -232,12 +236,14 @@ mod tests {
     #[test]
     fn chosen_reads_the_state_file_else_the_import_rule() {
         let none = |_: &str| false;
-        let st = r#"{"collections":{"recommended":{"installed":[]},"desktop":{"installed":["x"]}}}"#;
-        assert_eq!(chosen_from(Some(st), "size=extras\n", &none), ["desktop", "recommended"], "the file wins, catalog order");
+        let st = r#"{"collections":{"recommended":{"installed":[]},"tetron-wm-tools":{"installed":["x"]}}}"#;
+        assert_eq!(chosen_from(Some(st), "size=extras\n", &none), ["tetron-wm-tools", "recommended"], "the file wins, catalog order");
+        let old = r#"{"collections":{"desktop":{"installed":[]},"extras":{"installed":[]}}}"#;
+        assert_eq!(chosen_from(Some(old), "", &none), ["tetron-wm-tools", "extras"], "the old name of tetron-wm-tools");
         assert!(chosen_from(Some(r#"{"collections":{}}"#), "size=extras\n", &none).is_empty(), "an empty file: none chosen");
-        assert_eq!(chosen_from(None, "size=desktop\n", &none), ["desktop", "essentials"]);
+        assert_eq!(chosen_from(None, "size=desktop\n", &none), ["tetron-wm-tools", "essentials"]);
         let debs = |p: &str| matches!(p, "tetron-wm-desktop" | "tetron-wm-essentials" | "tetron-wm-recommended");
-        assert_eq!(chosen_from(None, "", &debs), ["desktop", "essentials", "recommended"]);
+        assert_eq!(chosen_from(None, "", &debs), ["tetron-wm-tools", "essentials", "recommended"]);
         assert!(chosen_from(None, "", &none).is_empty());
         assert_eq!(names_text(&[]), "none");
     }
@@ -250,7 +256,7 @@ mod tests {
         assert!(c.contains("'/home/a b/.local/bin/tetron-appstore' collection install 'recommended' 'essentials' --yes --no-scripts"), "{c}");
         assert!(c.find("collection install").unwrap() < c.find("collection remove 'extras' --yes").unwrap(), "{c}");
         assert!(c.ends_with("read _"), "{c}");
-        let only = apply_command(bin, &["desktop".into()], &[], true);
+        let only = apply_command(bin, &["tetron-wm-tools".into()], &[], true);
         assert!(!only.contains("--no-scripts") && !only.contains("remove"), "{only}");
     }
 }

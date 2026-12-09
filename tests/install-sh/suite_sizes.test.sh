@@ -66,7 +66,7 @@ dpkg-divert --local --rename --divert /usr/bin/tetron-wm.packaged --add /usr/bin
 out="$(plan)"; ok "own build (diverted): kept under -y" "echo \"\$out\" | grep -q \"method=own wm=n\""
 out="$(plan --method deb)"; ok "own build with --method deb: back to the deb" "echo \"\$out\" | grep -q \"method=deb wm=y\""
 printf "#!/bin/sh\n[ \"\$1 \$2\" = \"collection list\" ] && echo {}\n" > /usr/local/bin/tetron-appstore; chmod +x /usr/local/bin/tetron-appstore
-out="$(plan --size recommended)"; ok "tetron-appstore with the collection command installs the apps" "echo \"\$out\" | grep -q \"apps: tetron-appstore collection install desktop essentials recommended\""
+out="$(plan --size recommended)"; ok "tetron-appstore with the collection command installs the apps" "echo \"\$out\" | grep -q \"apps: tetron-appstore collection install tetron-wm-tools essentials recommended\""
 printf "#!/bin/sh\nexit 2\n" > /usr/local/bin/tetron-appstore
 out="$(plan --size recommended)"; ok "an older tetron-appstore: the suite installs the apps" "! echo \"\$out\" | grep -q \"tetron-appstore collection\""
 rm /usr/local/bin/tetron-appstore

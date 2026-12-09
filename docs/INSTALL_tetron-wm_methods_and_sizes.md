@@ -42,10 +42,12 @@ curl -fsSL https://raw.githubusercontent.com/tetronos/tetron-wm/main/install.sh 
 | Package | What it installs |
 |---|---|
 | `tetron-wm_<version>_amd64.deb` (or `_arm64`) | tetron-wm, `tetron-wm-startpage`, `tetron-aimode` and the docs. Adds no other package. |
-| `tetron-wm-desktop_<version>_all.deb` | the tools tetron-wm's features use, as Recommends (apt installs Recommends by default; each can be removed later), and the two systemd units (not enabled). |
-| `tetron-wm-essentials_<version>_all.deb` | the essentials collection: depends on `tetron-wm-desktop` and recommends the essential apps. |
-| `tetron-wm-recommended_<version>_all.deb` | the recommended collection, on top of essentials. |
-| `tetron-wm-extras_<version>_all.deb` | the extras collection, on top of recommended. |
+| `tetron-wm-desktop_<version>_all.deb` | tetron-appstore (a Depends, from the tetronos apt repo) and the tools tetron-wm's features use (the tetron-wm-tools collection) as Recommends (apt installs Recommends by default; each can be removed later), and the two systemd units (not enabled). |
+| `tetron-wm-essentials_<version>_all.deb` | the essentials collection: recommends the essential apps. |
+| `tetron-wm-recommended_<version>_all.deb` | the recommended collection. |
+| `tetron-wm-extras_<version>_all.deb` | the extras collection. |
+
+Each collection package stands alone and brings only its own apps; install the ones you want together.
 
 ```sh
 sudo apt install ./tetron-wm_<version>_amd64.deb ./tetron-wm-desktop_<version>_all.deb ./tetron-wm-essentials_<version>_all.deb
@@ -125,7 +127,7 @@ The console goes on tty3 (Ctrl+Alt+F3), the same layout as TetronOS: tty1 (Ctrl+
 - Inside tetron-wm: **Settings > App Collections** shows the chosen collections and how many of their apps are missing, as tetron-appstore answers it (`tetron-appstore collection list`). Enter opens a box per collection (ticking one ticks the collections it advises, which can be unticked), a box for the apps with their own installers (ticked by default) and Apply. Apply shows a confirmation first: the apps it adds, what removing an unticked collection takes, the download size on Debian and Ubuntu. Then tetron-appstore installs and removes in a terminal window, where sudo can ask for your password; ticking an installed collection again adds what a newer release added. Remove takes only the apps tetron-appstore installed for that collection and no other chosen collection lists, and never a package another installed package needs. The same works from a shell: `tetron-appstore collection list`, `plan`, `install`, `remove` (each with `--json`).
 - From a shell: run the suite installer again with `--size essentials`, `--size recommended` or `--size extras` (`--no-scripts` leaves out the apps no distribution packages).
 
-Going down a collection on Debian and Ubuntu: `sudo apt remove tetron-wm-extras` (or `tetron-wm-recommended`, `tetron-wm-essentials`); the apps it brought stay until `sudo apt autoremove`.
+Leaving a collection on Debian and Ubuntu: `sudo apt remove tetron-wm-extras` (or `tetron-wm-recommended`, `tetron-wm-essentials`); the apps it brought stay until `sudo apt autoremove`. The others stay: no collection package depends on another. Older collection packages did (recommended depended on essentials), so apt may have marked a smaller one as installed only as a dependency; `tetron-appstore collection migrate` marks it as manually installed, and `collection install` and `remove` do this first.
 
 ## Updating
 

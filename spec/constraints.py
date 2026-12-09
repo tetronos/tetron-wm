@@ -56,9 +56,10 @@ class SuiteAppListGenerated(Constraint):
     """CONSTRAINT-ID: CON-WD05
 
     The recommends array of `packaging/desktop.toml` equals the recommends
-    of the desktop collection in the catalog tetron-wm is built with
+    of the tetron-wm-tools collection (desktop in older catalogs) in the
+    catalog tetron-wm is built with, less the names it Depends on
     (tetron-appstore's `assets/catalog.json` at the commit Cargo.lock pins,
-    WMINST-001), in order, so a desktop collection change that did not
+    WMINST-001), in order, so a tetron-wm-tools change that did not
     reach the deb fails the gate. The bundled tetron-wm-startpage helper's
     tests pass.
     ENFORCEMENT (reconcile.py): suite_apps.current is true.

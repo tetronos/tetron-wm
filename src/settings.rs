@@ -265,7 +265,7 @@ pub struct Settings {
     picker: Option<(PickFor, crate::listpicker::ListPicker)>,
 }
 
-/// "apt package, collections desktop, essentials" for Settings > About.
+/// "apt package, collections tetron-wm-tools, essentials" for Settings > About.
 /// The tetronos-ssh-temp helper is installed: on PATH, wherever the system
 /// puts it (WMNIX-004).
 pub fn remote_available() -> bool {
@@ -3118,7 +3118,7 @@ mod tests {
             apps: 5,
             missing: missing.iter().map(|m| App { id: m.to_string(), kind: "package".into(), package: m.to_string() }).collect(),
         };
-        Some(vec![c("desktop", &[], true, &[]), c("essentials", &["desktop"], true, &["tmux"]), c("recommended", &["essentials", "desktop"], false, &["lazygit", "tmux"])])
+        Some(vec![c("tetron-wm-tools", &[], true, &[]), c("essentials", &["tetron-wm-tools"], true, &["tmux"]), c("recommended", &["essentials", "tetron-wm-tools"], false, &["lazygit", "tmux"])])
     }
 
     #[test]
@@ -3128,7 +3128,7 @@ mod tests {
         s.apps_remove_planner = |_| Some(crate::collections::RemovePlan::default());
         s.enter_section(APP_COLLECTIONS);
         s.sel = 0;
-        assert!(screen(&s).contains("desktop, essentials, 1 missing: Enter for the cho"), "{}", screen(&s));
+        assert!(screen(&s).contains("tetron-wm-tools, essentials, 1 missing"), "{}", screen(&s));
         s.toggle();
         assert!(s.is_editing(), "the dialog takes the keys");
         let sc = screen(&s);
@@ -3269,9 +3269,9 @@ mod tests {
         let mut s = Settings::new(Config::default());
         s.enter_section(APP_COLLECTIONS);
         s.set_collections(fake_collections().as_deref());
-        assert!(s.apps_value().starts_with("desktop, essentials, 1 missing"), "{}", s.apps_value());
+        assert!(s.apps_value().starts_with("tetron-wm-tools, essentials, 1 missing"), "{}", s.apps_value());
         s.apps_missing = 0;
-        assert!(s.apps_value().starts_with("desktop, essentials:"), "{}", s.apps_value());
+        assert!(s.apps_value().starts_with("tetron-wm-tools, essentials:"), "{}", s.apps_value());
         s.apps_chosen.clear();
         assert!(s.apps_value().starts_with("none:"), "{}", s.apps_value());
     }

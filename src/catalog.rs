@@ -100,13 +100,17 @@ mod tests {
         assert!(!std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts").join("tetron-aimode").exists(), "moved to its own repository");
     }
 
-    /// CON-WD05: tetron-wm-desktop recommends exactly what the desktop
-    /// collection of the catalog tetron-wm is built with recommends.
+    /// CON-WD05: tetron-wm-desktop recommends exactly what the
+    /// tetron-wm-tools collection (desktop in older catalogs) of the catalog
+    /// tetron-wm is built with recommends, less what it depends on.
     #[test]
-    fn desktop_deb_recommends_the_desktop_collection() {
+    fn desktop_deb_recommends_the_tetron_wm_tools_collection() {
         let toml: toml::Table = include_str!("../packaging/desktop.toml").parse().unwrap();
-        let ours: Vec<&str> = toml["recommends"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-        let col = collections().iter().find(|c| c.name == "desktop").expect("desktop collection");
-        assert_eq!(ours, col.recommends);
+        let strs = |k: &str| -> Vec<&str> { toml[k].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect() };
+        let depends: Vec<&str> = strs("depends").iter().filter_map(|d| d.split_whitespace().next()).collect();
+        assert!(depends.contains(&"tetron-appstore"), "Settings and the Store run it");
+        let col = collections().iter().find(|c| c.name == "tetron-wm-tools" || c.name == "desktop").expect("tetron-wm-tools collection");
+        let want: Vec<&str> = col.recommends.iter().map(String::as_str).filter(|r| !depends.contains(r)).collect();
+        assert_eq!(strs("recommends"), want);
     }
 }
