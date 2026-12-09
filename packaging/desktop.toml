@@ -4,8 +4,10 @@
 # `apt install tetron-wm-desktop` installs tetron-wm plus the tools its
 # features use, because apt installs Recommends by default. Each name exists
 # in Debian 12 and 13 and Ubuntu 22.04 and 24.04, except tetron-ladybird
-# (amd64) and tetron-appstore, which come from the tetronos apt repo; apt
-# skips them where that repo is not configured.
+# (amd64), which comes from the tetronos apt repo; apt skips it where that
+# repo is not configured. tetron-appstore, also from that repo, is a
+# Depends: Settings > App Collections and the Store run it. The Recommends
+# are the tetron-wm-tools collection's, less what is a Depends (CON-WD05).
 # Tools Debian does not package (fresh, casttui, catt, uv, opencode,
 # a symbols Nerd Font) stay with install-tetron-wm-suite.sh
 # (the script lines of tetron-appstore's app list).
@@ -35,7 +37,7 @@ tetron-wm-fullscreen."""
 section = "metapackages"
 license = "MIT"
 homepage = "https://github.com/tetronos/tetron-wm"
-depends = ["tetron-wm (>= {minor})"]
+depends = ["tetron-wm (>= {minor})", "tetron-appstore"]
 recommends = [
   "mpv",
   "chafa",
@@ -60,7 +62,6 @@ recommends = [
   "mc",
   "vim",
   "tetron-ladybird",
-  "tetron-appstore",
   "fbi",
 ]
 # btop is a Recommends of tetron-wm-recommended, so not a Suggests here.

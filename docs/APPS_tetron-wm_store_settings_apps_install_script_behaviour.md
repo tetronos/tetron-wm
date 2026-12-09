@@ -2,7 +2,7 @@
 
 This describes the behaviour as of tetron-wm 0.15.6 plus commit b420150 (main, 2026-11-12). Three places install apps, and today each has its own engine with its own fallbacks. A rework into one engine (`tetron-wm collection install`) is planned; until it lands, this document is the reference for what happens.
 
-Words used here: a **collection** is a named group of apps (`minimal`, `essentials`, `recommended`, `extras`), each including the smaller ones. The current code and screens still call a collection a "size" (`--size`, `Installed:`) or a "set" (`Remove set`, "In the recommended set"); those words are quoted where they appear and are to be replaced by "collection". The **collection packages** are the Debian metapackages `tetron-wm-desktop`, `tetron-wm-essentials`, `tetron-wm-recommended` and `tetron-wm-extras`.
+Words used here: a **collection** is a named group of apps (`tetron-wm-tools`, `essentials`, `recommended`, `extras`); each stands alone, and a larger one advises the smaller ones, which a picker ticks with it. tetron-wm-tools was called `desktop`, the name its suite list lines keep. The current code and screens still call a collection a "size" (`--size`, `Installed:`) or a "set" (`Remove set`, "In the recommended set"); those words are quoted where they appear and are to be replaced by "collection". The **collection packages** are the Debian metapackages `tetron-wm-desktop`, `tetron-wm-essentials`, `tetron-wm-recommended` and `tetron-wm-extras`.
 
 ## 1. Where the app lists come from
 

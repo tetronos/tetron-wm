@@ -12,8 +12,11 @@ carry user-visible feature work and the occasional breaking config change.
 ### Changed
 - The `tetron-wm` deb ships `tetron-wm-apphost.service` (user unit, not enabled); `tetron-wm-desktop` no longer ships units.
 - The full screen helper unit `tetron-wm-fullscreen@.service` is the new optional package `tetron-wm-fullscreen`, only a Suggests of `tetron-wm-desktop`.
-- Settings > App Collections asks tetron-appstore (`tetron-appstore collection ... --json`) which collections are chosen and what they lack, and applies a change with it in a terminal window, so Settings, the Store and the command line give one answer. The dialog has a box per collection (Desktop, Essentials, Recommended, Extras); ticking one ticks the collections it advises, which can be unticked. Apply confirms first, listing what is installed and what removing an unticked collection takes: only what tetron-appstore installed for it, never a package another one needs. Without a tetron-appstore that has the command, the row offers to install it.
+- Settings > App Collections asks tetron-appstore (`tetron-appstore collection ... --json`) which collections are chosen and what they lack, and applies a change with it in a terminal window, so Settings, the Store and the command line give one answer. The dialog has a box per collection (tetron-wm tools, Essentials, Recommended, Extras); ticking one ticks the collections it advises, which can be unticked. Apply confirms first, listing what is installed and what removing an unticked collection takes: only what tetron-appstore installed for it, never a package another one needs. Without a tetron-appstore that has the command, the row offers to install it.
 - Settings > About names the chosen collections.
+- The desktop collection is now tetron-wm-tools, shown as "tetron-wm tools"; a state file or suite list with the old name is read as before.
+- tetron-wm-desktop Depends tetron-appstore (it was a Recommends), so Settings > App Collections and the Store always have it. Its Recommends are the tetron-wm-tools collection's, less tetron-appstore.
+- Collections stand alone: tetron-wm-essentials, -recommended and -extras no longer depend on each other or on tetron-wm-desktop. The installer moves the installed ones to a new release and no longer adds a smaller one.
 
 ### Removed
 - tetron-wm's own app presence checks and the "Remove set" row (apt remove plus autoremove of the size debs); tetron-appstore does both now.

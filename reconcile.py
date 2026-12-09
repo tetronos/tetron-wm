@@ -70,18 +70,22 @@ def catalog_file() -> Path:
 
 
 def check_suite_apps() -> dict:
-    """CON-WD05: packaging/desktop.toml recommends what the catalog's desktop collection recommends."""
+    """CON-WD05: packaging/desktop.toml recommends what the catalog's tetron-wm-tools
+    collection (desktop in older catalogs) recommends, less its Depends."""
     import subprocess
     path = catalog_file()
     cols = json.loads(path.read_text(encoding="utf-8")).get("collections", [])
-    want = next((c.get("recommends", []) for c in cols if c.get("name") == "desktop"), None)
-    have = tomllib.loads(Path("packaging/desktop.toml").read_text()).get("recommends", [])
+    deb = tomllib.loads(Path("packaging/desktop.toml").read_text())
+    depends = {d.split()[0] for d in deb.get("depends", [])}
+    want = next((c.get("recommends", []) for c in cols if c.get("name") in ("tetron-wm-tools", "desktop")), None)
+    want = None if want is None else [r for r in want if r not in depends]
+    have = deb.get("recommends", [])
     # The bundled tetron-wm-startpage helper's tests ride along.
     tests = subprocess.run([sys.executable, "-m", "unittest", "scripts/test_tetron_wm_startpage.py"],
                            capture_output=True, text=True)
     return {"current": want == have and tests.returncode == 0, "catalog": str(path),
             "missing": [r for r in (want or []) if r not in have], "extra": [r for r in have if r not in (want or [])],
-            "fix": "" if want == have else "set the recommends of packaging/desktop.toml to the desktop collection's (tetron-appstore)",
+            "fix": "" if want == have else "set the recommends of packaging/desktop.toml to the tetron-wm-tools collection's (tetron-appstore), less its depends",
             "tests": tests.stderr.strip().splitlines()[-1:]}
 
 

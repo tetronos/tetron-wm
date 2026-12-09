@@ -83,7 +83,7 @@ reset; dpkg -i $R/download/v9.9.8/tetron-wm_9.9.8-1_$arch.deb $R/download/v9.9.8
 check "installed tetron-wm-desktop moves to the release with tetron-wm" '[ $rc = 0 ] && [ "$(ver)" = 9.9.9-1 ] && [ "$(mver)" = 9.9.9-1 ]'
 
 reset; dpkg -i $R/download/v9.9.8/tetron-wm_9.9.8-1_$arch.deb $R/download/v9.9.8/tetron-wm-desktop_9.9.8-1_all.deb $R/download/v9.9.8/tetron-wm-recommended_9.9.8-1_all.deb >/dev/null; run v9.9.9; rc=$?
-check "size packages up to the largest installed move together; a smaller one missing is added" '[ $rc = 0 ] && [ "$(mver tetron-wm-recommended)" = 9.9.9-1 ] && [ "$(mver tetron-wm-essentials)" = 9.9.9-1 ] && [ "$(mver)" = 9.9.9-1 ]'
+check "installed size packages move together; one not installed is not added" '[ $rc = 0 ] && [ "$(mver tetron-wm-recommended)" = 9.9.9-1 ] && [ -z "$(mver tetron-wm-essentials)" ] && [ "$(mver)" = 9.9.9-1 ]'
 
 reset; dpkg -i $R/download/v9.9.8/tetron-wm_9.9.8-1_$arch.deb $R/download/v9.9.8/tetron-wm-desktop_9.9.8-1_all.deb >/dev/null; run v9.9.9; rc=$?
 check "only tetron-wm-desktop installed: essentials not added" '[ $rc = 0 ] && [ "$(mver)" = 9.9.9-1 ] && [ -z "$(mver tetron-wm-essentials)" ]'

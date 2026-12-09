@@ -206,19 +206,14 @@ asset_of() {
   printf '%s' "$ASSETS" | grep -o "${1}_[^\"/<> ]*_$2\.deb" | head -1 || true
 }
 deb_asset() { asset_of "$PKG" "$1"; }
-# The size debs of this release up to the largest one installed here, so they
-# move to the release with tetron-wm (a new Recommends then arrives with the
-# update) and a larger size finds the smaller ones it depends on.
+# The size debs of this release that are installed here, so they move to the
+# release with tetron-wm (a new Recommends then arrives with the update). The
+# collection packages stand alone: one not installed is never added.
 meta_assets() {
-  top=""
   for m in tetron-wm-desktop tetron-wm-essentials tetron-wm-recommended tetron-wm-extras; do
-    dpkg-query -W -f='${db:Status-Status}' "$m" 2>/dev/null | grep -qx installed && top="$m"
-  done
-  [ -n "$top" ] || return 0
-  for m in tetron-wm-desktop tetron-wm-essentials tetron-wm-recommended tetron-wm-extras; do
+    dpkg-query -W -f='${db:Status-Status}' "$m" 2>/dev/null | grep -qx installed || continue
     a="$(asset_of "$m" all)"
     [ -n "$a" ] && printf '%s ' "$a"
-    [ "$m" = "$top" ] && break
   done
   return 0
 }

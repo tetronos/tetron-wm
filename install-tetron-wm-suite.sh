@@ -1027,9 +1027,9 @@ appstore_collections() {
 # The collections of a size: each size advises the ones below it.
 size_collections() {
   case "$1" in
-    essentials) echo "desktop essentials" ;;
-    recommended) echo "desktop essentials recommended" ;;
-    extras) echo "desktop essentials recommended extras" ;;
+    essentials) echo "tetron-wm-tools essentials" ;;
+    recommended) echo "tetron-wm-tools essentials recommended" ;;
+    extras) echo "tetron-wm-tools essentials recommended extras" ;;
   esac
 }
 

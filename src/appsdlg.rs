@@ -128,8 +128,12 @@ fn fit(s: &str, width: usize) -> String {
     t
 }
 
-/// "recommended" as "Recommended".
+/// "recommended" as "Recommended"; tetron-wm-tools keeps its lower-case
+/// name: "tetron-wm tools".
 fn title(name: &str) -> String {
+    if let Some(rest) = name.strip_prefix("tetron-wm-") {
+        return format!("tetron-wm {rest}");
+    }
     let mut c = name.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
@@ -407,7 +411,7 @@ impl AppsDlg {
                 let sel = i == self.sel;
                 let line = if i < self.colls.len() {
                     let tick = if self.ticked[i] { "[x]" } else { "[ ]" };
-                    format!("{tick} {:<12} {}", title(&self.colls[i].name), self.state_of(i))
+                    format!("{tick} {:<15} {}", title(&self.colls[i].name), self.state_of(i))
                 } else if i == self.checkbox_row() {
                     let tick = if self.scripts { "[x]" } else { "[ ]" };
                     format!("{tick} also the apps with their own installers")
@@ -527,10 +531,10 @@ mod tests {
     fn dlg(apt: bool) -> AppsDlg {
         AppsDlg::new(
             vec![
-                coll("desktop", &[], true, vec![]),
-                coll("essentials", &["desktop"], true, vec![app("tmux", "package"), app("opencode", "script")]),
-                coll("recommended", &["essentials", "desktop"], false, vec![app("lazygit", "package"), app("tmux", "package"), app("glow", "release")]),
-                coll("extras", &["recommended", "essentials", "desktop"], false, vec![app("git", "package")]),
+                coll("tetron-wm-tools", &[], true, vec![]),
+                coll("essentials", &["tetron-wm-tools"], true, vec![app("tmux", "package"), app("opencode", "script")]),
+                coll("recommended", &["essentials", "tetron-wm-tools"], false, vec![app("lazygit", "package"), app("tmux", "package"), app("glow", "release")]),
+                coll("extras", &["recommended", "essentials", "tetron-wm-tools"], false, vec![app("git", "package")]),
             ],
             apt,
         )
@@ -568,7 +572,7 @@ mod tests {
         d.sel = 0;
         d.enter(); // untick desktop: a chosen one, so it is removed
         assert_eq!(d.to_install(), ["essentials", "recommended"]);
-        assert_eq!(d.to_remove(), ["desktop"]);
+        assert_eq!(d.to_remove(), ["tetron-wm-tools"]);
         d.sel = d.apply_row();
         assert_eq!(d.enter(), Outcome::Plan, "Settings asks what removing takes");
         assert_eq!(d.confirm_with(Some(RemovePlan { debs: vec![], apps: vec!["ncdu".into()] })), Outcome::None, "not apt: no download size");
@@ -580,7 +584,7 @@ mod tests {
         d.enter();
         d.confirm_with(None);
         d.side();
-        assert_eq!(d.enter(), Outcome::Apply { install: vec!["essentials".into(), "recommended".into()], remove: vec!["desktop".into()], scripts: true });
+        assert_eq!(d.enter(), Outcome::Apply { install: vec!["essentials".into(), "recommended".into()], remove: vec!["tetron-wm-tools".into()], scripts: true });
     }
 
     #[test]
@@ -635,13 +639,13 @@ mod tests {
     fn renders_choices_and_confirmation() {
         let mut d = dlg(true);
         let s = text(&d, 120, 30);
-        assert!(s.contains("Chosen: desktop, essentials, 2 missing"), "{s}");
-        assert!(s.contains("[x] Desktop      all installed") && s.contains("[x] Essentials   2 missing"), "{s}");
-        assert!(s.contains("[ ] Recommended  10 apps") && s.contains("[ Apply ]") && s.contains("[x] also"), "{s}");
+        assert!(s.contains("Chosen: tetron-wm-tools, essentials, 2 missing"), "{s}");
+        assert!(s.contains("[x] tetron-wm tools all installed") && s.contains("[x] Essentials      2 missing"), "{s}");
+        assert!(s.contains("[ ] Recommended     10 apps") && s.contains("[ Apply ]") && s.contains("[x] also"), "{s}");
         d.sel = 2;
         d.enter();
         let s = text(&d, 120, 30);
-        assert!(s.contains("[x] Recommended  3 to add"), "{s}");
+        assert!(s.contains("[x] Recommended     3 to add"), "{s}");
         d.sel = 1;
         d.side();
         d.side(); // essentials off then on: recommended stays
@@ -650,15 +654,15 @@ mod tests {
         assert!(s.contains("Extras: The extras apps; advises extras") || s.contains("Extras: The extras apps. "), "{s}");
         d.sel = 0;
         d.side();
-        assert!(text(&d, 120, 30).contains("[ ] Desktop      remove"));
+        assert!(text(&d, 120, 30).contains("[ ] tetron-wm tools remove"));
         d.sel = 2;
-        assert!(text(&d, 120, 30).contains("advises desktop, not ticked"), "the advised one left out is named");
+        assert!(text(&d, 120, 30).contains("advises tetron-wm-tools, not ticked"), "the advised one left out is named");
         d.sel = d.apply_row();
         d.enter();
         d.confirm_with(Some(RemovePlan { debs: vec![], apps: vec![] }));
         d.set_download(Some(crate::packaging::AptEstimate { download: 42_000_000, grow: 0 }));
         let s = text(&d, 120, 30);
-        assert!(s.contains("Apply: 4 apps to add, download about 42 MB; remove desktop"), "{s}");
+        assert!(s.contains("Apply: 4 apps to add, download about 42 MB; remove tetron-wm-tools"), "{s}");
         assert!(s.contains("opencode (its own installer)") && s.contains("nothing tetron-appstore installed") && s.contains("[ Install ]"), "{s}");
     }
 
@@ -683,6 +687,7 @@ mod tests {
         assert_eq!(fit("abcdef", 4), "abc\u{2026}");
         assert_eq!(fit("abc", 4), "abc");
         assert_eq!(title("recommended"), "Recommended");
+        assert_eq!(title("tetron-wm-tools"), "tetron-wm tools");
     }
 
     /// At the width Settings gives the dialog no word is cut.
