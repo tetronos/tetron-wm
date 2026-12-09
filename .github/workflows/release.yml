@@ -186,6 +186,17 @@ jobs:
           out: deb-desktop-out
           test: "false"
 
+      - name: Build tetron-wm-fullscreen .deb
+        id: fullscreen
+        if: matrix.deb_arch == 'amd64'
+        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        with:
+          deb-toml: packaging/fullscreen.toml
+          version: ${{ needs.decide.outputs.tag }}
+          maintainer: ${{ vars.DEB_MAINTAINER }}
+          out: deb-fullscreen-out
+          test: "false"
+
       - name: Test tetron-wm-desktop with its Recommends
         if: matrix.deb_arch == 'amd64'
         run: packaging/test-metapackages.sh "${{ steps.deb.outputs.deb }}" "${{ steps.desktop.outputs.deb }}"
@@ -198,3 +209,12 @@ jobs:
           files: |
             ${{ steps.desktop.outputs.deb }}
             ${{ steps.desktop.outputs.sha256 }}
+
+      - name: Attach tetron-wm-fullscreen to release
+        if: matrix.deb_arch == 'amd64'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.decide.outputs.tag }}
+          files: |
+            ${{ steps.fullscreen.outputs.deb }}
+            ${{ steps.fullscreen.outputs.sha256 }}

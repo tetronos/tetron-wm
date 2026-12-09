@@ -1464,6 +1464,14 @@ impl SessionCore {
                 self.refresh_waiter = true;
                 self.hand_over(vec!["@waiter".to_string(), if on { "on" } else { "off" }.to_string()]);
             }
+            Some(crate::settings::SettingsAction::ApphostService(on)) => {
+                // The same code as `tetron-wm service install` / `uninstall`, in a
+                // window so its output can be read.
+                let exe = crate::paths::stable_self_path().to_string_lossy().into_owned();
+                let verb = if on { "install" } else { "uninstall" };
+                let dir = dirs::home_dir().unwrap_or_default();
+                self.run_in_window("Apphost service".into(), format!("'{exe}' service {verb}"), dir);
+            }
             Some(crate::settings::SettingsAction::RestartApphost) => {
                 self.restart_apphost();
             }

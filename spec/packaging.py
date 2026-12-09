@@ -116,19 +116,26 @@ class DesktopMetapackage(Requirement):
     installing it together with that job's tetron-wm .deb in a clean
     container with the tetronos apt repo configured, Recommends included.
 
-    It ships two systemd units and enables neither (no maintainer scripts):
-    the full screen waiter template
+    It ships no systemd unit. The full screen waiter template
     /usr/lib/systemd/system/tetron-wm-fullscreen@.service (instance = user
-    name, `User=%i`, VT 9, `/usr/bin/tetron-wm fullscreen-waiter --vt 9`)
-    and the app server user unit
-    /usr/lib/systemd/user/tetron-wm-apphost.service (through a login shell,
-    for the PATH and locale of a login). Settings > Windows switches the
-    waiter instance of the running user (the unit an older suite installer
-    wrote, `tetron-wm-fullscreen.service`, wins where it exists); the daemon
-    starts the apphost unit when it is enabled for the user and otherwise
-    spawns the apphost itself. The suite script enables the template
-    instance when tetron-wm-desktop is installed and the VT is 9, replacing
-    a unit it wrote earlier.
+    name, `User=%i`, VT 9, `/usr/bin/tetron-wm fullscreen-waiter --vt 9`) is
+    the separate package `tetron-wm-fullscreen` (Architecture all, Depends
+    `tetron-wm (>= {minor})`, only a Suggests of this one, no maintainer
+    scripts, nothing enabled). Settings > Windows switches the waiter instance
+    of the running user (the unit an older suite installer wrote,
+    `tetron-wm-fullscreen.service`, wins where it exists). The suite script
+    enables the template instance when the unit is installed and the VT is 9,
+    replacing a unit it wrote earlier.
+
+    The app server user unit /usr/lib/systemd/user/tetron-wm-apphost.service
+    (through a login shell, for the PATH and locale of a login) is shipped by
+    the `tetron-wm` package (WMDEB-006), not enabled (mkdeb forbids a package
+    enabling a service). Settings > Windows > Keep apps alive and
+    `tetron-wm service install` install the per-user service (launchd on
+    macOS, systemd --user, or a ~/.profile block); the TetronOS Desktop
+    enables the packaged unit for every user. The daemon starts the unit when
+    it is enabled for the user and otherwise spawns the apphost itself, as
+    tmux starts its server on first use.
     """
 
 

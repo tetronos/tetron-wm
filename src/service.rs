@@ -313,6 +313,39 @@ pub fn ensure_started() -> bool {
     }
 }
 
+/// How the apphost service stands for this user (Settings > Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppService {
+    /// No service: the daemon starts the apphost itself when needed.
+    Off,
+    /// Installed for this user (`service install`).
+    User,
+    /// Enabled for every user by a package or the system (TetronOS).
+    System,
+    /// No launchd, systemd or ~/.profile route on this platform.
+    Unsupported,
+}
+
+/// The service state for Settings. Shells out to systemctl, so call it on
+/// opening the section, not on every frame.
+pub fn app_service() -> AppService {
+    let user = match backend() {
+        Backend::Launchd => launchd_plist_path().is_some_and(|p| p.exists()),
+        Backend::Systemd => systemd_unit_path().is_some_and(|p| p.exists()),
+        Backend::Profile => profile_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .is_some_and(|t| t.contains(PROFILE_START)),
+        Backend::Unsupported => return AppService::Unsupported,
+    };
+    if user {
+        AppService::User
+    } else if packaged_unit_enabled() {
+        AppService::System
+    } else {
+        AppService::Off
+    }
+}
+
 /// Print which backend is used and whether the apphost is currently running.
 pub fn status() -> io::Result<()> {
     let running =

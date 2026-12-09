@@ -122,7 +122,7 @@ def check_parity() -> dict:
     problems = []
     steps = set(re.findall(r"^# ── Step ([0-9a-z]+):", Path("install-tetron-wm-suite.sh").read_text(), re.M))
     rows = tomllib.loads(Path("packaging/parity.toml").read_text()).get("row", [])
-    shipped = {Path(f["dst"]).name for f in tomllib.loads(Path("packaging/desktop.toml").read_text()).get("files", [])}
+    shipped = {Path(f["dst"]).name for t in ("deb", "desktop", "fullscreen") for f in tomllib.loads(Path(f"packaging/{t}.toml").read_text()).get("files", [])}
     for i, r in enumerate(rows):
         where = f"packaging/parity.toml row {i + 1} (step {r.get('step')})"
         if r.get("step") not in steps:
@@ -131,7 +131,7 @@ def check_parity() -> dict:
             v = str(r.get(k, "")).strip()
             if not v or v == "none" or (v.startswith("none") and not v.startswith("none: ")) or v == "none:":
                 problems.append(f"{where}: {k} must name the path or say \"none: <why>\"")
-        problems += [f"{where}: unit {u} is not in packaging/desktop.toml files" for u in r.get("iso_units", []) if u not in shipped]
+        problems += [f"{where}: unit {u} is not in the files of packaging/deb.toml, desktop.toml or fullscreen.toml" for u in r.get("iso_units", []) if u not in shipped]
     problems += [f"install-tetron-wm-suite.sh step {s} has no row in packaging/parity.toml" for s in sorted(steps - {r.get("step") for r in rows})]
     return {"ok": not problems and bool(steps), "steps": sorted(steps), "problems": problems}
 

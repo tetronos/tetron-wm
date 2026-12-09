@@ -101,14 +101,14 @@ inapp = "none: set up before tetron-wm runs"
 [[row]]
 step = "4b"
 what = "apphost as a user service (apps survive UI reloads, restart on a crash)"
-deb = "tetron-wm-desktop ships tetron-wm-apphost.service (user unit), not enabled"
+deb = "tetron-wm ships tetron-wm-apphost.service (user unit), not enabled"
 iso = "enabled for every user (systemctl --global enable)"
-inapp = "none: tetron-wm starts the apphost itself when no service is enabled"
+inapp = "Settings > Windows > Keep apps alive (same as tetron-wm service install); without it tetron-wm starts the apphost itself"
 iso_units = ["tetron-wm-apphost.service"]
 
 [[row]]
 step = "4c"
 what = "full screen video helper on tty9"
-deb = "tetron-wm-desktop ships tetron-wm-fullscreen@.service, not enabled"
+deb = "tetron-wm-fullscreen (only suggested) ships tetron-wm-fullscreen@.service, not enabled"
 iso = "not enabled (vtium plays video at full resolution); an existing instance is left"
 inapp = "Settings > Windows > Full screen helper service"

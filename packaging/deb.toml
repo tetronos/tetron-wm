@@ -44,6 +44,14 @@ src = "../scripts/tetron-wm-startpage"
 dst = "usr/bin/tetron-wm-startpage"
 mode = "0755"
 
+# The app server as a user service, not enabled by the package (a deb never
+# enables a service): Settings > Windows or `tetron-wm service install` turns
+# it on for one user, the TetronOS Desktop enables it for every user.
+[[files]]
+src = "systemd/tetron-wm-apphost.service"
+dst = "usr/lib/systemd/user/tetron-wm-apphost.service"
+mode = "0644"
+
 [[files]]
 src = "../README.md"
 dst = "usr/share/doc/tetron-wm/README.md"

@@ -95,6 +95,9 @@ pub enum SettingsAction {
     /// Windows section: enable and start (`true`) or disable and stop the full
     /// screen waiter service. Runs `sudo systemctl` on the real terminal.
     WaiterService(bool),
+    /// Windows section: install (`true`) or remove (`false`) the per-user
+    /// apphost service, the same as `tetron-wm service install` / `uninstall`.
+    ApphostService(bool),
     /// Display: set the screen brightness to this percent now (machine
     /// state, never written to the config).
     BrightnessSet(u8),
@@ -228,6 +231,8 @@ pub struct Settings {
     /// The waiter service as of open / the last section entry (a shell-out, so
     /// never per frame).
     waiter: crate::fullscreen::Service,
+    /// The apphost service as of open / the last section entry.
+    apphost_svc: crate::service::AppService,
     /// Display: the backlight in percent as of open / entering Display (and
     /// after each change); `None` without a backlight.
     brightness: Option<u8>,
@@ -284,7 +289,7 @@ impl Settings {
             apphost_outdated: false, cfg, section: 0, sel: 0, action: None, update_status: String::new(),
             edit: None, text: None, stage_bg, stage_fg, previewing: false, colors_live: true,
             sound: None, outputs: Vec::new(), in_sidebar: false, wallpaper_note: None,
-            waiter: crate::fullscreen::service_state(), brightness: crate::brightness::read_pct(), cfg_exists: config_file_exists(), reset_armed: false,
+            waiter: crate::fullscreen::service_state(), apphost_svc: crate::service::app_service(), brightness: crate::brightness::read_pct(), cfg_exists: config_file_exists(), reset_armed: false,
             themes_status: String::new(), themes_busy: false, install_info: install_info(),
             apps_size: crate::packaging::installed_size(), apps_missing: Vec::new(), apps_dlg: None, picker: None, have_curl: crate::catalog::is_installed("curl"),
         }.with_wallpaper_note()
@@ -324,6 +329,10 @@ impl Settings {
     }
 
     /// Replace the waiter service state (after a refresh or a switch).
+    pub fn set_apphost_svc(&mut self, st: crate::service::AppService) {
+        self.apphost_svc = st;
+    }
+
     pub fn set_waiter(&mut self, st: crate::fullscreen::Service) {
         self.waiter = st;
     }
@@ -357,6 +366,7 @@ impl Settings {
             self.action = Some(SettingsAction::RefreshSound);
         } else if i == WINDOWS {
             self.waiter = crate::fullscreen::service_state();
+            self.apphost_svc = crate::service::app_service();
         } else if i == DISPLAY {
             self.brightness = crate::brightness::read_pct();
         } else if i == CONFIG_EDIT {
@@ -669,7 +679,7 @@ impl Settings {
     /// Number of interactive rows in the current section.
     fn item_count(&self) -> usize {
         match self.section {
-            WINDOWS => 10,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service
+            WINDOWS => 11,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service, apphost service
             APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop show files, desktop icons, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
             LAUNCHER => self.cfg.launcher.len() + 3,  // custom apps, "＋ Add app…", Power menu, Launcher label
@@ -934,6 +944,14 @@ impl Settings {
             (WINDOWS, 8) => self.cfg.fullscreen = flip(self.cfg.fullscreen, dir),
             (WINDOWS, 9) if self.waiter != crate::fullscreen::Service::Missing => {
                 self.action = Some(SettingsAction::WaiterService(self.waiter != crate::fullscreen::Service::Running));
+            }
+            (WINDOWS, 10) => {
+                use crate::service::AppService::*;
+                match self.apphost_svc {
+                    Off => self.action = Some(SettingsAction::ApphostService(true)),
+                    User => self.action = Some(SettingsAction::ApphostService(false)),
+                    System | Unsupported => {}
+                }
             }
             // Enter lists the themes (WMAST-002's pick list); Left/Right still step.
             (APPEARANCE, 0) if dir == 0 => self.open_theme_picker(),
@@ -1480,6 +1498,14 @@ impl Settings {
                     crate::fullscreen::Service::Running => "running (Enter stops, sudo)",
                 };
                 self.row(&mut buf, cx, 12, 9, "Full screen helper service", waiter.into());
+                use crate::service::AppService::*;
+                let apphost = match self.apphost_svc {
+                    Off => "off (Enter installs; restarts apps on a crash)",
+                    User => "on (Enter removes)",
+                    System => "on for every user (system)",
+                    Unsupported => "not available here",
+                };
+                self.row(&mut buf, cx, 13, 10, "Keep apps alive (apphost service)", apphost.into());
             }
             APPEARANCE => {
                 self.row(&mut buf, cx, 3, 0, "Theme", self.theme_value());
@@ -2680,11 +2706,28 @@ mod tests {
     }
 
     #[test]
+    fn apphost_service_row_installs_removes_and_is_inert_when_system() {
+        use crate::service::AppService::*;
+        let mut s = Settings::new(Config::default());
+        s.section = WINDOWS;
+        s.sel = 10;
+        s.set_apphost_svc(Off);
+        s.toggle();
+        assert_eq!(s.take_action(), Some(SettingsAction::ApphostService(true)));
+        s.set_apphost_svc(User);
+        s.toggle();
+        assert_eq!(s.take_action(), Some(SettingsAction::ApphostService(false)));
+        s.set_apphost_svc(System);
+        s.toggle();
+        assert_eq!(s.take_action(), None);
+    }
+
+    #[test]
     fn newly_surfaced_keys_edit_config() {
         use crate::iconset::IconStyle;
         let mut s = Settings::new(Config::default());
         s.section = WINDOWS;
-        assert_eq!(s.item_count(), 10);
+        assert_eq!(s.item_count(), 11);
         s.sel = 7;
         let before = s.config().natural_scroll;
         s.toggle();

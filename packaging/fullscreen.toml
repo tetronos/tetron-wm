@@ -1,0 +1,21 @@
+# tetron-wm-fullscreen: the full screen video helper on tty9, for the few who
+# need it (a metapackage for mkdeb, Architecture all). Spec: spec/packaging.py
+# (WMDEB-007). tetron-wm plays video and images without it where mpv can use
+# the screen (vtium shows video at full resolution).
+name = "tetron-wm-fullscreen"
+description = "tetron-wm full screen video helper on tty9"
+long_description = """
+Ships the systemd unit tetron-wm-fullscreen@.service (one instance per user,
+VT 9) that switches the console to a spare VT to show video and images at
+full resolution. It enables nothing: Settings > Windows > Full screen helper
+service starts or stops the instance of the running user."""
+section = "utils"
+license = "MIT"
+homepage = "https://github.com/tetronos/tetron-wm"
+depends = ["tetron-wm (>= {minor})"]
+
+# systemd unit, not enabled by the package (no maintainer scripts).
+[[files]]
+src = "systemd/tetron-wm-fullscreen@.service"
+dst = "usr/lib/systemd/system/tetron-wm-fullscreen@.service"
+mode = "0644"

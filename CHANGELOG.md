@@ -6,6 +6,13 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- Settings > Windows > Keep apps alive (apphost service): installs or removes the per-user apphost service, the same as `tetron-wm service install` / `uninstall` (launchd, systemd --user or a ~/.profile block). Shows "on for every user" and does nothing where a package or the system enabled the unit.
+
+### Changed
+- The `tetron-wm` deb ships `tetron-wm-apphost.service` (user unit, not enabled); `tetron-wm-desktop` no longer ships units.
+- The full screen helper unit `tetron-wm-fullscreen@.service` is the new optional package `tetron-wm-fullscreen`, only a Suggests of `tetron-wm-desktop`.
+
 ## [0.15.43] — 2026-12-07
 
 ### Fixed
