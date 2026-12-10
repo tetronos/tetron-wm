@@ -1,0 +1,59 @@
+name: Packaging
+
+# WMDEB-012. On a pull request that touches packaging (or the version), build
+# the debs the release builds, with the same pinned mkdeb, and run the same
+# checks: tetron-wm-desktop with its Recommends, and the upgrade from what the
+# tetronos apt repo has now. A packaging change that would break a release or
+# an apt upgrade fails here, before the merge.
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "Cargo.toml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/packaging.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  debs:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - run: cargo build --release --locked
+      - name: Build .deb
+        id: deb
+        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        with:
+          binary: target/release/tetron-wm
+          deb-toml: packaging/deb.toml
+          version: ${{ steps.v.outputs.version }}
+          arch: amd64
+          maintainer: "TetronOS CI <ci@example.invalid>"
+          smoke: tetron-wm --version
+      - name: Build tetron-wm-desktop .deb
+        id: desktop
+        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        with:
+          deb-toml: packaging/desktop.toml
+          version: ${{ steps.v.outputs.version }}
+          maintainer: "TetronOS CI <ci@example.invalid>"
+          out: deb-desktop-out
+          test: "false"
+      - name: Build tetron-wm-fullscreen .deb
+        id: fullscreen
+        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        with:
+          deb-toml: packaging/fullscreen.toml
+          version: ${{ steps.v.outputs.version }}
+          maintainer: "TetronOS CI <ci@example.invalid>"
+          out: deb-fullscreen-out
+          test: "false"
+      - name: tetron-wm-desktop with its Recommends
+        run: packaging/test-metapackages.sh "${{ steps.deb.outputs.deb }}" "${{ steps.desktop.outputs.deb }}"
+      - name: Upgrade from the published packages
+        run: packaging/test-upgrade.sh "${{ steps.deb.outputs.deb }}" "${{ steps.desktop.outputs.deb }}" "${{ steps.fullscreen.outputs.deb }}"
