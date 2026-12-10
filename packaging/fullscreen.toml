@@ -13,6 +13,9 @@ section = "utils"
 license = "MIT"
 homepage = "https://github.com/tetronos/tetron-wm"
 depends = ["tetron-wm (>= {minor})"]
+# tetron-wm-fullscreen@.service moved here from tetron-wm-desktop in 0.15.44 (WMDEB-012).
+breaks = ["tetron-wm-desktop (<< 0.15.44)"]
+replaces = ["tetron-wm-desktop (<< 0.15.44)"]
 
 # systemd unit, not enabled by the package (no maintainer scripts).
 [[files]]
