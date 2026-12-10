@@ -25,9 +25,8 @@ permissions:
 
 jobs:
   # Decide whether this event should cut a release, and under which tag. A push
-  # to main releases only when Cargo.toml's version changed to a tag that does
-  # not yet exist — so ordinary merges are free and a version bump is the single
-  # release trigger. Tag pushes and manual dispatches always release.
+  # to main releases when Cargo.toml's version has no tag yet — so ordinary
+  # merges are free and a version bump is the single release trigger. Tag pushes and manual dispatches always release.
   decide:
     runs-on: ubuntu-latest
     outputs:
@@ -36,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 1
           fetch-tags: ${{ github.ref_type != 'tag' }}
       - id: d
         run: |
@@ -48,15 +47,13 @@ jobs:
             echo "tag=${{ github.ref_name }}" >>"$GITHUB_OUTPUT"
             echo "release=true" >>"$GITHUB_OUTPUT"
           else
-            # push to main: release only when the version is new.
+            # push to main: release when Cargo.toml's version has no tag yet,
+            # whatever commit changed it (a fix merged after the bump used to
+            # see "version unchanged" against HEAD~1 and release nothing).
             tag="v$ver"
-            prev="$(git show HEAD~1:Cargo.toml 2>/dev/null | grep -m1 '^version' | sed -E 's/.*"(.*)".*/\1/' || true)"
-            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
               echo "release=false" >>"$GITHUB_OUTPUT"
               echo "Tag $tag already exists — nothing to release."
-            elif [ "$ver" = "$prev" ]; then
-              echo "release=false" >>"$GITHUB_OUTPUT"
-              echo "Version unchanged ($ver) — nothing to release."
             else
               echo "tag=$tag" >>"$GITHUB_OUTPUT"
               echo "release=true" >>"$GITHUB_OUTPUT"
@@ -69,14 +66,19 @@ jobs:
       # action-gh-release; the v0.2.11 run left the loser holding an orphaned
       # draft release with its binary while the real release shipped 3 of 4
       # assets. With the release existing up front, builders only ever attach.
-      - name: Create release up front
+      # As a DRAFT: apt (tetronos/apt build-repo.py), install.sh and the
+      # in-app updater ignore drafts, and a draft creates no tag. The publish
+      # job below makes it public only when every build job passed, so a
+      # failed run leaves nothing published and can simply run again (an
+      # existing draft for the tag is reused).
+      - name: Create the draft release up front
         if: steps.d.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ steps.d.outputs.tag }}"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft \
               --target "$GITHUB_SHA" --title "$tag" \
               --notes "See CHANGELOG.md for the full release notes."
 
@@ -130,15 +132,6 @@ jobs:
       - name: Package
         run: tar -C target/${{ matrix.target }}/release -czf tetron-wm-${{ matrix.target }}.tar.gz tetron-wm
 
-      - name: Attach to release
-        uses: softprops/action-gh-release@v2
-        with:
-          # Creates the tag (at this run's commit) and the release if missing,
-          # else attaches to the existing tag's release.
-          tag_name: ${{ needs.decide.outputs.tag }}
-          body: "See CHANGELOG.md for the full release notes."
-          files: tetron-wm-${{ matrix.target }}.tar.gz
-
       # .deb for Debian and Ubuntu (WMDEB-006, spec/packaging.py), built from the
       # binary packaged above by the shared build-deb action, pinned to a full
       # commit SHA. The action installs the deb in a clean debian:trixie
@@ -157,15 +150,6 @@ jobs:
           arch: ${{ matrix.deb_arch }}
           maintainer: ${{ vars.DEB_MAINTAINER }}
           smoke: tetron-wm --version
-
-      - name: Attach .deb to release
-        if: matrix.deb_arch != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.decide.outputs.tag }}
-          files: |
-            ${{ steps.deb.outputs.deb }}
-            ${{ steps.deb.outputs.sha256 }}
 
       # tetron-wm-desktop (WMDEB-007) is a metapackage (Architecture all),
       # so it is built once, on the amd64 job. The action's own install test
@@ -201,20 +185,37 @@ jobs:
         if: matrix.deb_arch == 'amd64'
         run: packaging/test-metapackages.sh "${{ steps.deb.outputs.deb }}" "${{ steps.desktop.outputs.deb }}"
 
-      - name: Attach tetron-wm-desktop to release
+      # Upgrade from what the tetronos apt repo has now (WMDEB-012): a file
+      # that moved between packages without Breaks and Replaces fails here,
+      # before anything is attached.
+      - name: Upgrade test from the published packages
         if: matrix.deb_arch == 'amd64'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.decide.outputs.tag }}
-          files: |
-            ${{ steps.desktop.outputs.deb }}
-            ${{ steps.desktop.outputs.sha256 }}
+        run: packaging/test-upgrade.sh "${{ steps.deb.outputs.deb }}" "${{ steps.desktop.outputs.deb }}" "${{ steps.fullscreen.outputs.deb }}"
 
-      - name: Attach tetron-wm-fullscreen to release
-        if: matrix.deb_arch == 'amd64'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.decide.outputs.tag }}
-          files: |
-            ${{ steps.fullscreen.outputs.deb }}
-            ${{ steps.fullscreen.outputs.sha256 }}
+      # Everything is attached in one step, after every build and test of
+      # this job passed, to the draft the decide job made (--clobber: a rerun
+      # replaces what a failed run uploaded).
+      - name: Attach to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          files=(tetron-wm-${{ matrix.target }}.tar.gz)
+          for f in "${{ steps.deb.outputs.deb }}" "${{ steps.deb.outputs.sha256 }}" \
+                   "${{ steps.desktop.outputs.deb }}" "${{ steps.desktop.outputs.sha256 }}" \
+                   "${{ steps.fullscreen.outputs.deb }}" "${{ steps.fullscreen.outputs.sha256 }}"; do
+            [ -n "$f" ] && files+=("$f")
+          done
+          gh release upload "${{ needs.decide.outputs.tag }}" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Publish only when every build job passed: the draft becomes the latest
+  # release and its tag is created at the decide job's commit.
+  publish:
+    needs: [decide, build]
+    if: needs.decide.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ needs.decide.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest
