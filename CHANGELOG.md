@@ -6,7 +6,17 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
-## [0.15.44] — 2026-12-10
+## [0.15.45] — 2026-12-10
+
+### Fixed
+- `apt upgrade` from 0.15.43: `tetron-wm` and `tetron-wm-fullscreen` declare Breaks and Replaces of the older `tetron-wm-desktop`, from which they took the systemd units, so dpkg no longer stops with "trying to overwrite".
+- `tetron-wm-desktop` and `tetron-wm-fullscreen` are built again (0.15.44's release built neither: a metapackage with no files needs `files = []`).
+
+### Changed
+- Releases are drafts until every build job passed, then published in one step; each job uploads only after its builds and tests passed. A version with no tag releases whichever commit changed it.
+- Pull requests that touch packaging build the release debs and test the upgrade from the published packages (WMDEB-012).
+
+## [0.15.44] — 2026-12-10 (pre-release only, replaced by 0.15.45)
 
 ### Added
 - Settings > Windows > Keep apps alive (apphost service): installs or removes the per-user apphost service, the same as `tetron-wm service install` / `uninstall` (launchd, systemd --user or a ~/.profile block). Shows "on for every user" and does nothing where a package or the system enabled the unit.
