@@ -331,9 +331,10 @@ class SettingsAppsRow(Requirement):
     20 seconds, so a call that hangs cannot freeze tetron-wm. Without a
     tetron-appstore that has the command, the row reads "needs
     tetron-appstore" and Enter opens a terminal window that installs it:
-    with apt and a tetron-appstore candidate, `sudo apt-get install
-    tetron-appstore` (the version of the configured repositories), else its
-    install.sh, the same as the Store row. The suite installer applies the
+    with apt and the tetronos apt source (or a tetron-appstore candidate),
+    `sudo apt-get update` then `sudo apt-get install tetron-appstore` (the
+    version of the configured repositories; a live image has no package
+    lists until an update), else its install.sh, the same as the Store row. The suite installer applies the
     same version check before it hands apps to tetron-appstore.
     """
 

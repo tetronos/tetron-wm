@@ -155,8 +155,8 @@ type FmBackend = Option<(String, Option<u16>)>;
 /// tetron-appstore's install.sh (latest release, SHA256-checked, into
 /// ~/.local/bin), then a shell so the output stays readable.
 const STORE_INSTALL: &str = "clear; echo 'The Store is its own program, tetron-appstore. Installing it...'; echo; \
-{ if command -v apt-get >/dev/null 2>&1 && apt-cache policy tetron-appstore 2>/dev/null | grep -q 'Candidate: [0-9]'; \
-then sudo apt-get install -y tetron-appstore; \
+{ if command -v apt-get >/dev/null 2>&1 && { ls /etc/apt/sources.list.d/tetronos* >/dev/null 2>&1 || apt-cache policy tetron-appstore 2>/dev/null | grep -q 'Candidate: [0-9]'; }; \
+then sudo apt-get update -q && sudo apt-get install -y tetron-appstore; \
 else curl -fsSL https://raw.githubusercontent.com/tetronos/tetron-appstore/main/install.sh | sh; fi; } \
 && echo && echo 'Done. Close this window (x), then press the leader and S to open the Store.' \
 || { echo; echo 'Could not install it. See https://github.com/tetronos/tetron-appstore'; }; \
