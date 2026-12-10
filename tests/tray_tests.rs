@@ -229,8 +229,8 @@ fn popover_offers_the_right_tool() {
     assert_eq!(segment_app(SegmentKind::Wifi, &cfg, &all).unwrap().command, "wlctl");
     let only_ip = |b: &str| b == "ip";
     assert!(segment_app(SegmentKind::Wifi, &cfg, &only_ip).unwrap().args[1].starts_with("ip -br addr"));
-    // Bluetooth: bluetuith first, bluetoothctl next.
-    assert_eq!(segment_app(SegmentKind::Bluetooth, &cfg, &all).unwrap().command, "bluetuith");
+    // Bluetooth: bluetui first, bluetoothctl next.
+    assert_eq!(segment_app(SegmentKind::Bluetooth, &cfg, &all).unwrap().command, "bluetui");
     let only_ctl = |b: &str| b == "bluetoothctl";
     assert_eq!(segment_app(SegmentKind::Bluetooth, &cfg, &only_ctl).unwrap().command, "bluetoothctl");
     // The clock (calendar) opens calcurse.
