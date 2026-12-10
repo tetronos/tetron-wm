@@ -140,6 +140,24 @@ class DesktopMetapackage(Requirement):
     """
 
 
+class UpgradeFromPublished(Requirement):
+    """REQUIREMENT-ID: WMDEB-012
+
+    A file that moves from one package to another is declared in the
+    receiving package with Breaks and Replaces of the giving package below
+    the version that gave it up, so apt upgrades without dpkg's "trying to
+    overwrite": the systemd units left tetron-wm-desktop in 0.15.44 for
+    tetron-wm (tetron-wm-apphost.service) and tetron-wm-fullscreen
+    (tetron-wm-fullscreen@.service). packaging/test-upgrade.sh installs the
+    published packages from the tetronos apt repo, upgrades them to the new
+    debs and checks every file of each new deb is owned by it; release CI
+    runs it before anything is attached, and the packaging workflow runs it
+    on every pull request that touches packaging. A release is a draft
+    until every build job passed, then published in one step, so a failed
+    job publishes nothing.
+    """
+
+
 class EssentialsMetapackage(Requirement):
     """REQUIREMENT-ID: WMDEB-010
 
@@ -149,8 +167,8 @@ class EssentialsMetapackage(Requirement):
     collection package and Recommends the essentials set of WMINST-001: one good pick per need
     (files and disks, system, an editor, web, network, images,
     programming, sound). tetron-wm-desktop keeps the tools tetron-wm's own
-    features call and the systemd units (WMDEB-007), so no file moves
-    between packages. A Recommends missing on a release is skipped by apt.
+    features call (WMDEB-007). A Recommends missing on a release is skipped
+    by apt.
     """
 
 
