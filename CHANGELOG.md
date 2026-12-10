@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Changed
+- Bluetooth popover `Open` row: `bluetui` first (was `bluetuith`), then `bluetoothctl`, then `blueutil --paired` (macOS). bluetui comes with the tetron-wm-tools collection.
+
 ## [0.15.43] — 2026-12-07
 
 ### Fixed
