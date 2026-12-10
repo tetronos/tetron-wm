@@ -22,6 +22,10 @@ homepage = "https://github.com/tetronos/tetron-wm"
 # Debian package names, each present in Debian 13. Not listed
 # because trixie does not package them: kmscon, catt. tetron and tetron-tui are
 # our own .debs.
+# tetron-wm-apphost.service moved here from tetron-wm-desktop in 0.15.44:
+# Breaks plus Replaces lets dpkg hand the file over on upgrade (WMDEB-012).
+breaks = ["tetron-wm-desktop (<< 0.15.44)"]
+replaces = ["tetron-wm-desktop (<< 0.15.44)"]
 suggests = [
   "python3",                    # tetron-wm-startpage
   "curl",                       # Settings > Updates, Get more themes

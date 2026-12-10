@@ -74,3 +74,6 @@ suggests = [
   "pipewire", "wireplumber", "network-manager", "bluez", "kmscon (>= 9.1)",
   "openssh-server", "openssh-sftp-server", "tetron-wm-fullscreen",
 ]
+# A metapackage: no files of its own (the units moved to tetron-wm and
+# tetron-wm-fullscreen in 0.15.44); mkdeb needs the empty list said out loud.
+files = []
