@@ -47,7 +47,7 @@ The suite installer (`install-tetron-wm-suite.sh`, see the [README](../README.md
 | Volume (menubar, leader `=`, Settings → Sound) | `wpctl` (PipeWire, package `wireplumber`) | Volume shows no level and can not change; Settings says so | Also lists and switches outputs (HDMI, headphones, speakers). macOS uses its built-in `osascript`. |
 | Volume mixer row | `wiremix`, else `pulsemixer`, `ncpamixer`, `alsamixer` | Row offers "Get wiremix (Store)" | wiremix is in the Store, or `cargo install wiremix` (needs `libpipewire-0.3-dev`, `pkg-config`, `clang`). `alsamixer` comes with `alsa-utils`. Change the order with `[tray_tools] volume`. |
 | Wi-Fi segment | `nmcli` (NetworkManager) | No Wi-Fi control; the network address still shows | macOS uses `networksetup`. The popover's Open row prefers `wlctl`, `nmtui`, `iwctl`. |
-| Bluetooth segment | `bluetoothctl` (BlueZ) | No Bluetooth control | macOS: `blueutil`. The Open row prefers `bluetuith` (in the Store). |
+| Bluetooth segment | `bluetoothctl` (BlueZ) | No Bluetooth control | macOS: `blueutil`. The Open row prefers `bluetui` (in the Store). |
 | Battery details | `upower` | The battery percentage still shows | The Open row prefers `jolt`. macOS uses `pmset`. |
 | CPU and memory popovers | `htop` or `btop` | Falls back to `top` | Change with `[tray_tools] cpu`. |
 | Desktop clipboard sync | `wl-copy` / `wl-paste` (Wayland) or `xclip` (X11) | History still records copies made inside tetron-wm | Only matters on a desktop session; over ssh and on a bare console tetron-wm's own clipboard is used. |

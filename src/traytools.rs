@@ -56,7 +56,7 @@ pub fn defaults(item: &str) -> Vec<&'static str> {
             "hold:upower -i $(upower -e | grep -m1 -i bat)",
             "hold:pmset -g batt",
         ],
-        "bluetooth" => vec!["bluetuith", "bluetoothctl", "hold:blueutil --paired"],
+        "bluetooth" => vec!["bluetui", "bluetoothctl", "hold:blueutil --paired"],
         // PipeWire native first, then the PulseAudio API ones (pipewire-pulse
         // serves them too), then ALSA's mixer, which ships almost everywhere
         // but sets the card's level, not the sink the menubar shows.

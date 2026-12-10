@@ -17,6 +17,7 @@ carry user-visible feature work and the occasional breaking config change.
 - The desktop collection is now tetron-wm-tools, shown as "tetron-wm tools"; a state file or suite list with the old name is read as before.
 - tetron-wm-desktop Depends tetron-appstore (it was a Recommends), so Settings > App Collections and the Store always have it. Its Recommends are the tetron-wm-tools collection's, less tetron-appstore.
 - Collections stand alone: tetron-wm-essentials, -recommended and -extras no longer depend on each other or on tetron-wm-desktop. The installer moves the installed ones to a new release and no longer adds a smaller one.
+- Bluetooth popover `Open` row: `bluetui` first (was `bluetuith`), then `bluetoothctl`, then `blueutil --paired` (macOS). bluetui comes with the tetron-wm-tools collection.
 
 ### Removed
 - tetron-wm's own app presence checks and the "Remove set" row (apt remove plus autoremove of the size debs); tetron-appstore does both now.
