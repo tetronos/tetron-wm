@@ -1553,8 +1553,9 @@ impl Settings {
                 // in the accent colour so it is not mistaken for a hint.
                 let theme_note = (!crate::theme::known(&self.cfg.theme)).then(|| format!("Theme '{}' not found, using midnight.", self.cfg.theme));
                 if self.chafa_missing() {
-                    // Takes the note line: it says why the desktop is plain.
-                    self.row(&mut buf, cx, 12, 9, "Install chafa", "Enter or click (no image wallpaper without it)".into());
+                    // Takes the note line. Without chafa a picture wallpaper still draws on
+                    // VTium, kitty and Ghostty (a Kitty image); kmscon and a VT need chafa.
+                    self.row(&mut buf, cx, 12, 9, "Install chafa", "Enter or click (picture wallpaper on kmscon, VT)".into());
                 } else {
                     // A cached "chafa is not installed" is stale once it is: drop it.
                     let wall = self.wallpaper_note.as_ref().filter(|n| n.as_str() != crate::wallpaper::NO_CHAFA_NOTE);
