@@ -155,7 +155,9 @@ type FmBackend = Option<(String, Option<u16>)>;
 /// tetron-appstore's install.sh (latest release, SHA256-checked, into
 /// ~/.local/bin), then a shell so the output stays readable.
 const STORE_INSTALL: &str = "clear; echo 'The Store is its own program, tetron-appstore. Installing it...'; echo; \
-curl -fsSL https://raw.githubusercontent.com/tetronos/tetron-appstore/main/install.sh | sh \
+{ if command -v apt-get >/dev/null 2>&1 && apt-cache policy tetron-appstore 2>/dev/null | grep -q 'Candidate: [0-9]'; \
+then sudo apt-get install -y tetron-appstore; \
+else curl -fsSL https://raw.githubusercontent.com/tetronos/tetron-appstore/main/install.sh | sh; fi; } \
 && echo && echo 'Done. Close this window (x), then press the leader and S to open the Store.' \
 || { echo; echo 'Could not install it. See https://github.com/tetronos/tetron-appstore'; }; \
 echo; exec \"$SHELL\"";
@@ -1484,7 +1486,7 @@ impl SessionCore {
             Some(crate::settings::SettingsAction::ApplyCollections { install, remove, scripts }) => {
                 // Settings > App Collections (WMINST-011): tetron-appstore installs and
                 // removes in a window, so sudo asks where the user can answer.
-                match crate::collections::appstore_bin() {
+                match crate::collections::appstore_with_collections() {
                     Some(bin) => {
                         crate::dbg_log(&format!("apps: collections install [{}] remove [{}] (script apps: {scripts})", install.join(" "), remove.join(" ")));
                         let cmd = crate::collections::apply_command(&bin, &install, &remove, scripts);

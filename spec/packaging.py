@@ -323,10 +323,18 @@ class SettingsAppsRow(Requirement):
     with a mouse device, never the services, the helper scripts only when
     tetron-wm is not the deb), so Settings, the Store and the command line
     give one answer. The row re-reads it when General is entered. Enter
-    opens the Apps dialog (WMINST-011). Without a tetron-appstore that has
-    the `collection` command, the row reads "needs tetron-appstore" and
-    Enter opens a terminal window that installs it (its install.sh, the
-    same as the Store row).
+    opens the Apps dialog (WMINST-011). A tetron-appstore has the
+    `collection` command when `tetron-appstore --version` (which every
+    release answers and exits) gives 0.15.5 or later; an older one reads any
+    other arguments as a Store search and would open the full-screen Store,
+    so it is never given them. Every call gets no input and is stopped after
+    20 seconds, so a call that hangs cannot freeze tetron-wm. Without a
+    tetron-appstore that has the command, the row reads "needs
+    tetron-appstore" and Enter opens a terminal window that installs it:
+    with apt and a tetron-appstore candidate, `sudo apt-get install
+    tetron-appstore` (the version of the configured repositories), else its
+    install.sh, the same as the Store row. The suite installer applies the
+    same version check before it hands apps to tetron-appstore.
     """
 
 
