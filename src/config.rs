@@ -173,8 +173,10 @@ pub struct Config {
     /// first, then the root, then the old `wallpapers/` subdir). Rendered to colored cells via `chafa` (so it works on any terminal,
     /// including a kmscon console) and composited behind the windows. Quotes, a
     /// `file://` URL and a leading `$HOME` are accepted (see
-    /// `wallpaper::clean_spec`). Needs `chafa` installed; if it is missing or
-    /// the image fails to load, the desktop falls back to solid.
+    /// `wallpaper::clean_spec`). Terminals with Kitty graphics (VTium, kitty,
+    /// Ghostty) show it as a picture without chafa (`wallpaper_mode`); elsewhere it
+    /// needs `chafa`, and if that is missing or the image fails to load, the
+    /// desktop falls back to solid.
     /// The `TETRON_WM_WALLPAPER` env var overrides this key (for quick testing).
     /// Defaults to `default`, the built-in image (empty means the same). A
     /// missing file also falls back to the built-in image, so the desktop is

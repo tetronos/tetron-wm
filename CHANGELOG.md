@@ -12,6 +12,7 @@ carry user-visible feature work and the occasional breaking config change.
 - Settings > Windows > Keep apps alive (apphost service): installs or removes the per-user apphost service, the same as `tetron-wm service install` / `uninstall` (launchd, systemd --user or a ~/.profile block). Shows "on for every user" and does nothing where a package or the system enabled the unit.
 
 ### Changed
+- Settings > Appearance: the Install chafa row says chafa draws the picture wallpaper on kmscon and a VT; VTium, kitty and Ghostty show it without chafa.
 - The `tetron-wm` deb ships `tetron-wm-apphost.service` (user unit, not enabled); `tetron-wm-desktop` no longer ships units.
 - The full screen helper unit `tetron-wm-fullscreen@.service` is the new optional package `tetron-wm-fullscreen`, only a Suggests of `tetron-wm-desktop`.
 - Settings > App Collections asks tetron-appstore (`tetron-appstore collection ... --json`) which collections are chosen and what they lack, and applies a change with it in a terminal window, so Settings, the Store and the command line give one answer. The dialog has a box per collection (tetron-wm tools, Essentials, Recommended, Extras); ticking one ticks the collections it advises, which can be unticked. Apply confirms first, listing what is installed and what removing an unticked collection takes: only what tetron-appstore installed for it, never a package another one needs. Without a tetron-appstore that has the command, the row offers to install it.
