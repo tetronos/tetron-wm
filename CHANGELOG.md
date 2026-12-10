@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.44] — 2026-12-10
+
 ### Added
 - Settings > Windows > Keep apps alive (apphost service): installs or removes the per-user apphost service, the same as `tetron-wm service install` / `uninstall` (launchd, systemd --user or a ~/.profile block). Shows "on for every user" and does nothing where a package or the system enabled the unit.
 
@@ -18,6 +20,9 @@ carry user-visible feature work and the occasional breaking config change.
 - tetron-wm-desktop Depends tetron-appstore (it was a Recommends), so Settings > App Collections and the Store always have it. Its Recommends are the tetron-wm-tools collection's, less tetron-appstore.
 - Collections stand alone: tetron-wm-essentials, -recommended and -extras no longer depend on each other or on tetron-wm-desktop. The installer moves the installed ones to a new release and no longer adds a smaller one.
 - Bluetooth popover `Open` row: `bluetui` first (was `bluetuith`), then `bluetoothctl`, then `blueutil --paired` (macOS). bluetui comes with the tetron-wm-tools collection.
+
+### Fixed
+- Settings > App Collections no longer freezes tetron-wm with an older tetron-appstore: it asks only `--version` first and uses the collection command from 0.15.5 on; every call runs with no input and stops after 20 seconds; an old copy in ~/.local/bin no longer hides a packaged one. The install row installs tetron-appstore with apt (after an update) where the tetronos apt source is set up. tetron-wm-desktop Recommends pulsemixer (tetron-wm-tools).
 
 ### Removed
 - tetron-wm's own app presence checks and the "Remove set" row (apt remove plus autoremove of the size debs); tetron-appstore does both now.

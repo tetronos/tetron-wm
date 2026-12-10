@@ -63,6 +63,7 @@ recommends = [
   "vim",
   "tetron-ladybird",
   "fbi",
+  "pulsemixer",
 ]
 # btop is a Recommends of tetron-wm-recommended, so not a Suggests here.
 # kmscon (>= 9.1): Debian 12 ships 9.0.0, without truecolor and mouse passthrough.
