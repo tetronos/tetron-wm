@@ -65,8 +65,12 @@ printf "#!/bin/sh\necho own\n" > /usr/bin/tetron-wm; chmod +x /usr/bin/tetron-wm
 dpkg-divert --local --rename --divert /usr/bin/tetron-wm.packaged --add /usr/bin/tetron-wm >/dev/null; printf "#!/bin/sh\necho own\n" > /usr/bin/tetron-wm; chmod +x /usr/bin/tetron-wm
 out="$(plan)"; ok "own build (diverted): kept under -y" "echo \"\$out\" | grep -q \"method=own wm=n\""
 out="$(plan --method deb)"; ok "own build with --method deb: back to the deb" "echo \"\$out\" | grep -q \"method=deb wm=y\""
-printf "#!/bin/sh\n[ \"\$1 \$2\" = \"collection list\" ] && echo {}\n" > /usr/local/bin/tetron-appstore; chmod +x /usr/local/bin/tetron-appstore
+printf "#!/bin/sh\n[ \"\$1\" = --version ] && echo 'tetron-appstore 0.15.5' && exit 0\n[ \"\$1 \$2\" = \"collection list\" ] && echo {}\n" > /usr/local/bin/tetron-appstore; chmod +x /usr/local/bin/tetron-appstore
 out="$(plan --size recommended)"; ok "tetron-appstore with the collection command installs the apps" "echo \"\$out\" | grep -q \"apps: tetron-appstore collection install tetron-wm-tools essentials recommended\""
+# 0.15.4 answers --version, and reads anything else as a Store search that never exits.
+printf "#!/bin/sh\n[ \"\$1\" = --version ] && echo 'tetron-appstore 0.15.4' && exit 0\nsleep 300\n" > /usr/local/bin/tetron-appstore
+t0=$(date +%s); out="$(plan --size recommended)"; t1=$(date +%s)
+ok "tetron-appstore 0.15.4 (no collection command): never given other arguments, the suite installs the apps" "! echo \"\$out\" | grep -q \"tetron-appstore collection\" && [ \$((t1 - t0)) -lt 30 ]"
 printf "#!/bin/sh\nexit 2\n" > /usr/local/bin/tetron-appstore
 out="$(plan --size recommended)"; ok "an older tetron-appstore: the suite installs the apps" "! echo \"\$out\" | grep -q \"tetron-appstore collection\""
 rm /usr/local/bin/tetron-appstore

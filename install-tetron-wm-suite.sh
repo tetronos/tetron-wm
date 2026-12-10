@@ -1017,11 +1017,32 @@ install_nerd_font() {
 # tetron-appstore with the collection command (WMINST-001), on PATH or in
 # ~/.local/bin; prints its path. Until such a release is out the steps above
 # install the apps.
+# Only `--version` is asked first: a tetron-appstore before 0.15.5 reads any
+# other arguments as a Store search and opens the full-screen Store.
 appstore_collections() {
-  local b
-  b="$(command -v tetron-appstore 2>/dev/null || true)"
-  [ -n "$b" ] || { [ -x "$HOME/.local/bin/tetron-appstore" ] && b="$HOME/.local/bin/tetron-appstore"; }
-  [ -n "$b" ] && "$b" collection list --json >/dev/null 2>&1 && printf '%s\n' "$b"
+  local b v
+  for b in "$(command -v tetron-appstore 2>/dev/null || true)" /usr/bin/tetron-appstore "$HOME/.local/bin/tetron-appstore"; do
+    [ -n "$b" ] && [ -x "$b" ] || continue
+    v="$(bounded 5 "$b" --version </dev/null 2>/dev/null | awk '{print $NF; exit}')"
+    appstore_version_ok "$v" || continue
+    bounded 60 "$b" collection list --json </dev/null >/dev/null 2>&1 && { printf '%s\n' "$b"; return 0; }
+  done
+  return 1
+}
+
+# timeout SECS CMD... where timeout exists (not on macOS by default), else CMD.
+bounded() {
+  if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi
+}
+
+# Whether version $1 (X.Y.Z) is 0.15.5 or later, the first with the collection command.
+appstore_version_ok() {
+  local a b c
+  IFS=. read -r a b c <<EOV
+$1
+EOV
+  case "$a$b$c" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$a" -gt 0 ] || [ "$b" -gt 15 ] || { [ "$b" -eq 15 ] && [ "$c" -ge 5 ]; }
 }
 
 # The collections of a size: each size advises the ones below it.

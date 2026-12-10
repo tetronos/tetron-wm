@@ -103,9 +103,74 @@ pub fn appstore_bin() -> Option<PathBuf> {
     })
 }
 
+/// The first tetron-appstore with the `collection` command (WMINST-007).
+pub const MIN_VERSION: (u32, u32, u32) = (0, 15, 5);
+
+/// Whether `tetron-appstore --version` output names [`MIN_VERSION`] or later.
+pub fn version_has_collections(out: &str) -> bool {
+    let Some(v) = out.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit())) else { return false };
+    let n: Vec<u32> = v.split(|c: char| !c.is_ascii_digit()).take(3).map(|x| x.parse().unwrap_or(0)).collect();
+    n.len() == 3 && (n[0], n[1], n[2]) >= MIN_VERSION
+}
+
+/// Run `bin args` with no input; its stdout when it exits 0 within `secs`,
+/// else None (killed when it overruns: an old tetron-appstore given other
+/// arguments opens the full-screen Store and never exits).
+fn run_bounded(bin: &Path, args: &[&str], secs: u64) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = Vec::new();
+        let _ = stdout.read_to_end(&mut s);
+        s
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                crate::log_warn(&format!("apps: {} {} did not finish in {secs} s; stopped", bin.display(), args.join(" ")));
+                return None;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    status.success().then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// tetron-appstore's path when it has the `collection` command, else None:
+/// asked only `--version`, which every release answers and exits.
+/// Every copy on PATH in order, then ~/.local/bin (install.sh's), so an old
+/// copy early on PATH does not hide a newer packaged one.
+pub fn appstore_with_collections() -> Option<PathBuf> {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let on_path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join(APPSTORE)).collect()).unwrap_or_default();
+    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin").join(APPSTORE));
+    for bin in on_path.into_iter().chain(home) {
+        if !bin.is_file() || seen.contains(&bin) {
+            continue;
+        }
+        seen.push(bin.clone());
+        let v = run_bounded(&bin, &["--version"], 5).unwrap_or_default();
+        if version_has_collections(&v) {
+            return Some(bin);
+        }
+        crate::dbg_log(&format!("apps: {} is '{}'; the collection command needs {}.{}.{}", bin.display(), v.trim(), MIN_VERSION.0, MIN_VERSION.1, MIN_VERSION.2));
+    }
+    None
+}
+
 fn run(args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(appstore_bin()?).arg("collection").args(args).arg("--json").stderr(std::process::Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let bin = appstore_with_collections()?;
+    let mut a = vec!["collection"];
+    a.extend_from_slice(args);
+    a.push("--json");
+    run_bounded(&bin, &a, 20)
 }
 
 /// The collections here, or None without a tetron-appstore that has the
@@ -213,6 +278,25 @@ mod tests {
          "missing":[{"id":"nerd-font","key":"nerd-font","kind":"script","package":"","present":false}]},
         {"name":"recommended","description":"A curated pick.","advises":["essentials","tetron-wm-tools"],"chosen":false,"apps":77,
          "missing":[{"id":"newsboat","key":"newsboat","kind":"package","package":"newsboat","present":false}]}]}"#;
+
+    #[test]
+    fn collection_command_needs_0_15_5_by_version_output() {
+        assert!(version_has_collections("tetron-appstore 0.15.5\n"));
+        assert!(version_has_collections("tetron-appstore 0.16.0"));
+        assert!(version_has_collections("tetron-appstore 1.0.0"));
+        assert!(!version_has_collections("tetron-appstore 0.15.4\n"));
+        assert!(!version_has_collections("tetron-appstore 0.14.9"));
+        assert!(!version_has_collections(""));
+    }
+
+    /// A program that never exits is stopped; one that answers is read.
+    #[test]
+    fn bounded_run_stops_a_hanging_program() {
+        let t = std::time::Instant::now();
+        assert_eq!(run_bounded(Path::new("/bin/sleep"), &["30"], 1), None);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(run_bounded(Path::new("/bin/echo"), &["hi"], 5).as_deref(), Some("hi\n"));
+    }
 
     #[test]
     fn list_json_parses_into_collections() {
