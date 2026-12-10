@@ -27,7 +27,7 @@ jobs:
       - run: cargo build --release --locked
       - name: Build .deb
         id: deb
-        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        uses: tetronos/tetron-packaging@bfb4f847f5167afef0e589f16ebb5b52c8993939
         with:
           binary: target/release/tetron-wm
           deb-toml: packaging/deb.toml
@@ -37,7 +37,7 @@ jobs:
           smoke: tetron-wm --version
       - name: Build tetron-wm-desktop .deb
         id: desktop
-        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        uses: tetronos/tetron-packaging@bfb4f847f5167afef0e589f16ebb5b52c8993939
         with:
           deb-toml: packaging/desktop.toml
           version: ${{ steps.v.outputs.version }}
@@ -46,7 +46,7 @@ jobs:
           test: "false"
       - name: Build tetron-wm-fullscreen .deb
         id: fullscreen
-        uses: tetronos/tetron-packaging@87d8405791a0e679af6deb720fe932410f38feb5
+        uses: tetronos/tetron-packaging@bfb4f847f5167afef0e589f16ebb5b52c8993939
         with:
           deb-toml: packaging/fullscreen.toml
           version: ${{ steps.v.outputs.version }}
