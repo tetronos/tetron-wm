@@ -191,6 +191,11 @@ pub struct Config {
     /// `wallpaper` names an image (the Settings → Appearance toggle flips this).
     #[serde(default = "default_true")]
     pub wallpaper_enabled: bool,
+    /// Width cap, in pixels, of the picture wallpaper sent to a Kitty-graphics
+    /// terminal (clamped to 320..=7680). It is a soft background, so a smaller
+    /// picture looks the same and costs less memory and bandwidth over SSH.
+    #[serde(default = "default_wallpaper_max_px")]
+    pub wallpaper_max_px: u32,
     /// Glyph set for file-type icons where the Kitty graphics image icons can't
     /// render (kmscon, a bare VT, plain SSH): "auto" (default: ascii on a bare
     /// VT, unicode elsewhere), "ascii" (renders in every font), "unicode"
@@ -426,6 +431,7 @@ impl Default for Config {
             truecolor: None,
             wallpaper: default_wallpaper(),
             wallpaper_enabled: true,
+            wallpaper_max_px: crate::wallpaper::DEFAULT_MAX_PX,
             icon_style: crate::iconset::IconStyle::default(),
             default_project_dir: None,
             recent_dirs: Vec::new(),
@@ -476,6 +482,7 @@ impl Default for Config {
 }
 
 fn default_true() -> bool { true }
+fn default_wallpaper_max_px() -> u32 { crate::wallpaper::DEFAULT_MAX_PX }
 
 /// Default scrollback lines per app window (alacritty's own default).
 pub const DEFAULT_SCROLLBACK: usize = 10_000;

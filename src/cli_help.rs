@@ -22,6 +22,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("truecolor", "auto", "force 24-bit color on/off"),
     ("wallpaper", "default", "desktop picture: default (the theme's own), black, #rrggbb, none (the theme desktop colour), a file in themes/, or a full path (pictures need chafa)"),
     ("wallpaper_enabled", "true", "master wallpaper toggle"),
+    ("wallpaper_max_px", "1920", "width cap in pixels of the picture wallpaper on Kitty-graphics terminals (320 to 7680); smaller saves memory and SSH bandwidth"),
     ("wallpaper_mode", "auto", "how a picture wallpaper draws: auto (a real picture on VTium, kitty, Ghostty; else cells) | graphics | cells (chafa cell art)"),
     ("colors", "auto", "color depth: auto | mono (no color) | 16 | 256 | truecolor (Settings > Appearance; TETRON_WM_COLORS wins)"),
     ("console_text_size", "default", "VTium console text size: default (vtium.conf, as kmscon) | small | medium | large | xlarge, following the display resolution (Settings > Display)"),

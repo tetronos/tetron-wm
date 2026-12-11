@@ -6710,7 +6710,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         if self.wallpaper_pixels() {
             if let Some(path) = Self::wallpaper_picture(&self.cfg) {
                 let cell = self.client_caps.cell_px;
-                match crate::wallpaper::pixel_png(&path, self.w, self.h, cell) {
+                match crate::wallpaper::pixel_png(&path, self.w, self.h, cell, self.cfg.wallpaper_max_px) {
                     Some((png, pw, ph)) => {
                         crate::log_changed("wallpaper", &format!("{} {pw}x{ph}px", path.display()), &format!("wallpaper: picture {} ({pw}x{ph} px, below the cells)", path.display()));
                         self.pixel_wall = Some(self.images.store_png(png, pw, ph));
