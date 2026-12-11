@@ -83,19 +83,22 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     let mut last_radio = last_slow;
     let mut clock = Clock::default();
 
-    // Remote reachability + calendar events refresh on their own (slowest)
-    // cadence, on a separate thread so a slow ssh-port probe or `khal` run can
-    // never delay the clock/CPU updates.
+    // Remote reachability refreshes on its own (slowest) cadence, on a separate thread so a
+    // slow ssh-port probe can never delay the clock/CPU updates. Calendar events (khal) are
+    // read only while the calendar popover is open and khal is installed; opening the
+    // popover wakes this thread (kick) so they appear at once.
     {
         let state = state.clone();
         let gate = gate.clone();
         std::thread::spawn(move || loop {
             gate.wait_attached();
             let online = probe_remotes();
-            let events = read_khal_events();
+            let events = events_if_wanted(gate.1.calendar_wanted(), crate::paths::on_path("khal"), read_khal_events);
             if let Ok(mut s) = state.write() {
                 s.remotes_online = online;
-                s.events = events;
+                if let Some(events) = events {
+                    s.events = events;
+                }
             }
             gate.sleep(Duration::from_secs(20));
         });
@@ -305,6 +308,20 @@ fn probe_remotes() -> Vec<(String, bool)> {
     out
 }
 
+/// The events to publish this round: `None` (keep what is there, run nothing) while the
+/// calendar popover is closed; an empty list without running anything when `khal` is not
+/// installed; otherwise what `read` returns.
+fn events_if_wanted(
+    wanted: bool,
+    khal_installed: bool,
+    read: impl FnOnce() -> Vec<crate::system::CalEvent>,
+) -> Option<Vec<crate::system::CalEvent>> {
+    if !wanted {
+        return None;
+    }
+    Some(if khal_installed { read() } else { Vec::new() })
+}
+
 /// Upcoming events for the calendar popover, via `khal` when installed (the
 /// catalog's terminal calendar). Missing khal → empty, popover shows none.
 fn read_khal_events() -> Vec<crate::system::CalEvent> {
@@ -426,6 +443,37 @@ mod gate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_not_read_while_the_calendar_is_closed_or_khal_is_missing() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let read = || {
+            calls.set(calls.get() + 1);
+            vec![crate::system::CalEvent { year: 2026, month: 12, day: 11, text: "x".into() }]
+        };
+        assert!(events_if_wanted(false, true, read).is_none(), "closed popover: nothing runs");
+        assert_eq!(calls.get(), 0);
+        assert_eq!(events_if_wanted(true, false, read), Some(Vec::new()), "no khal: empty, nothing runs");
+        assert_eq!(calls.get(), 0);
+        assert_eq!(events_if_wanted(true, true, read).map(|v| v.len()), Some(1));
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn opening_the_calendar_wakes_the_poller_once() {
+        let i = Interest::default();
+        assert!(!i.calendar_wanted());
+        let k0 = i.kick_gen();
+        i.set_calendar(true);
+        assert!(i.calendar_wanted());
+        assert_eq!(i.kick_gen(), k0 + 1, "opening kicks");
+        i.set_calendar(true);
+        assert_eq!(i.kick_gen(), k0 + 1, "already open: no second kick");
+        i.set_calendar(false);
+        assert!(!i.calendar_wanted());
+        assert_eq!(i.kick_gen(), k0 + 1, "closing does not kick");
+    }
 
     #[test]
     fn pmset_output_parses_pct_and_charging() {

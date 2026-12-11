@@ -281,6 +281,8 @@ impl Want {
 pub struct Interest {
     net: std::sync::atomic::AtomicBool,
     bluetooth: std::sync::atomic::AtomicBool,
+    /// The calendar popover is open: only then are calendar events (khal) read.
+    calendar: std::sync::atomic::AtomicBool,
     /// Bumped when a part becomes wanted, so the poller reads it at once.
     kick: std::sync::atomic::AtomicU64,
 }
@@ -290,6 +292,8 @@ impl Default for Interest {
         Interest {
             net: std::sync::atomic::AtomicBool::new(true),
             bluetooth: std::sync::atomic::AtomicBool::new(true),
+            // Nothing needs the events until the popover is open.
+            calendar: std::sync::atomic::AtomicBool::new(false),
             kick: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -304,6 +308,22 @@ impl Interest {
         if (net && !was_net) || (bluetooth && !was_bt) {
             self.kick.fetch_add(1, Relaxed);
         }
+    }
+
+    /// Publish whether the calendar popover is open. Opening it wakes the poller so the
+    /// events are read at once.
+    pub fn set_calendar(&self, open: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if open && !self.calendar.swap(true, Relaxed) {
+            self.kick.fetch_add(1, Relaxed);
+        } else if !open {
+            self.calendar.store(false, Relaxed);
+        }
+    }
+
+    /// Whether the calendar popover is open.
+    pub fn calendar_wanted(&self) -> bool {
+        self.calendar.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn want(&self) -> Want {
