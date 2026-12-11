@@ -98,6 +98,9 @@ wallpaper_enabled = true
 # Width cap in pixels of the picture wallpaper on Kitty-graphics terminals (320 to 7680).
 # Smaller costs less memory and SSH bandwidth; the picture is a soft background.
 wallpaper_max_px = 1920
+# The daemon checks for a newer app catalog by itself at most once a day (GitHub, own thread).
+# false = no network access of its own; the Store still updates on request.
+catalog_auto_update = true
 # auto | graphics | cells: a real picture below the desktop cells on VTium, kitty, Ghostty
 wallpaper_mode = "auto"
 ## Color depth: "auto" (what the terminal reports), "mono" (black and white),

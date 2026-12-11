@@ -196,6 +196,13 @@ pub struct Config {
     /// picture looks the same and costs less memory and bandwidth over SSH.
     #[serde(default = "default_wallpaper_max_px")]
     pub wallpaper_max_px: u32,
+    /// Whether the daemon checks for a newer app catalog by itself, at most once a day (it
+    /// fetches from GitHub on its own thread; the packaged copy is used when it fails or
+    /// is off). `false` for machines that should make no network access of their own, such
+    /// as a cloud image where `apt upgrade` updates the catalog package. The Store still
+    /// updates the catalog when asked.
+    #[serde(default = "default_true")]
+    pub catalog_auto_update: bool,
     /// Glyph set for file-type icons where the Kitty graphics image icons can't
     /// render (kmscon, a bare VT, plain SSH): "auto" (default: ascii on a bare
     /// VT, unicode elsewhere), "ascii" (renders in every font), "unicode"
@@ -432,6 +439,7 @@ impl Default for Config {
             wallpaper: default_wallpaper(),
             wallpaper_enabled: true,
             wallpaper_max_px: crate::wallpaper::DEFAULT_MAX_PX,
+            catalog_auto_update: true,
             icon_style: crate::iconset::IconStyle::default(),
             default_project_dir: None,
             recent_dirs: Vec::new(),

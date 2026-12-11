@@ -26,6 +26,12 @@ const CTL_NONE: u8 = 0;
 const CTL_SHUTDOWN: u8 = 1;
 const CTL_RELOAD: u8 = 2;
 
+/// Whether to start the daily catalog update: the config allows it, and (checked only then,
+/// it reads a stamp file) it is due.
+fn auto_update_wanted(enabled: bool, due: impl FnOnce() -> bool) -> bool {
+    enabled && due()
+}
+
 /// Run the daemon event loop until `tetron-wm kill` (or a fatal socket error).
 pub fn run() -> std::io::Result<()> {
     crate::dbg_init();
@@ -36,7 +42,7 @@ pub fn run() -> std::io::Result<()> {
     crate::dbg_log(&format!("daemon: session '{}'", crate::protocol::session_name()));
     // The catalog update (WMCAT-004): at most once a day, off the main
     // thread; the session picks a new copy up through reload_if_changed.
-    if tetron_catalog::update::due() {
+    if auto_update_wanted(crate::config::Config::load().catalog_auto_update, tetron_catalog::update::due) {
         std::thread::spawn(|| match tetron_catalog::update::update() {
             Ok(n) => crate::dbg_log(&format!("catalog: updated, {n} apps")),
             Err(e) => crate::dbg_log(&format!("catalog: update failed: {e}")),
@@ -884,5 +890,26 @@ mod tests {
         b.pop();
         assert!(!same_layers(&a, &b), "a removed layer must force a composite");
         c.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod catalog_update_tests {
+    use super::auto_update_wanted;
+
+    #[test]
+    fn config_off_never_checks_due_or_updates() {
+        let called = std::cell::Cell::new(false);
+        assert!(!auto_update_wanted(false, || {
+            called.set(true);
+            true
+        }));
+        assert!(!called.get(), "the stamp file is not even read");
+    }
+
+    #[test]
+    fn config_on_follows_the_daily_stamp() {
+        assert!(auto_update_wanted(true, || true));
+        assert!(!auto_update_wanted(true, || false));
     }
 }
