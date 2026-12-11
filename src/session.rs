@@ -2421,6 +2421,8 @@ impl SessionCore {
             || open == Some(K::Bluetooth)
             || !(on_bar(K::Bluetooth) || listed(K::Bluetooth));
         i.set(net, bt);
+        // Calendar events (khal) are read only while the clock popover is open.
+        i.set_calendar(open == Some(K::Clock));
     }
 
     /// Attach the daemon's shared system snapshot (written by the `SystemPoller`)
