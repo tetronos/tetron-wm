@@ -73,7 +73,7 @@ impl SystemPoller {
 
 fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     let backend = backend();
-    let mut sys = sysinfo::System::new_all();
+    let mut sys = sysinfo::System::new();
     let mut last_slow = Instant::now()
         .checked_sub(Duration::from_secs(10))
         .unwrap_or_else(Instant::now);
