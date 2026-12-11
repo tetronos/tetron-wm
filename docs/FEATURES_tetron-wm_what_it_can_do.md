@@ -95,7 +95,7 @@ Sessions in detail: `tetron-wm --help`, and the Recipes in [CONFIG.md](CONFIG.md
 ## Power and servers
 
 - **Power menu.** Launcher → Power offers Suspend, Reboot and Power off for the computer, each confirmed first. `[power_commands]` changes how they run, and `power_menu = false` removes them for machines that must stay up.
-- **Bare console.** Runs on a raw Linux console with the kmscon fork (colors, mouse) and the `gpm` mouse service, and can autologin and start itself at boot. See [SETUP_tetron-wm_bare_console_kmscon.md](SETUP_tetron-wm_bare_console_kmscon.md).
+- **Bare console.** Runs on a raw Linux console with VTium (colors, mouse and real pictures), or the kmscon fork (colors, mouse) or the `gpm` mouse service where VTium is not available, and can autologin and start itself at boot. See [SETUP_tetron-wm_bare_console_vtium_kmscon.md](SETUP_tetron-wm_bare_console_vtium_kmscon.md).
 
 ## tetron mesh VPN
 
