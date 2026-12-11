@@ -6593,9 +6593,14 @@ or a remote-side error — its authorized_keys was left untouched)",
             id,
             if was_install { " (install)" } else { "" }
         ));
-        if let Some(WinContent::App(aid)) = self.contents.remove(&id) {
-            self.apphost.kill(aid);
-            self.apphost.remove(aid);
+        match self.contents.remove(&id) {
+            Some(WinContent::App(aid)) => {
+                self.apphost.kill(aid);
+                self.apphost.remove(aid);
+            }
+            // The image store keeps an image until it is removed: free the viewer's PNG.
+            Some(WinContent::ImageView(mut v)) => v.release(&mut self.images),
+            _ => {}
         }
         if self.settings_win == Some(id) {
             self.settings_win = None;

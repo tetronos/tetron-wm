@@ -210,6 +210,8 @@ pub struct ImageView {
     dims: (u32, u32),
     error: Option<String>,
     png_id: Option<ImageId>,
+    /// Store images of earlier loads, released by the next `poll` (which owns the store).
+    to_free: Vec<ImageId>,
     zoom: f32,
     cx: f32,
     cy: f32,
@@ -240,6 +242,7 @@ impl ImageView {
             dims: (0, 0),
             error: None,
             png_id: None,
+            to_free: Vec::new(),
             zoom: 1.0,
             cx: 0.5,
             cy: 0.5,
@@ -283,11 +286,22 @@ impl ImageView {
         }
     }
 
+    /// Free this view's images in the store. Call when its window closes: the store keeps an
+    /// image until it is removed, so a closed viewer would otherwise leave its PNG behind.
+    pub fn release(&mut self, store: &mut ImageStore) {
+        for id in self.to_free.drain(..).chain(self.png_id.take()) {
+            store.remove(id);
+        }
+    }
+
     fn load(&mut self) {
         self.gen += 1;
         self.img = None;
         self.error = None;
-        self.png_id = None;
+        // The old picture's PNG stays in the image store until released: queue it.
+        if let Some(id) = self.png_id.take() {
+            self.to_free.push(id);
+        }
         self.cells = None;
         self.in_flight = None;
         self.pending = None;
@@ -314,6 +328,9 @@ impl ImageView {
     /// zoom and client need. `w`×`h` is the content area, `unobstructed` whether
     /// a Kitty placement would be visible. Call every tick; cheap when idle.
     pub fn poll(&mut self, w: i32, h: i32, caps: ClientCaps, unobstructed: bool, store: &mut ImageStore) {
+        for id in self.to_free.drain(..) {
+            store.remove(id);
+        }
         while let Ok(done) = self.rx.try_recv() {
             match done {
                 Done::Loaded { gen, result } if gen == self.gen => match result {
@@ -351,6 +368,13 @@ impl ImageView {
         self.cur = Some(key);
         let graphics = self.method.uses_graphics(caps) && self.png_id.is_some();
         self.gfx_shown = graphics && unobstructed;
+        // While the picture is on screen as graphics, the cell version is not needed: do not
+        // decode, scale and spawn chafa for it (every zoom or pan step did). It is rendered as
+        // soon as a window covers the picture or graphics are off.
+        if self.gfx_shown {
+            self.pending = None;
+            return;
+        }
         // Cells are drawn whenever the image is not shown as graphics (and kept
         // ready under graphics, so an overlapping window shows the cells).
         let have = self.cells.as_ref().map(|c| c.0);
@@ -559,15 +583,30 @@ fn load_file(path: &Path) -> Result<Loaded, String> {
 fn decode(bytes: &[u8]) -> Result<Loaded, String> {
     let img = image::load_from_memory(bytes).map_err(|_| "unsupported or damaged image".to_string())?;
     let dims = (img.width(), img.height());
-    let img = if dims.0 > MAX_SIDE || dims.1 > MAX_SIDE {
-        img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
+    let resized = dims.0 > MAX_SIDE || dims.1 > MAX_SIDE;
+    let img = if resized { img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle) } else { img };
+    // `into_rgba8` moves an image that already is RGBA8; `to_rgba8` copied it.
+    let rgba = img.into_rgba8();
+    // A plain 8-bit PNG that was not scaled is sent as it is: no encode (time), and no bigger copy
+    // (the default encoder wrote 5.4 MB for a 3 MB file). Anything else is encoded.
+    let png = if !resized && is_plain_png(bytes) {
+        Some(bytes.to_vec())
     } else {
-        img
+        let mut out = std::io::Cursor::new(Vec::new());
+        rgba.write_to(&mut out, image::ImageFormat::Png).ok().map(|_| out.into_inner())
     };
-    let rgba = img.to_rgba8();
-    let mut png = std::io::Cursor::new(Vec::new());
-    let png = rgba.write_to(&mut png, image::ImageFormat::Png).ok().map(|_| png.into_inner());
     Ok(Loaded { img: Arc::new(rgba), dims, png, siblings: Vec::new(), pages: None })
+}
+
+/// Whether `bytes` is a PNG every Kitty-graphics terminal decodes: 8 bits per channel, colour type
+/// RGB or RGBA, not interlaced. (16-bit, palette, grey and Adam7 files are re-encoded instead.)
+fn is_plain_png(bytes: &[u8]) -> bool {
+    bytes.len() > 33
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && &bytes[12..16] == b"IHDR"
+        && bytes[24] == 8
+        && matches!(bytes[25], 2 | 6)
+        && bytes[28] == 0
 }
 
 /// Whether `path` is a PDF (by its extension).
@@ -739,6 +778,96 @@ mod tests {
             v.poll(30, 12, caps(false, false), true, store);
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn encode_png(img: &image::DynamicImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn plain_png_is_sent_unchanged_and_other_files_are_encoded() {
+        // 8-bit RGBA and RGB PNGs that are not scaled go through byte for byte.
+        let rgba = encode_png(&image::DynamicImage::ImageRgba8(RgbaImage::from_pixel(64, 32, image::Rgba([1, 2, 3, 255]))));
+        assert!(is_plain_png(&rgba));
+        assert_eq!(decode(&rgba).unwrap().png.as_deref(), Some(&rgba[..]), "RGBA passes through");
+        let rgb = encode_png(&image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(64, 32, image::Rgb([9, 8, 7]))));
+        assert_eq!(decode(&rgb).unwrap().png.as_deref(), Some(&rgb[..]), "RGB passes through");
+        // Grey PNG: not a type every terminal takes, so it is re-encoded (and still a PNG).
+        let grey = encode_png(&image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(64, 32, image::Luma([77]))));
+        assert!(!is_plain_png(&grey));
+        let l = decode(&grey).unwrap();
+        let out = l.png.unwrap();
+        assert_ne!(out, grey);
+        assert_eq!(crate::imagestore::png_size(&out), Some((64, 32)));
+        // A picture above MAX_SIDE is scaled, so the original bytes would not match its size.
+        let wide = encode_png(&image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(MAX_SIDE + 100, 10, image::Rgb([5, 5, 5]))));
+        let l = decode(&wide).unwrap();
+        let out = l.png.unwrap();
+        assert_ne!(out, wide);
+        assert_eq!(crate::imagestore::png_size(&out).map(|(w, _)| w), Some(MAX_SIDE));
+        assert_eq!(l.dims.0, MAX_SIDE + 100, "dims keep the file's own size");
+        // Not a PNG: encoded.
+        assert!(!is_plain_png(b"\xff\xd8\xff\xe0 jpeg"));
+        assert!(!is_plain_png(&[]));
+    }
+
+    #[test]
+    fn navigating_and_closing_free_the_stored_picture() {
+        let (dir, paths) = folder();
+        let mut store = ImageStore::new();
+        let gfx = caps(true, false);
+        let mut v = ImageView::new(paths[0].clone(), Method::Graphics);
+        let t0 = Instant::now();
+        while v.png_id.is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "viewer did not load");
+            v.poll(30, 12, gfx, true, &mut store);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let first = v.png_id.unwrap();
+        assert!(store.png_bytes(first).is_some());
+        v.key(ImageKey::Next); // load() queues the old id
+        let t0 = Instant::now();
+        while v.png_id.is_none() || v.png_id == Some(first) {
+            assert!(t0.elapsed() < Duration::from_secs(10), "second picture did not load");
+            v.poll(30, 12, gfx, true, &mut store);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(store.png_bytes(first).is_none(), "the first picture left the store when the next one loaded");
+        let second = v.png_id.unwrap();
+        assert!(store.png_bytes(second).is_some());
+        v.release(&mut store);
+        assert!(store.png_bytes(second).is_none(), "closing releases the current picture");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cell_version_waits_while_graphics_are_visible() {
+        let (dir, paths) = folder();
+        let mut store = ImageStore::new();
+        let gfx = caps(true, false);
+        let mut v = ImageView::new(paths[0].clone(), Method::Graphics);
+        let t0 = Instant::now();
+        while v.png_id.is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "viewer did not load");
+            v.poll(30, 12, gfx, true, &mut store);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for _ in 0..20 {
+            v.poll(30, 12, gfx, true, &mut store);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(v.gfx_shown);
+        assert!(v.cells.is_none() && v.in_flight.is_none(), "no cell render (and no chafa) while the picture shows as graphics");
+        // A window now covers the picture: the cells are prepared.
+        let t0 = Instant::now();
+        while v.cells.is_none() {
+            assert!(t0.elapsed() < Duration::from_secs(10), "cells were not rendered once obstructed");
+            v.poll(30, 12, gfx, false, &mut store);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
