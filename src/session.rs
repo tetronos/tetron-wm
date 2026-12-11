@@ -2502,6 +2502,7 @@ impl SessionCore {
         if crate::display::set(self.effective_caps()) {
             crate::iconset::refresh();
             self.rebuild_wallpaper();
+            crate::memtrim::trim();
             self.repaint = true;
         }
     }

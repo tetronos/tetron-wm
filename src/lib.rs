@@ -49,6 +49,7 @@ pub mod traytools;
 pub mod dirpicker;
 pub mod help;
 pub mod imagestore;
+pub mod memtrim;
 pub mod thumbnail;
 pub mod icons;
 pub mod glyphs;
