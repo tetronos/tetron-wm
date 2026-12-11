@@ -32,6 +32,7 @@ fn main() -> std::io::Result<()> {
             std::process::exit(tetron_wm::clipcli::run_shim(name, &rest));
         }
     }
+    tetron_wm::memtrim::init();
     // Global `-s NAME` / `--session NAME` (before the subcommand) selects a named
     // session; without it `$TETRON_WM_SESSION`, else `default`.
     let mut args = std::env::args().skip(1).peekable();
