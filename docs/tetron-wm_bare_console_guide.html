@@ -256,94 +256,101 @@
   <header class="hero">
     <p class="eyebrow">Linux console · KMS/DRM · no display server</p>
     <h1>A mouse-driven desktop on a bare text console</h1>
-    <p class="lede"><strong>tetron-wm</strong> gives you floating windows, a taskbar, and a real
-      pointer on a Linux machine with no X11 and no Wayland. This walks through <em>why</em> each
-      piece is there, not just the commands, so you can build it, adapt it, and explain it to
-      someone else.</p>
+    <p class="lede"><strong>tetron-wm</strong> gives you floating windows, a taskbar, a real
+      pointer and real pictures on a Linux machine with no X11 and no Wayland. This walks through
+      <em>why</em> each piece is there, not just the commands, so you can build it, adapt it, and
+      explain it to someone else. The copy-paste companion is
+      <a href="https://github.com/tetronos/tetron-wm/blob/main/docs/SETUP_tetron-wm_bare_console_vtium_kmscon.md">SETUP_tetron-wm_bare_console_vtium_kmscon.md</a>.</p>
   </header>
 
   <section>
     <h2>The problem: the kernel console is a bad terminal</h2>
     <p>When a Linux box boots without a graphical server, you land on a <strong>kernel virtual
-      terminal</strong> (VT) — the thing you reach with Ctrl+Alt+F2. It works, but it is a terminal
-      from another era: a fixed bitmap font, 16 colors, and no mouse. A desktop like tetron-wm
-      needs the opposite of all three: 24-bit color for themes and wallpaper, a scalable font with
-      box and block glyphs for its window chrome, and a pointer that both the desktop and the apps
-      inside it can read.</p>
+      terminal</strong> (VT), the thing you reach with Ctrl+Alt+F3. It works, but it is a terminal
+      from another era: a fixed bitmap font, 16 colors, no mouse and no pictures. A desktop like
+      tetron-wm needs the opposite: 24-bit color for themes, a scalable font with box and block
+      glyphs for its window chrome, a pointer that both the desktop and the apps inside it can read,
+      and a way to show an image.</p>
     <p>You could start X or Wayland just to host one terminal, but that drags in a display server,
-      a compositor, and GPU drivers you did not want on a headless or minimal box. There is a
-      lighter layer that sits exactly where the kernel VT sits and speaks all three languages:
-      <strong>kmscon</strong>.</p>
+      a compositor and GPU drivers you did not want on a minimal box. There is a lighter layer that
+      sits exactly where the kernel VT sits and speaks all of it: a userspace console.
+      tetron-wm uses <strong>VTium</strong>, and <strong>kmscon</strong> where VTium is not available.</p>
   </section>
 
   <section>
     <h2>The stack: who does what</h2>
-    <p>kmscon is a userspace console that draws straight onto the framebuffer through the kernel's
-      KMS/DRM interface. It replaces the kernel VT as the thing you log in to, and it provides
-      truecolor, fontconfig fonts, XKB keyboard layouts, and mouse-report passthrough. tetron-wm
-      then runs <em>inside</em> kmscon as an ordinary full-screen program. No display server is
-      involved at any layer.</p>
+    <p>A userspace console draws straight onto the screen through the kernel's KMS/DRM interface. It
+      replaces the kernel VT as the thing you log in to, and it provides truecolor, real fonts, XKB
+      keyboard layouts and mouse-report passthrough. tetron-wm then runs <em>inside</em> it as an
+      ordinary full-screen program. No display server is involved at any layer.</p>
 
-    <div class="stack" role="img" aria-label="From top to bottom: tetron-wm runs inside kmscon, which draws through KMS/DRM onto the monitor.">
+    <div class="stack" role="img" aria-label="From top to bottom: tetron-wm runs inside VTium or kmscon, which draws through KMS/DRM onto the monitor.">
       <div class="layer top">
         <div class="lname">tetron-wm <span class="tag">your $SHELL replacement</span></div>
         <div class="ldesc">Floating windows, top panel, taskbar, mouse. A normal TUI program.</div>
       </div>
       <div class="arrow">▲ runs inside ▲</div>
       <div class="layer">
-        <div class="lname">kmscon <span class="tag">userspace console</span></div>
-        <div class="ldesc">Truecolor · fontconfig fonts · XKB keyboards · mouse passthrough. Replaces the kernel VT.</div>
+        <div class="lname">VTium <span class="tag">userspace console</span></div>
+        <div class="ldesc">Truecolor · mouse passthrough · Kitty graphics and sixel for real pictures · XKB keyboards. kmscon fills this layer where VTium is not available (no pictures).</div>
       </div>
       <div class="arrow">▲ draws through ▲</div>
       <div class="layer">
         <div class="lname">KMS/DRM <span class="tag">kernel</span></div>
-        <div class="ldesc">Kernel mode-setting: hands kmscon the framebuffer on your GPU, no X/Wayland needed.</div>
+        <div class="ldesc">Kernel mode-setting: hands the console the screen on your GPU, no X/Wayland needed.</div>
       </div>
       <div class="ground">▼ monitor ▼</div>
     </div>
     <p style="font-size:.92rem;color:var(--muted)">Over SSH none of this applies: your SSH client
-      <em>is</em> the terminal, so tetron-wm just runs in it directly. kmscon is only for sitting
-      down at the physical machine.</p>
+      <em>is</em> the terminal, so tetron-wm just runs in it directly. The console program is only
+      for sitting down at the physical machine.</p>
   </section>
 
   <section>
-    <h2>Why a specific kmscon, not the one in your package manager</h2>
+    <h2>Which console: VTium first, kmscon as the fallback</h2>
+    <p><a href="https://github.com/vtium/vtium">VTium</a> is the console of TetronOS since v0.15.9.
+      It does everything kmscon does for tetron-wm and adds the <strong>Kitty graphics
+      protocol</strong>, so the wallpaper, the image viewer and app pictures show as real images, not
+      as colored cells. It also runs more consoles side by side, so other users get their own
+      login and tetron-wm on F4 and F5.</p>
+    <div class="paths">
+      <div>
+        <h4>VTium</h4>
+        <p>Debian 13+ and Ubuntu 24.04+ (amd64): the <span class="mono-inline">vtium</span> package
+          from the tetronos apt repository, or the <span class="mono-inline">.deb</span> of the latest
+          TetronOS release. Arch: the AUR package. Login <span class="mono-inline">TERM</span> is
+          <span class="mono-inline">xterm-vtium</span>.</p>
+      </div>
+      <div>
+        <h4>kmscon</h4>
+        <p>Everywhere else, and as a safety net: on a VT where VTium fails to start, it starts kmscon
+          instead when kmscon is installed. Truecolor and mouse, pictures as cells. Login
+          <span class="mono-inline">TERM</span> is <span class="mono-inline">xterm-256color</span>.</p>
+      </div>
+    </div>
+    <h3>Why a specific kmscon, not the one in your package manager</h3>
     <p>Truecolor landed in kmscon 9.0, and mouse-report passthrough lives in the actively
       <strong>maintained fork by Aetf</strong> (<a href="https://github.com/Aetf/kmscon">Aetf/kmscon</a>
       + <a href="https://github.com/Aetf/libtsm">Aetf/libtsm</a>). The stock kmscon that older
-      distributions still ship predates the mouse support, so the pointer will not work. That one
-      detail is the whole reason the install is not a one-liner on every distro.</p>
-
-    <div class="paths">
-      <div>
-        <h4>Debian trixie</h4>
-        <p>The maintained line is already packaged in <strong>trixie-backports</strong> (numbered
-          kmscon 10 / libtsm4 4.7.1 there). A clean apt install, no compiler.</p>
-      </div>
-      <div>
-        <h4>Ubuntu / Mint</h4>
-        <p>apt only has the too-old pair, so you build the fork from source: libtsm first, then
-          kmscon. Two small meson projects.</p>
-      </div>
-    </div>
-    <div class="note">
-      <span class="k">Good to know</span>
-      <p>kmscon has <strong>no <span class="mono-inline">--version</span> flag</strong>. Do not go
-        looking for one. The Debian package numbers (10 / 4.7.1) and the upstream tags (9.x / 4.x)
-        are the same code counted differently, so do not gate anything on "version ≥ 10".</p>
-    </div>
+      distributions ship predates the mouse support. Debian trixie has the maintained line in
+      <strong>trixie-backports</strong> (kmscon 10 / libtsm4 4.7.1); on Ubuntu and Mint you build
+      the fork from source. kmscon has <strong>no <span class="mono-inline">--version</span>
+      flag</strong>; do not go looking for one.</p>
   </section>
 
   <section>
-    <h2>The trick that makes a wallpaper possible on text</h2>
-    <p>A text console has no pixels to paint a photo with. So how does tetron-wm show an image
-      wallpaper? It does not draw pixels at all. It runs <a href="https://hpjansson.org/chafa/">chafa</a>,
-      which turns any JPEG or PNG into <strong>truecolor cell-art</strong>: each character cell is
-      filled with a block or half-block glyph in a foreground and background color chosen to
-      approximate that patch of the image. With 24-bit color and a few thousand cells, the result
-      reads as a photo from normal viewing distance. The same technique is why the wallpaper works
-      identically on kmscon, in a GUI terminal, and over SSH. Install chafa and drop in an image;
-      no chafa just means a solid-color desktop, with everything else intact.</p>
+    <h2>How a wallpaper appears on a text console</h2>
+    <p>A text console has no pixels to paint a photo with, so tetron-wm uses one of two tricks,
+      whichever the terminal supports.</p>
+    <p><strong>Real pictures (VTium, kitty, Ghostty).</strong> These terminals speak the Kitty
+      graphics protocol: tetron-wm sends the image itself, and the terminal draws it under the text.
+      The wallpaper is the real photo, and nothing extra is needed.</p>
+    <p><strong>Cell-art (kmscon, a raw VT, most other terminals).</strong> tetron-wm runs
+      <a href="https://hpjansson.org/chafa/">chafa</a>, which turns any JPEG or PNG into truecolor
+      cell-art: each character cell is filled with a block glyph in a foreground and background
+      color chosen to approximate that patch of the image. With 24-bit color and a few thousand
+      cells, the result reads as a photo from normal viewing distance. Without chafa the desktop
+      falls back to a solid color, with everything else intact.</p>
   </section>
 
   <section>
@@ -371,18 +378,58 @@
   </section>
 
   <section>
-    <h2><span class="num">02</span>Install chafa (the wallpaper renderer)</h2>
+    <h2><span class="num">02</span>Install VTium</h2>
+    <p>Debian 13+ or Ubuntu 24.04+ (amd64). Take the <span class="mono-inline">.deb</span> from the
+      latest TetronOS release and check it against the release's
+      <span class="mono-inline">SHA256SUMS</span> (or <span class="mono-inline">apt-get install vtium</span>
+      when the tetronos apt repository is set up). On Arch: <span class="mono-inline">paru -S vtium</span>.</p>
     <figure class="code">
-      <figcaption>one package</figcaption>
-      <div class="codebox"><pre><span class="r">#</span> apt-get update &amp;&amp; apt-get install -y chafa</pre></div>
+      <figcaption>download, verify, install</figcaption>
+      <div class="codebox"><pre><span class="p">$</span> cd /tmp
+<span class="p">$</span> u=https://github.com/tetronos/tetron-os/releases/latest/download
+<span class="p">$</span> curl -fsSLO "$u/SHA256SUMS"
+<span class="p">$</span> deb=$(awk '$2 ~ /^vtium_.*_amd64\.deb$/ {print $2; exit}' SHA256SUMS)
+<span class="p">$</span> curl -fsSLO "$u/$deb" &amp;&amp; grep " $deb\$" SHA256SUMS | sha256sum -c -
+<span class="r">#</span> apt-get install -y "./$deb" fonts-dejavu-core</pre></div>
     </figure>
-    <p>That is the whole dependency for an image wallpaper. It is the one piece that is genuinely
-      easy on every distro.</p>
+    <p>Then configure it the way TetronOS does: log in through agetty (so
+      <span class="mono-inline">/etc/issue</span> shows and autologin works the same as on kmscon),
+      DejaVu Sans Mono at the same cell grid kmscon draws, and window ops allowed so tetron-wm can
+      change the console text size from Settings → Display.</p>
+    <figure class="code">
+      <figcaption>/etc/vtium/vtium.conf (set xkb-layout to yours)</figcaption>
+      <div class="codebox"><pre>login=/sbin/agetty --noclear - xterm-vtium
+xkb-layout=us
+font-name=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+font-size=14
+display-dpi=72
+allow-window-ops
+touchpad-tap</pre></div>
+    </figure>
+    <p>VTium renders only fonts listed in <span class="mono-inline">/etc/vtium/batch.conf</span>, so
+      add DejaVu to its own list:</p>
+    <figure class="code">
+      <figcaption>/etc/vtium/batch.conf</figcaption>
+      <div class="codebox"><pre><span class="p">$</span> { ls -d /usr/share/vtium/fonts/* /usr/share/vtium/palettes/* /usr/share/vtium/pointers.svg 2&gt;/dev/null
+    echo /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+    echo /usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf
+  } | sudo install -D -m 0644 /dev/stdin /etc/vtium/batch.conf</pre></div>
+    </figure>
+    <div class="note">
+      <span class="k">Or let the script do it</span>
+      <p><span class="mono-inline">install-vtium.sh</span> in the tetron-wm repo does all of step 02,
+        adds the kmscon fallback, and <span class="mono-inline">install-vtium.sh --check</span>
+        verifies the result. Drop <span class="mono-inline">touchpad-tap</span> if
+        <span class="mono-inline">vtium check-config /etc/vtium/vtium.conf</span> says your build does
+        not know it.</p>
+    </div>
   </section>
 
   <section>
-    <h2><span class="num">03</span>Install the maintained kmscon</h2>
-    <h3>Debian trixie — from backports</h3>
+    <h2><span class="num">03</span>Or: install the maintained kmscon</h2>
+    <p>Only where VTium is not available (or as its fallback). Pictures then need chafa:
+      <span class="mono-inline">apt-get install -y chafa</span>.</p>
+    <h3>Debian trixie, from backports</h3>
     <figure class="code">
       <figcaption>enable backports, then install kmscon + libtsm4</figcaption>
       <div class="codebox"><pre><span class="r">#</span> tee /etc/apt/sources.list.d/trixie-backports.sources &gt;/dev/null &lt;&lt;'EOF'
@@ -400,7 +447,7 @@ EOF
       kmscon 10 (plain trixie's older libtsm4 is rejected). kmscon lands at
       <span class="mono-inline">/usr/bin/kmscon</span>.</p>
 
-    <h3>Ubuntu / Mint — from source</h3>
+    <h3>Ubuntu / Mint, from source</h3>
     <figure class="code">
       <figcaption>build dependencies + console fonts</figcaption>
       <div class="codebox"><pre><span class="r">#</span> apt-get update
@@ -431,19 +478,25 @@ EOF
         <span class="mono-inline">-Werror</span>, and a newer GCC trips a format-truncation warning
         that is harmless here. <span class="mono-inline">-Dtests=false</span>: the test subdir needs
         libcheck you do not have. A source build lands kmscon at
-        <span class="mono-inline">/usr/local/bin/kmscon</span> — remember that path for step 06.</p>
+        <span class="mono-inline">/usr/local/bin/kmscon</span>; remember that path for step 06.
+        <span class="mono-inline">install-kmscon.sh</span> automates this step.</p>
     </div>
   </section>
 
   <section>
-    <h2><span class="num">04</span>Test kmscon on a spare VT</h2>
-    <p>Before touching your login console, prove the stack on an unused VT. From a root shell:</p>
+    <h2><span class="num">04</span>Test the console on a spare VT</h2>
+    <p>Before making it permanent, prove the stack on tty3 once:</p>
     <figure class="code">
-      <figcaption>launch kmscon on VT 3, then press Ctrl+Alt+F3</figcaption>
+      <figcaption>VTium: start it on tty3, then press Ctrl+Alt+F3</figcaption>
+      <div class="codebox"><pre><span class="r">#</span> systemctl start vtium@tty3</pre></div>
+    </figure>
+    <figure class="code">
+      <figcaption>kmscon instead</figcaption>
       <div class="codebox"><pre><span class="r">#</span> kmscon --vt 3 --xkb-layout us -- /bin/login</pre></div>
     </figure>
-    <p>Log in on that VT, run <span class="mono-inline">tetron-wm</span>, and confirm the windows
-      and mouse work. Ctrl+Alt+F1 switches back to where you started.</p>
+    <p>Log in on that VT, run <span class="mono-inline">tetron-wm</span>, and confirm the windows,
+      the mouse and (on VTium) the wallpaper as a real picture. Ctrl+Alt+F1 switches back.
+      <span class="mono-inline">systemctl stop vtium@tty3</span> ends the VTium test.</p>
   </section>
 
   <section>
@@ -460,11 +513,11 @@ EOF
       <span class="mono-inline">~/.config/tetron-wm/config.toml</span> (or Settings → Appearance
       inside the running desktop):</p>
     <figure class="code">
-      <figcaption>config.toml — the knobs that matter on a console</figcaption>
+      <figcaption>config.toml: the knobs that matter on a console</figcaption>
       <div class="codebox"><pre>wallpaper = "your-image.jpg"   <span class="c"># or "default" for the built-in one</span>
 wallpaper_enabled = true
-<span class="c"># truecolor = true        # if kmscon colors look 256-ish</span>
-<span class="c"># icon_style = "ascii"    # default; "nerd" needs a Nerd Font; "emoji" also works</span>
+<span class="c"># truecolor = true        # if colors look 256-ish</span>
+<span class="c"># icon_style = "ascii"    # "nerd" needs a Nerd Font; "emoji" also works</span>
 <span class="c"># desktop_scrim = "on"    # backing behind icon labels over a wallpaper (off by default)</span></pre></div>
     </figure>
   </section>
@@ -475,8 +528,8 @@ wallpaper_enabled = true
       That is a chain of four handoffs, and it helps to see the whole chain before editing anything:</p>
     <figure class="code">
       <figcaption>the boot-to-desktop handoff</figcaption>
-      <div class="codebox"><pre>systemd  →  kmsconvt@tty3  →  agetty (--autologin you)  →  login shell  →  exec tetron-wm
-<span class="c">           (the console)     (password, or skipped)       (~/.zprofile)   (on the console only)</span></pre></div>
+      <div class="codebox"><pre>systemd  →  vtium@tty3  →  agetty (--autologin you)  →  login shell  →  exec tetron-wm
+<span class="c">           (the console)  (password, or skipped)       (~/.zprofile)   (on the console only)</span></pre></div>
     </figure>
 
     <div class="warn">
@@ -487,39 +540,70 @@ wallpaper_enabled = true
         in, whatever goes wrong on tty3. TetronOS and the suite installer use the same layout.</p>
     </div>
 
-    <h3>a. Run kmscon on tty3</h3>
+    <h3>a. Run the console on tty3</h3>
     <figure class="code">
-      <figcaption>start kmscon there now and at every boot</figcaption>
+      <figcaption>VTium: replace the plain getty there, now and at every boot</figcaption>
+      <div class="codebox"><pre><span class="r">#</span> systemctl disable getty@tty3 kmsconvt@tty3 2&gt;/dev/null
+<span class="r">#</span> systemctl enable --now vtium@tty3</pre></div>
+    </figure>
+    <figure class="code">
+      <figcaption>kmscon instead</figcaption>
       <div class="codebox"><pre><span class="r">#</span> systemctl enable --now kmsconvt@tty3</pre></div>
     </figure>
+    <div class="warn">
+      <span class="k">With a desktop login installed</span>
+      <p>Older VTium builds order their unit <span class="mono-inline">Before=display-manager.service</span>
+        and after the boot splash. Next to lightdm, gdm or sddm that is a loop: the boot hangs at the
+        splash screen. Check with <span class="mono-inline">systemctl cat vtium@.service | grep
+        '^Before=.*display-manager'</span>; if it prints a line, update vtium (the tetronos apt
+        package is fixed) or run <span class="mono-inline">install-tetron-wm-suite.sh --repair</span>.</p>
+    </div>
 
-    <h3>b. Autologin (optional)</h3>
+    <h3>b. More users on tty4 and tty5 (VTium)</h3>
+    <p>Each VT gets its own VTium, its own login and its own tetron-wm, at the same time. Link only
+      these two instances: a link for the template <span class="mono-inline">autovt@.service</span>
+      would put VTium on tty1 too and take away the rescue login.</p>
+    <figure class="code">
+      <figcaption>VTium on F4 and F5 when you switch there</figcaption>
+      <div class="codebox"><pre><span class="p">$</span> f=$(systemctl show -P FragmentPath vtium@tty3)
+<span class="r">#</span> for t in 4 5; do ln -s "$f" /etc/systemd/system/autovt@tty$t.service; done
+<span class="r">#</span> systemctl daemon-reload</pre></div>
+    </figure>
+
+    <h3>c. Autologin (optional)</h3>
     <p>A password prompt is the safe default. To skip it (anyone at the keyboard then gets the
-      account), tetron-wm 0.15.38 and later writes the drop-in for you; <span class="mono-inline">off</span>
-      undoes it and <span class="mono-inline">status</span> shows it. It takes effect at the next login
-      prompt and never ends a running session.</p>
+      account), tetron-wm 0.15.38 and later writes the drop-ins for VTium and kmscon for you;
+      <span class="mono-inline">off</span> undoes it and <span class="mono-inline">status</span> shows
+      it. It takes effect at the next login prompt and never ends a running session.</p>
     <figure class="code">
       <figcaption>replace you with your username</figcaption>
       <div class="codebox"><pre><span class="r">#</span> tetron-wm console autologin on you</pre></div>
     </figure>
-    <p>By hand, it is this drop-in. The blank <span class="mono-inline">ExecStart=</span> clears the
-      default command first, and kmscon then launches <span class="mono-inline">agetty --autologin</span>.
-      The last word is the literal <span class="mono-inline">xterm-256color</span>, never
-      <span class="mono-inline">$TERM</span>, which inside a unit is <span class="mono-inline">linux</span>
-      and costs you truecolor and the mouse. Use <span class="mono-inline">/usr/local/bin/kmscon</span>
-      if you built from source.</p>
+    <p>By hand, it is a drop-in. The blank <span class="mono-inline">ExecStart=</span> clears the
+      default command first, and the console then launches <span class="mono-inline">agetty --autologin</span>.
+      The last word is a literal terminal name, <span class="mono-inline">xterm-vtium</span> or
+      <span class="mono-inline">xterm-256color</span>, never <span class="mono-inline">$TERM</span>:
+      inside a unit that is <span class="mono-inline">linux</span>, and it costs you truecolor,
+      pictures and the mouse.</p>
     <figure class="code">
-      <figcaption>drop-in: /etc/systemd/system/kmsconvt@tty3.service.d/autologin.conf</figcaption>
+      <figcaption>VTium: /etc/systemd/system/vtium@tty3.service.d/autologin.conf</figcaption>
+      <div class="codebox"><pre>[Service]
+ExecStart=
+ExecStart=/usr/bin/vtium --vt=%I --no-switchvt --login -- /sbin/agetty --autologin you --noclear - xterm-vtium</pre></div>
+    </figure>
+    <figure class="code">
+      <figcaption>kmscon: /etc/systemd/system/kmsconvt@tty3.service.d/autologin.conf (/usr/local/bin/kmscon for a source build)</figcaption>
       <div class="codebox"><pre>[Service]
 ExecStart=
 ExecStart=/usr/bin/kmscon "--vt=%I" --seats=seat0 --no-switchvt --login -- /sbin/agetty --autologin you --noclear - xterm-256color</pre></div>
     </figure>
 
-    <h3>c. Launch tetron-wm from the login shell, on the console only</h3>
+    <h3>d. Launch tetron-wm from the login shell, on the console only</h3>
     <p>Append this to <span class="mono-inline">~/.zprofile</span> (bash:
-      <span class="mono-inline">~/.bash_profile</span>). kmscon runs your login on a pseudo-terminal,
-      so the block looks for a kmscon (or vtium) process above the shell instead of testing the tty
-      name. SSH and the plain login on tty1 still give you a plain shell.</p>
+      <span class="mono-inline">~/.bash_profile</span>). VTium and kmscon run your login on a
+      pseudo-terminal, so the block looks for a vtium or kmscon process above the shell instead of
+      testing the tty name. That also covers F4 and F5. SSH and the plain login on tty1 still give
+      you a plain shell.</p>
     <figure class="code">
       <figcaption>~/.zprofile</figcaption>
       <div class="codebox"><pre>if [ -z "$TETRON_WM_ACTIVE" ] &amp;&amp; [ -z "$SSH_CONNECTION" ]; then
@@ -533,13 +617,14 @@ ExecStart=/usr/bin/kmscon "--vt=%I" --seats=seat0 --no-switchvt --login -- /sbin
 fi</pre></div>
     </figure>
     <p><span class="mono-inline">exec</span> hands the session to tetron-wm; quitting the desktop
-      ends the session, and kmscon shows the login again. Drop the
+      ends the session, and the console shows the login again. Drop the
       <span class="mono-inline">exec</span> if you would rather land on a shell when you quit.</p>
 
-    <h3>d. Show tty3 at boot</h3>
+    <h3>e. Show tty3 at boot</h3>
     <p>The screen shows tty1 at boot. This small unit asks logind to switch to tty3 once the console
       is up, but only when no desktop login (display manager) is enabled; with one, the desktop
-      login shows and tty3 is one key away.</p>
+      login shows and tty3 is one key away
+      (<span class="mono-inline">tetron-wm console boot console</span> shows tty3 anyway).</p>
     <figure class="code">
       <figcaption>/etc/systemd/system/tetron-console-switch-to-tty3.service</figcaption>
       <div class="codebox"><pre>[Unit]
@@ -569,12 +654,16 @@ WantedBy=multi-user.target</pre></div>
       <table class="trouble">
         <thead><tr><th>Symptom</th><th>Fix</th></tr></thead>
         <tbody>
-          <tr><td>Solid-color desktop, no wallpaper</td><td>chafa is missing — do step 02.</td></tr>
-          <tr><td>Colors look flat / 256-ish on kmscon</td><td>Set <span class="mono-inline">truecolor = true</span> in config.toml.</td></tr>
-          <tr><td>No mouse on a raw VT (no kmscon)</td><td><span class="mono-inline">apt-get install -y gpm &amp;&amp; systemctl enable --now gpm</span>. Not needed under kmscon, which passes the mouse itself.</td></tr>
+          <tr><td>Is VTium set up right?</td><td><span class="mono-inline">install-vtium.sh --check</span>: config, DejaVu in batch.conf, terminfo, units, boot hang.</td></tr>
+          <tr><td>Boot hangs at the splash screen</td><td>VTium next to a display manager with an old unit (step 06a). From tty1 or SSH: <span class="mono-inline">install-tetron-wm-suite.sh --repair</span>.</td></tr>
+          <tr><td>VTium refuses the font</td><td>DejaVu is not in <span class="mono-inline">/etc/vtium/batch.conf</span> (step 02).</td></tr>
+          <tr><td>tty3 shows kmscon, not VTium</td><td>VTium failed there and its fallback started kmscon. See <span class="mono-inline">journalctl -u vtium@tty3 -b</span>.</td></tr>
+          <tr><td>Solid-color desktop, no wallpaper</td><td>On kmscon or a raw VT, chafa is missing: <span class="mono-inline">apt-get install -y chafa</span>. VTium needs no chafa.</td></tr>
+          <tr><td>Colors flat, no pictures, mouse laggy</td><td>The login <span class="mono-inline">TERM</span> is <span class="mono-inline">linux</span>: fix the last word of the autologin drop-in (step 06c). Or set <span class="mono-inline">truecolor = true</span> in config.toml.</td></tr>
+          <tr><td>No mouse on a raw VT (no VTium or kmscon)</td><td><span class="mono-inline">apt-get install -y gpm &amp;&amp; systemctl enable --now gpm</span>. Not needed under VTium or kmscon, which pass the mouse themselves.</td></tr>
           <tr><td>Boxes/tofu with <span class="mono-inline">icon_style = "nerd"</span></td><td>Install a Symbols Nerd Font and run <span class="mono-inline">fc-cache -f</span>, or stay on <span class="mono-inline">ascii</span>.</td></tr>
-          <tr><td>Wallpaper shows glyph tofu on kmscon</td><td>The console font lacks the sextant glyphs chafa uses — a font-coverage gap, not a bug. The DejaVu/Terminus fonts from step 03 help.</td></tr>
-          <tr><td>tty3 login is broken</td><td>Ctrl+Alt+F1 (the plain login) or SSH: <span class="mono-inline">systemctl disable --now kmsconvt@tty3</span>; logind gives tty3 a plain login again.</td></tr>
+          <tr><td>Wallpaper shows glyph tofu on kmscon</td><td>The console font lacks the sextant glyphs chafa uses, a font-coverage gap, not a bug. The DejaVu/Terminus fonts from step 03 help.</td></tr>
+          <tr><td>tty3 login is broken</td><td>Ctrl+Alt+F1 (the plain login) or SSH: <span class="mono-inline">systemctl disable --now vtium@tty3</span> (or <span class="mono-inline">kmsconvt@tty3</span>); logind gives tty3 a plain login again.</td></tr>
           <tr><td>Debug the desktop itself</td><td>Read <span class="mono-inline">~/.local/state/tetron-wm/debug.log</span>, or open the in-app Logs viewer.</td></tr>
         </tbody>
       </table>
@@ -584,17 +673,20 @@ WantedBy=multi-user.target</pre></div>
   <section>
     <h2>Optional extras</h2>
     <ul class="clean">
-      <li><strong>A Nerd Font</strong> — only if you want <span class="mono-inline">icon_style = "nerd"</span>. Install the tiny "Symbols Only" font from <a href="https://github.com/ryanoasis/nerd-fonts">ryanoasis/nerd-fonts</a> into <span class="mono-inline">~/.local/share/fonts</span> and run <span class="mono-inline">fc-cache -f</span>. The default <span class="mono-inline">ascii</span> needs no font.</li>
-      <li><strong>gpm</strong> — a mouse on a raw VT <em>without</em> kmscon. Under kmscon you do not need it.</li>
-      <li><strong>tetron &amp; tetron-tui</strong> — the mesh-VPN daemon and its dashboard. They power only the optional tetron tray segment; the desktop runs fine without them. Add them only if you use that VPN.</li>
+      <li><strong>A Nerd Font</strong>: only if you want <span class="mono-inline">icon_style = "nerd"</span>. Install the tiny "Symbols Only" font from <a href="https://github.com/ryanoasis/nerd-fonts">ryanoasis/nerd-fonts</a> into <span class="mono-inline">~/.local/share/fonts</span> and run <span class="mono-inline">fc-cache -f</span>. The default needs no font.</li>
+      <li><strong>chafa</strong>: pictures as cell-art on kmscon, a raw VT and terminals without Kitty graphics. Not needed on VTium.</li>
+      <li><strong>gpm</strong>: a mouse on a raw VT <em>without</em> VTium or kmscon. Under either you do not need it.</li>
+      <li><strong>tetron &amp; tetron-tui</strong>: the mesh-VPN daemon and its dashboard. They power only the optional tetron tray segment; the desktop runs fine without them. Add them only if you use that VPN.</li>
     </ul>
     <div class="note">
       <span class="k">The shortcut, once you understand it</span>
-      <p>The tetron-wm repo ships <span class="mono-inline">install.sh</span> (binary + chafa + Nerd
-        Font) and <span class="mono-inline">install-kmscon.sh</span> (the backports-or-source
-        logic from step 03, automated), and <span class="mono-inline">install-tetron-wm-suite.sh</span>
-        (all of it, plus autologin and autostart, in one prompted run). Now that you know what they do, running them is a choice,
-        not a leap of faith.</p>
+      <p>The tetron-wm repo ships <span class="mono-inline">install.sh</span> (tetron-wm),
+        <span class="mono-inline">install-vtium.sh</span> (step 02, automated),
+        <span class="mono-inline">install-kmscon.sh</span> (the backports-or-source logic from step 03),
+        and <span class="mono-inline">install-tetron-wm-suite.sh</span> (all of it, picking VTium or
+        kmscon, plus F4 and F5, autologin and autostart, in one prompted run;
+        <span class="mono-inline">--uninstall</span> undoes it). Now that you know what they do,
+        running them is a choice, not a leap of faith.</p>
     </div>
   </section>
 
@@ -602,6 +694,7 @@ WantedBy=multi-user.target</pre></div>
     <a href="https://github.com/tetronos/tetron-wm">GitHub</a><a href="themes.html">Themes</a><a href="FEATURES_tetron-wm_what_it_can_do.md">Features</a><a href="CONFIG.md">Config</a><a href="tetron-wm_theming_guide.html">Theming</a><a href="https://tetronos.github.io/tetron/">tetron VPN</a>
     <p>Built so the next person can understand it, adapt it, and pass it on.</p>
     <div class="credits">tetron-wm · github.com/tetronos/tetron-wm<br>
+      VTium · github.com/vtium/vtium<br>
       kmscon fork · github.com/Aetf/kmscon · github.com/Aetf/libtsm<br>
       chafa · hpjansson.org/chafa · Nerd Fonts · github.com/ryanoasis/nerd-fonts</div>
   </footer>

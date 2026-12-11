@@ -137,7 +137,7 @@ Common first changes:
 
 ## Bare console (no X11 or Wayland)
 
-tetron-wm draws everything as cells, so it also runs on a raw Linux console. For colors and mouse there, use the maintained [kmscon](https://github.com/Aetf/kmscon) fork. One script can set it all up, including starting tetron-wm after you log in, and optionally autologin (never the default):
+tetron-wm draws everything as cells, so it also runs on a raw Linux console. For colors, mouse and real pictures there, use [VTium](https://github.com/vtium/vtium), or the maintained [kmscon](https://github.com/Aetf/kmscon) fork (colors and mouse) where VTium is not available. One script can set it all up, including starting tetron-wm after you log in, and optionally autologin (never the default):
 
 ```sh
 curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash
@@ -155,7 +155,7 @@ The console layout is the same as on TetronOS:
 
 At boot the screen shows F3, unless a desktop login (lightdm, gdm, sddm) is enabled: then that shows, and F3 is one key away. `sudo tetron-wm console boot console` keeps the desktop installed but shows F3 at boot (`desktop` turns it back on). Automatic login is off unless you ask for it: `sudo tetron-wm console autologin on NAME` (`off`, `status`). A re-run of the script moves a console that an earlier version set up on tty1 or tty2 to tty3, and says so.
 
-- Step-by-step: [docs/SETUP_tetron-wm_bare_console_kmscon.md](docs/SETUP_tetron-wm_bare_console_kmscon.md)
+- Step-by-step: [docs/SETUP_tetron-wm_bare_console_vtium_kmscon.md](docs/SETUP_tetron-wm_bare_console_vtium_kmscon.md)
 - Why each piece is needed, with diagrams: [the bare console guide](https://tetronos.github.io/tetron-wm/tetron-wm_bare_console_guide.html)
 - Just VTium (truecolor, mouse and real pictures; Debian 13+, Ubuntu 24.04+ amd64, Arch): [install-vtium.sh](install-vtium.sh); `--check` verifies an install
 - Just kmscon: [install-kmscon.sh](install-kmscon.sh)
@@ -195,7 +195,7 @@ On Debian and Ubuntu, tetron-wm installed by apt (the `.deb`) is updated through
 - [docs/HOWTO_tetron-wm_dictate_into_the_focused_window.md](docs/HOWTO_tetron-wm_dictate_into_the_focused_window.md): dictation into the focused window (optional, needs tetron-stt)
 - [docs/HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast.md](docs/HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast.md): casting the desktop to a Chromecast (optional, needs casttui)
 - [docs/DEPENDENCIES_tetron-wm_recommended_installs.md](docs/DEPENDENCIES_tetron-wm_recommended_installs.md): optional programs per feature
-- [docs/SETUP_tetron-wm_bare_console_kmscon.md](docs/SETUP_tetron-wm_bare_console_kmscon.md): the bare console setup
+- [docs/SETUP_tetron-wm_bare_console_vtium_kmscon.md](docs/SETUP_tetron-wm_bare_console_vtium_kmscon.md): the bare console setup
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release
 - [agent/](agent/README.md): what the built-in AI assistant (the ✦ button) is told about the desktop
 - [CLAUDE.md](CLAUDE.md): architecture and conventions for contributors and coding agents
