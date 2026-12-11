@@ -313,23 +313,113 @@ fn color_mode(caps: crate::display::ClientCaps) -> &'static str {
     }
 }
 
+/// Default width cap, in pixels, of the picture wallpaper (`wallpaper_max_px`).
+pub const DEFAULT_MAX_PX: u32 = 1920;
+/// Bounds of `wallpaper_max_px`: below 320 the picture is mush, above 7680 it is waste.
+pub const MIN_MAX_PX: u32 = 320;
+pub const MAX_MAX_PX: u32 = 7680;
+/// Bump when the rendering of the cached PNG changes, so old files miss.
+const CACHE_VERSION: u32 = 1;
+/// How many cached wallpaper PNGs to keep (newest by modification time).
+const CACHE_KEEP: usize = 6;
+
 /// The picture wallpaper as a PNG of the screen's pixel size: `w × h` cells of
 /// `cell` pixels (10×20 assumed when the terminal does not say), cropped to
 /// fill (the cell version stretches; a picture would show the distortion), at
-/// most 3840 pixels wide. Decoded and scaled once here so the terminal does not
-/// scale a large photo.
-pub fn pixel_png(path: &std::path::Path, w: i32, h: i32, cell: (u16, u16)) -> Option<(Vec<u8>, u32, u32)> {
+/// most `max_px` pixels wide (clamped to 320..=7680; the wallpaper is a soft
+/// background, a bigger picture only costs memory and bandwidth). Decoded and
+/// scaled once here so the terminal does not scale a large photo, and cached on
+/// disk (`$XDG_CACHE_HOME/tetron-wm/wallpaper`) so an attach or resize that asks
+/// for the same picture and size does no decode, no scale and no encode.
+///
+/// Memory: the decoded source is dropped before the PNG is encoded, and the
+/// scaled image is moved (not copied) into the encoder buffer. Measured before
+/// this, one rebuild held about 40 MB of transient copies.
+pub fn pixel_png(path: &std::path::Path, w: i32, h: i32, cell: (u16, u16), max_px: u32) -> Option<(Vec<u8>, u32, u32)> {
+    pixel_png_in(path, w, h, cell, max_px, dirs::cache_dir().map(|d| d.join("tetron-wm/wallpaper")).as_deref())
+}
+
+/// [`pixel_png`] with an explicit cache directory (`None` = no caching).
+pub fn pixel_png_in(
+    path: &std::path::Path,
+    w: i32,
+    h: i32,
+    cell: (u16, u16),
+    max_px: u32,
+    cache: Option<&std::path::Path>,
+) -> Option<(Vec<u8>, u32, u32)> {
     let (cw, ch) = if cell.0 > 0 && cell.1 > 0 { (cell.0 as u32, cell.1 as u32) } else { (10, 20) };
+    let cap = max_px.clamp(MIN_MAX_PX, MAX_MAX_PX);
     let (mut pw, mut ph) = (w.max(1) as u32 * cw, h.max(1) as u32 * ch);
-    if pw > 3840 {
-        ph = ph * 3840 / pw;
-        pw = 3840;
+    if pw > cap {
+        ph = ph * cap / pw;
+        pw = cap;
     }
-    let img = image::open(path).ok()?;
-    let img = img.resize_to_fill(pw, ph.max(1), image::imageops::FilterType::CatmullRom);
+    let ph = ph.max(1);
+    let cached = cache.and_then(|dir| cache_file(dir, path, pw, ph));
+    if let Some(file) = &cached {
+        if let Some(png) = cache_read(file, pw, ph) {
+            return Some((png, pw, ph));
+        }
+    }
+    // The decoded picture lives only inside this block: it is gone before the encode.
+    let scaled = {
+        let src = image::open(path).ok()?;
+        src.resize_to_fill(pw, ph, image::imageops::FilterType::CatmullRom)
+    };
     let mut png = std::io::Cursor::new(Vec::new());
-    img.to_rgb8().write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some((png.into_inner(), pw, ph.max(1)))
+    // `into_rgb8` moves an image that already is RGB8 (a JPEG decode is); `to_rgb8` copied it.
+    image::DynamicImage::ImageRgb8(scaled.into_rgb8()).write_to(&mut png, image::ImageFormat::Png).ok()?;
+    let png = png.into_inner();
+    if let Some(file) = &cached {
+        cache_write(file, &png);
+    }
+    Some((png, pw, ph))
+}
+
+/// The cache file for this picture at this size: the name hashes the picture's
+/// path, size and modification time (a changed file misses), the pixel size and
+/// the cache version.
+fn cache_file(dir: &std::path::Path, path: &std::path::Path, pw: u32, ph: u32) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (path.to_string_lossy().as_ref(), meta.len(), mtime, pw, ph, CACHE_VERSION).hash(&mut hasher);
+    Some(dir.join(format!("wp-{:016x}.png", hasher.finish())))
+}
+
+/// A cached PNG, only when it is whole: the header says `pw × ph` and the file
+/// ends with the IEND chunk (a half-written or edited file misses).
+fn cache_read(file: &std::path::Path, pw: u32, ph: u32) -> Option<Vec<u8>> {
+    const IEND: &[u8] = b"\x00\x00\x00\x00IEND\xaeB`\x82";
+    let bytes = std::fs::read(file).ok()?;
+    (crate::imagestore::png_size(&bytes) == Some((pw, ph)) && bytes.ends_with(IEND)).then_some(bytes)
+}
+
+/// Write atomically (temp file in the same directory, then rename) and keep only
+/// the newest [`CACHE_KEEP`] files. Failures only cost the cache.
+fn cache_write(file: &std::path::Path, png: &[u8]) {
+    let Some(dir) = file.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!(".wp-tmp-{}", std::process::id()));
+    if std::fs::write(&tmp, png).is_err() || std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("wp-") && e.file_name().to_string_lossy().ends_with(".png"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in files.into_iter().skip(CACHE_KEEP) {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 /// Build a `w`×`h` cell wallpaper from `path` using chafa's symbol output,
@@ -648,18 +738,87 @@ mod tests {
         assert_eq!((c.fg, c.bg), (Rgba::rgb(1, 2, 3), Rgba::rgb(4, 5, 6)), "reset ends inverse");
     }
 
-    #[test]
-    fn pixel_png_fills_the_screen_in_pixels() {
-        let dir = std::env::temp_dir().join(format!("tw-pixwall-{}", std::process::id()));
+    fn temp_wallpaper(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tw-pixwall-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("m.jpg");
         std::fs::write(&p, embedded("midnight")).unwrap();
-        let (png, w, h) = pixel_png(&p, 80, 24, (12, 24)).unwrap();
+        (dir, p)
+    }
+
+    #[test]
+    fn pixel_png_fills_the_screen_in_pixels() {
+        let (dir, p) = temp_wallpaper("fill");
+        let (png, w, h) = pixel_png_in(&p, 80, 24, (12, 24), DEFAULT_MAX_PX, None).unwrap();
         assert_eq!((w, h), (960, 576));
         let img = image::load_from_memory(&png).unwrap();
         assert_eq!((img.width(), img.height()), (960, 576));
-        // Unknown cell size: 10x20 assumed; very wide screens are capped.
-        assert_eq!(pixel_png(&p, 500, 100, (0, 0)).map(|(_, w, h)| (w, h)), Some((3840, 1536)));
+        // Unknown cell size: 10x20 assumed; very wide screens are capped at max_px.
+        assert_eq!(pixel_png_in(&p, 500, 100, (0, 0), 3840, None).map(|(_, w, h)| (w, h)), Some((3840, 1536)));
+        assert_eq!(pixel_png_in(&p, 500, 100, (0, 0), DEFAULT_MAX_PX, None).map(|(_, w, h)| (w, h)), Some((1920, 768)));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pixel_png_cap_is_clamped() {
+        let (dir, p) = temp_wallpaper("clamp");
+        assert_eq!(pixel_png_in(&p, 500, 100, (0, 0), 0, None).map(|(_, w, h)| (w, h)), Some((320, 128)), "0 clamps up to the minimum");
+        assert_eq!(pixel_png_in(&p, 900, 100, (10, 20), 1_000_000, None).map(|(_, w, h)| w), Some(7680), "huge clamps down");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pixel_png_second_call_comes_from_the_disk_cache() {
+        let (dir, p) = temp_wallpaper("cache");
+        let cache = dir.join("cache");
+        let first = pixel_png_in(&p, 80, 24, (12, 24), 1920, Some(&cache)).unwrap();
+        let files: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1, "one cached file");
+        // Poison the cached file's body (keep header and IEND): a hit returns it unchanged,
+        // which proves the second call did not re-render.
+        let file = files[0].path();
+        let mut bytes = std::fs::read(&file).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xff;
+        std::fs::write(&file, &bytes).unwrap();
+        let second = pixel_png_in(&p, 80, 24, (12, 24), 1920, Some(&cache)).unwrap();
+        assert_eq!(second.0, bytes, "served from the cache file");
+        assert_eq!((second.1, second.2), (first.1, first.2));
+        // A different size is a different file.
+        pixel_png_in(&p, 100, 30, (12, 24), 1920, Some(&cache)).unwrap();
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pixel_png_cache_misses_on_a_truncated_or_wrong_size_file() {
+        let (dir, p) = temp_wallpaper("miss");
+        let cache = dir.join("cache");
+        let first = pixel_png_in(&p, 80, 24, (12, 24), 1920, Some(&cache)).unwrap();
+        let file = std::fs::read_dir(&cache).unwrap().flatten().next().unwrap().path();
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &whole[..whole.len() - 20]).unwrap(); // lost the IEND chunk
+        let again = pixel_png_in(&p, 80, 24, (12, 24), 1920, Some(&cache)).unwrap();
+        assert_eq!(again.0, first.0, "re-rendered, identical to the first render");
+        assert_eq!(std::fs::read(&file).unwrap(), first.0, "cache file repaired");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pixel_png_cache_misses_when_the_picture_changes_and_prunes_old_files() {
+        let (dir, p) = temp_wallpaper("prune");
+        let cache = dir.join("cache");
+        for cols in 20..30 {
+            pixel_png_in(&p, cols, 10, (12, 24), 1920, Some(&cache)).unwrap();
+        }
+        let n = std::fs::read_dir(&cache).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("wp-")).count();
+        assert_eq!(n, CACHE_KEEP, "only the newest {CACHE_KEEP} stay");
+        // Same size, new file contents and mtime: a new key.
+        let before = cache_file(&cache, &p, 480, 240).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&p, embedded("midnight")).unwrap();
+        assert_ne!(before, cache_file(&cache, &p, 480, 240).unwrap());
         std::fs::remove_dir_all(&dir).ok();
     }
 
