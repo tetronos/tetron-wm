@@ -95,6 +95,9 @@ launcher_label = "tetron"
 wallpaper = "default"
 ## Master switch. false = solid desktop (theme desktop_bg) even if wallpaper is set.
 wallpaper_enabled = true
+# Width cap in pixels of the picture wallpaper on Kitty-graphics terminals (320 to 7680).
+# Smaller costs less memory and SSH bandwidth; the picture is a soft background.
+wallpaper_max_px = 1920
 # auto | graphics | cells: a real picture below the desktop cells on VTium, kitty, Ghostty
 wallpaper_mode = "auto"
 ## Color depth: "auto" (what the terminal reports), "mono" (black and white),
