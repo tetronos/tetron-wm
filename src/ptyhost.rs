@@ -96,6 +96,12 @@ impl EventListener for PtyResponder {
 /// dedicated reader thread (chosen over a minimal parser because the desktop must
 /// faithfully render demanding TUIs such as `btop`). [`snapshot`](Self::snapshot)
 /// converts the current emulator grid into a Tetron-wm [`CellBuffer`].
+/// Milliseconds since this process first asked (monotonic).
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 pub struct AppInstance {
     term: Arc<Mutex<Term<PtyResponder>>>,
     master: Box<dyn portable_pty::MasterPty + Send>,
@@ -110,6 +116,8 @@ pub struct AppInstance {
     /// Set when anything a frame carries may have changed (output parsed,
     /// resize, scroll); cleared by [`take_dirty`](Self::take_dirty).
     dirty: Arc<AtomicBool>,
+    /// Milliseconds since process start of the last output read (for the scrollback budget).
+    last_output_ms: Arc<std::sync::atomic::AtomicU64>,
     cols: u16,
     rows: u16,
     /// Wall-clock instant the child was spawned. Used by the activity monitor to
@@ -228,6 +236,8 @@ impl AppInstance {
         let wclone = writer.clone();
         let dirty = Arc::new(AtomicBool::new(true));
         let dclone = dirty.clone();
+        let last_output_ms = Arc::new(std::sync::atomic::AtomicU64::new(now_ms()));
+        let lclone = last_output_ms.clone();
         std::thread::spawn(move || {
             let mut parser = Processor::<StdSyncHandler>::new();
             let mut tap = crate::kittygfx::GraphicsTap::new();
@@ -238,6 +248,7 @@ impl AppInstance {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                lclone.store(now_ms(), Ordering::Relaxed);
                 // A misbehaving or crashing child (e.g. carbonyl aborting on
                 // resize) can emit malformed/pathological escape sequences that
                 // panic the emulator parser. That panic MUST NOT propagate: it
@@ -306,7 +317,7 @@ impl AppInstance {
             notify_output();
         });
 
-        Ok(AppInstance { term, master: pair.master, writer, child, graphics, bells, clip, loads, dirty, cols, rows, spawned_at: Instant::now() })
+        Ok(AppInstance { term, master: pair.master, writer, child, graphics, bells, clip, loads, dirty, last_output_ms, cols, rows, spawned_at: Instant::now() })
     }
 
     /// Whether the app may have changed since the last call (cleared). Starts
@@ -320,6 +331,31 @@ impl AppInstance {
     /// recolours the snapshot, a test injects graphics).
     pub fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
+    }
+
+    /// Scrollback lines held now (the history above the visible screen).
+    pub fn history_lines(&self) -> usize {
+        use alacritty_terminal::grid::Dimensions;
+        self.term.lock().map(|t| t.grid().history_size()).unwrap_or(0)
+    }
+
+    /// Columns of the grid.
+    pub fn columns(&self) -> usize {
+        self.cols as usize
+    }
+
+    /// Milliseconds since process start of the last output read.
+    pub fn last_output_ms(&self) -> u64 {
+        self.last_output_ms.load(Ordering::Relaxed)
+    }
+
+    /// Keep at most `lines` history lines: the oldest above that are dropped now, and the window
+    /// holds no more than that from here on (the scrollback budget uses this).
+    pub fn set_history_limit(&self, lines: usize) {
+        if let Ok(mut t) = self.term.lock() {
+            t.grid_mut().update_history(lines);
+        }
+        self.mark_dirty();
     }
 
     /// Bell rings since the last call (drained).

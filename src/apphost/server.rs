@@ -75,7 +75,9 @@ pub fn run() -> std::io::Result<()> {
     // frontend's loop drops dead apps itself (and sends `Gone`); with none
     // attached, drop them here once they exit, so `kill-app` clears them.
     let mut reap: HashSet<AppId> = HashSet::new();
+    let mut budget = ScrollbackBudget::new();
     loop {
+        budget.apply(&local);
         reap.extend(answer_ctl(&mut local, &ctl_rx));
         reap.retain(|&id| {
             if local.is_alive(id) {
@@ -105,6 +107,47 @@ pub fn run() -> std::io::Result<()> {
     let _ = std::fs::remove_file(&ctl_path);
     crate::dbg_log("apphost: shut down");
     Ok(())
+}
+
+/// Applies the scrollback budget (`scrollback_total_mb`) every few seconds. The config is read
+/// at most every 10 s, so a change is picked up without a restart and without a file read per check.
+pub struct ScrollbackBudget {
+    next_check: std::time::Instant,
+    next_load: std::time::Instant,
+    budget_mb: u32,
+}
+
+impl ScrollbackBudget {
+    pub fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self { next_check: now, next_load: now, budget_mb: 0 }
+    }
+
+    /// Call from the idle loop and from the serve loop; cheap when it is not time yet.
+    pub fn apply(&mut self, local: &LocalAppHost) {
+        let now = std::time::Instant::now();
+        if now < self.next_check {
+            return;
+        }
+        self.next_check = now + crate::scrollback::CHECK_EVERY;
+        if now >= self.next_load {
+            self.next_load = now + Duration::from_secs(10);
+            self.budget_mb = crate::config::Config::load().scrollback_total_mb;
+        }
+        if self.budget_mb == 0 {
+            return;
+        }
+        let dropped = local.enforce_scrollback_budget(self.budget_mb as usize * 1_000_000);
+        if dropped > 0 {
+            crate::dbg_log(&format!("apphost: scrollback over {} MB, dropped {dropped} old lines", self.budget_mb));
+        }
+    }
+}
+
+impl Default for ScrollbackBudget {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Minimum time between frame passes.
@@ -224,7 +267,9 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
     // The frontend announced v5 (`HostReq::Hello`): send packed grids.
     let mut packed_ok = false;
 
+    let mut budget = ScrollbackBudget::new();
     loop {
+        budget.apply(local);
         // Drain commands.
         loop {
             match rx.try_recv() {

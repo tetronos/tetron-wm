@@ -62,3 +62,24 @@ fn a_long_line_is_soft_wrapped_and_a_selection_pastes_it_whole() {
     assert_eq!(text, format!("{line}\nnext"));
     app.kill();
 }
+
+/// The scrollback budget trims history through `set_history_limit`: the oldest lines go, the
+/// limit holds from then on, and the window keeps working.
+#[test]
+fn history_limit_drops_old_lines_and_holds() {
+    let mut app = AppInstance::spawn("sh", &["-c".into(), "seq 1 3000; sleep 2".into()], 20, 5, None).unwrap();
+    let t0 = std::time::Instant::now();
+    while app.history_lines() < 2500 && t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(app.history_lines() >= 2500, "history grew: {}", app.history_lines());
+    assert_eq!(app.columns(), 20);
+    app.set_history_limit(500);
+    assert_eq!(app.history_lines(), 500, "oldest lines dropped now");
+    app.write_input(b"\n");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(app.history_lines() <= 500, "the limit holds as new output arrives");
+    assert!(app.last_output_ms() > 0);
+    let _ = app.snapshot();
+    app.kill();
+}
