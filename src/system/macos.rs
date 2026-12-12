@@ -60,7 +60,7 @@ impl SystemMonitor for MacBackend {
             volume: if want.volume { read_volume() } else { VolumeInfo::default() },
             wifi: if want.net { read_wifi() } else { None },
             net: if want.net { read_net() } else { None },
-            known_networks: if want.net { read_known_networks() } else { Vec::new() },
+            known_networks: if want.known { read_known_networks() } else { Vec::new() },
             bluetooth: if want.bluetooth && self.has_blueutil {
                 read_bluetooth_blueutil()
             } else {

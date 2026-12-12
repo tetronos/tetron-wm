@@ -619,7 +619,7 @@ fn serve_client_inner(
         // batched per frame rather than rendered per message.
         if idle_ticks >= IDLE_AFTER {
             // The screensaver animates on its own clock with no wake event.
-            let tick = if core.screensaver_active() { SAVER_TICK_MS } else { IDLE_TICK_MS };
+            let tick = if core.screensaver_active() { SAVER_TICK_MS } else { idle_tick_ms(idle_ticks) };
             wait_wake(Duration::from_millis(tick));
         } else {
             std::thread::sleep(Duration::from_millis(16));
@@ -633,7 +633,16 @@ const IDLE_AFTER: u32 = 30;
 /// Render-loop tick while idle. Input, control messages and app output wake
 /// the loop at once, so this only bounds how late a time-driven change (the
 /// clock, the tray, a notice expiring) is drawn.
-const IDLE_TICK_MS: u64 = 1000;
+const IDLE_TICK_MS: u64 = 250;
+/// After this many idle ticks (about ten seconds with nothing changing) the tick is
+/// [`DEEP_TICK_MS`]. Until then slow work started by the user (thumbnails, a folder or theme
+/// download) is drawn as soon as before; a wake event ends either wait at once.
+const DEEP_AFTER: u32 = IDLE_AFTER + 40;
+const DEEP_TICK_MS: u64 = 1000;
+
+fn idle_tick_ms(idle_ticks: u32) -> u64 {
+    if idle_ticks >= DEEP_AFTER { DEEP_TICK_MS } else { IDLE_TICK_MS }
+}
 /// Idle tick while the screensaver is up, so its frames stay on time.
 const SAVER_TICK_MS: u64 = 50;
 
