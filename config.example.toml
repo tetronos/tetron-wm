@@ -63,8 +63,9 @@ theme = "midnight"
 ## Scrollback lines kept per app window (0 to 100000). The main memory cost of
 ## a busy window. Applies to
 ## windows opened after the change.
-#scrollback = 10000
-# Memory cap in MB for the scrollback of all windows together (0 = none, the default; set one on a small machine): the least recently active
+#scrollback = 10000   # lines per window
+# Memory cap in megabytes (MB) for the scrollback of all windows together, for example 48
+# (0 = no cap, the default; set one on a small machine): the least recently active
 # windows lose their oldest lines first (down to 1000 each). 24 bytes per cell: 200 columns x 10000 lines = 48 MB.
 scrollback_total_mb = 0
 ## Force 24-bit truecolor output on/off. Unset = auto-detect. Set true when your
