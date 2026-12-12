@@ -836,7 +836,8 @@ impl SessionCore {
     pub fn with_apphost(w: i32, h: i32, cfg: Config, apphost: Box<dyn AppHost>) -> Self {
         let work = Rect::new(0, 1, w, h - 1);
         let systems = crate::systems::load();
-        let launcher = Launcher::new(Self::build_launcher_apps(&cfg, &systems));
+        // The list is built when the launcher opens (refresh_launcher_if_closed), not at start: it checks $PATH for every candidate app.
+        let launcher = Launcher::new(Vec::new());
         let desktop_dir = dirs::home_dir().map(|h| h.join("Desktop")).unwrap_or_default();
         let wallpaper = Self::build_wallpaper(w, h, &cfg);
         crate::fullscreen::set_enabled(cfg.fullscreen);
@@ -4638,7 +4639,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             if launcher_changed {
-                self.launcher = Launcher::new(Self::build_launcher_apps(&self.cfg, &self.systems));
+                self.launcher = Launcher::new(Vec::new()); // rebuilt at the next open
             }
             if clip_changed {
                 self.apply_clipboard_config();
@@ -6683,7 +6684,7 @@ or a remote-side error — its authorized_keys was left untouched)",
     /// (install window dismissed) and `reap_dead` (install process exited).
     fn refresh_installed_apps(&mut self) {
         crate::catalog::refresh_installed();
-        self.launcher = Launcher::new(Self::build_launcher_apps(&self.cfg, &self.systems));
+        self.launcher = Launcher::new(Vec::new()); // rebuilt at the next open
     }
 
     // ── Frame builder ─────────────────────────────────────────────────────────
@@ -7812,6 +7813,16 @@ mod tests {
             name: cmd.into(), command: cmd.into(), args: Vec::new(), category: None,
             requires_cwd: None, cwd: None, cli: None, warn: None,
         }
+    }
+
+    #[test]
+    fn the_launcher_list_is_built_when_it_opens_not_at_start() {
+        let mut core = SessionCore::new(120, 30, Config { apps: vec![], desktop_enabled: false, ..Config::default() });
+        assert!(core.launcher.filtered().is_empty(), "nothing is scanned at session start");
+        core.apply(ClientMsg::ToggleMenu);
+        assert!(core.launcher_open());
+        assert!(core.launcher.filtered().iter().any(|a| a.name == "Settings"), "built on open");
+        core.shutdown();
     }
 
     #[test]
