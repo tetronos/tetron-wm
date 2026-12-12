@@ -3,6 +3,38 @@ use tetron_wm::session::{SessionCore, ClientMsg};
 use tetron_wm::config::{AppEntry, Config};
 use tetron_wm::geometry::Point;
 
+/// The display capabilities are process-wide, and `apply(ClientMsg::Caps(..))` sets them. Tests
+/// that set them, or whose result depends on them, take this lock so they do not race, and the
+/// capabilities are put back when the test ends.
+static DISPLAY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct DisplayGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    before: tetron_wm::display::ClientCaps,
+}
+
+impl Drop for DisplayGuard {
+    fn drop(&mut self) {
+        tetron_wm::display::set(self.before);
+    }
+}
+
+fn display_guard() -> DisplayGuard {
+    let lock = DISPLAY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    DisplayGuard { _lock: lock, before: tetron_wm::display::get() }
+}
+
+/// What a client that shows Kitty graphics reports on attach. The daemon makes the file-type role
+/// icons for such a client only, so tests that expect icon placements send this first.
+fn graphics_client() -> ClientMsg {
+    ClientMsg::Caps(tetron_wm::display::ClientCaps {
+        kitty_graphics: true,
+        cell_px: (8, 16),
+        ..tetron_wm::display::get()
+    })
+}
+
+
 #[test]
 fn launching_app_creates_window_and_dock_entry() {
     let mut core = SessionCore::new(80, 24, Config::default());
@@ -71,6 +103,7 @@ fn open_settings_creates_focused_settings_window() {
 
 #[test]
 fn image_window_draws_cells_then_a_fitted_kitty_placement() {
+    let _display = display_guard();
     // A real 40x20 PNG in a temp folder.
     let dir = std::env::temp_dir().join(format!("tetron-wm-img-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -146,6 +179,7 @@ fn image_window_draws_cells_then_a_fitted_kitty_placement() {
 
 #[test]
 fn file_manager_emits_thumbnail_placement_for_image() {
+    let _display = display_guard();
     let dir = std::env::temp_dir().join(format!("tetron-wm-fmthumb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -153,9 +187,12 @@ fn file_manager_emits_thumbnail_placement_for_image() {
     image::DynamicImage::ImageRgba8(img).save(dir.join("p.png")).unwrap();
 
     let mut core = SessionCore::new(100, 30, Config::default());
+    core.apply(graphics_client());
     core.apply(ClientMsg::OpenFileManager);
     // navigate the FM into our temp dir by faking it: open at temp via a second open
     core.open_filemanager_at(dir.clone()); // test helper below
+    // Thumbnails are drawn (and requested) in the Icon view only.
+    core.apply(ClientMsg::FileManagerViewIcon);
     // Thumbnails load on a background thread now; pump until it arrives.
     let frame = pump_until_image(&mut core);
     assert!(frame.images.iter().any(|p| p.cols >= 1), "expected a thumbnail placement");
@@ -165,6 +202,7 @@ fn file_manager_emits_thumbnail_placement_for_image() {
 
 #[test]
 fn file_manager_emits_role_icon_placement_for_non_image_entry() {
+    let _display = display_guard();
     // A folder with only non-image entries (a text file and a subfolder) —
     // these have no real thumbnail, so the Icon view should place the shared
     // per-role tile (same image id for every entry of that role) instead of
@@ -176,8 +214,10 @@ fn file_manager_emits_role_icon_placement_for_non_image_entry() {
     std::fs::create_dir(dir.join("sub")).unwrap();
 
     let mut core = SessionCore::new(100, 30, Config::default());
+    core.apply(graphics_client());
     core.apply(ClientMsg::OpenFileManager);
     core.open_filemanager_at(dir.clone());
+    core.apply(ClientMsg::FileManagerViewIcon);
     // Role icons are pre-generated (no background loader involved), so a
     // single build_frame right after opening should already carry them.
     let frame = core.build_frame();
@@ -301,6 +341,7 @@ fn open_file_manager_creates_focused_window_and_is_single_instance() {
 
 #[test]
 fn desktop_image_icon_emits_thumbnail_placement() {
+    let _display = display_guard();
     let dir = std::env::temp_dir().join(format!("tetron-wm-deskthumb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -308,6 +349,7 @@ fn desktop_image_icon_emits_thumbnail_placement() {
     image::DynamicImage::ImageRgba8(img).save(dir.join("p.png")).unwrap();
 
     let mut core = SessionCore::new(100, 30, Config { desktop_pins: vec![], ..Config::default() });
+    core.apply(graphics_client());
     core.set_desktop_dir_for_test(dir.clone());
     // Thumbnails load on a background thread now; pump until it arrives.
     let frame = pump_until_image(&mut core);
@@ -318,6 +360,7 @@ fn desktop_image_icon_emits_thumbnail_placement() {
 
 #[test]
 fn app_graphics_placement_is_emitted_in_frame() {
+    let _display = display_guard();
     // Drive an AppInstance's GraphicsState directly, then assert build_frame emits it.
     let mut core = SessionCore::new(100, 30, Config::default());
     core.apply(ClientMsg::Launch { name: "sh".into(), command: "sh".into(), args: vec!["-c".into(), "sleep 5".into()], cwd_prompt: false });
@@ -1528,6 +1571,7 @@ fn leader_volume_toggles_the_volume_popover() {
 
 #[test]
 fn colors_setting_overrides_detection_unless_the_env_forced_it() {
+    let _display = display_guard();
     use tetron_wm::display::{ClientCaps, ColorDepth};
     let before = tetron_wm::display::get();
     let mut core = SessionCore::new(80, 24, Config { apps: vec![], desktop_enabled: false, colors: "mono".into(), ..Config::default() });
@@ -1581,6 +1625,7 @@ fn store_opens_the_store_app_once_or_installs_it() {
 
 #[test]
 fn desktop_icons_cells_hides_the_picture_icons() {
+    let _display = display_guard();
     // desktop_icons = auto places the generated file-type icon over each desktop
     // entry; cells places none, so the icon_style glyph under it shows.
     let dir = std::env::temp_dir().join(format!("tetron-wm-deskcells-{}", std::process::id()));
@@ -1590,6 +1635,7 @@ fn desktop_icons_cells_hides_the_picture_icons() {
     for (mode, want) in [("auto", true), ("graphics", true), ("cells", false)] {
         let cfg = Config { desktop_pins: vec![], desktop_icons: mode.into(), ..Config::default() };
         let mut core = SessionCore::new(100, 30, cfg);
+        core.apply(graphics_client());
         core.set_desktop_dir_for_test(dir.clone());
         let frame = core.build_frame();
         assert_eq!(frame.images.iter().any(|p| p.cols >= 1), want, "desktop_icons = {mode}");
@@ -1601,6 +1647,7 @@ fn desktop_icons_cells_hides_the_picture_icons() {
 // Role icons exist only when something can draw them, and a cell size change replaces them.
 #[test]
 fn role_icons_are_made_for_graphics_clients_only_and_replaced_on_a_cell_size_change() {
+    let _display = display_guard();
     use tetron_wm::display::ClientCaps;
     let mut core = SessionCore::new(100, 30, Config::default());
     assert_eq!(core.role_icon_count(), 0, "none at start: no client yet");
@@ -1624,6 +1671,7 @@ fn role_icons_are_made_for_graphics_clients_only_and_replaced_on_a_cell_size_cha
 
 #[test]
 fn role_icons_are_not_made_when_desktop_icons_are_cells() {
+    let _display = display_guard();
     use tetron_wm::display::ClientCaps;
     let cfg = Config { desktop_icons: "cells".into(), ..Config::default() };
     let mut core = SessionCore::new(100, 30, cfg);
