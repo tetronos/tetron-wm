@@ -1,0 +1,35 @@
+name: CI
+
+# Build and run the whole test suite on every pull request and on main.
+# The packaging workflow only builds, which hid failing tests until they were
+# run by hand.
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-
+      - name: Tests
+        run: cargo test --locked
+      - name: Tests without default features
+        run: cargo test --locked --no-default-features
