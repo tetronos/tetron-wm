@@ -6,6 +6,14 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.47] — 2026-12-12
+
+### Fixed
+- The startup warning `catalog: could not stamp the update check (No such file or directory)` is gone: the tetron-catalog library (tetron-appstore v0.15.7) creates its data directory before writing the check stamp.
+
+### Changed
+- The daemon uses about 4 MB less memory: the catalog library checks the catalog without building a JSON tree of it twice (Kitty-graphics terminal with 400 photos: 15.0 to 11.5 MB idle and 22.2 to 18.7 MB with a picture open; 896 MB VM, 21.9 to 17.9 MB idle; one run each).
+
 ## [0.15.46] — 2026-12-12
 
 Memory and idle-work reductions found by measuring the daemon on small machines (1 GB virtual machines, an Atom netbook), plus a few startup and capability fixes. Peak memory of the daemon with a 400-photo folder in a Kitty-graphics terminal: 52 MB idle, 61 MB in Files and 81 MB with a picture open before, 15 MB, 15 MB and 22 MB after.
