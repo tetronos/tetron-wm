@@ -5,8 +5,9 @@
 
 use crate::protocol::DaemonStatus;
 use crate::system::{backend, BatteryInfo, ClockInfo, Interest, SystemState, Want};
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 /// Lets the poller threads pause while no client is attached (nobody can see
@@ -15,8 +16,51 @@ use std::time::{Duration, Instant};
 #[derive(Clone)]
 struct Gate(Arc<DaemonStatus>, Arc<Interest>);
 
-/// How often a paused poller re-checks for an attach.
-const PAUSE_STEP: Duration = Duration::from_millis(100);
+/// Longest a poller thread sleeps without an event. An attach or a kick calls
+/// [`wake`], which ends the sleep at once; this cap only covers a change made
+/// without calling it. It was a 100 ms poll (10 wakeups a second in each of
+/// three threads, about 30 a second in all, measured on an Atom netbook).
+const WAKE_CAP: Duration = Duration::from_secs(1);
+
+/// Bumped by [`wake`]; the poller threads wait on it.
+static WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Wake every sleeping poller thread so it re-reads the attach and kick state
+/// now. Called when a client attaches, when a hidden part becomes visible and
+/// after a volume change.
+pub fn wake() {
+    let mut g = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+    *g = g.wrapping_add(1);
+    WAKE.1.notify_all();
+}
+
+/// Block until [`wake`] is called or `d` has passed.
+fn wait_event(d: Duration) {
+    let g = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = *g;
+    let _ = WAKE.1.wait_timeout_while(g, d, |n| *n == seen);
+}
+
+/// Milliseconds since start of the last volume action (0 = none yet), so the
+/// volume read can be quick right after a change and rare otherwise.
+static VOLUME_TOUCHED_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Note a volume or mute action: the volume is read every [`SLOW_EVERY`] for
+/// [`VOLUME_BOOST`] afterwards, so the bar follows the change.
+pub fn volume_touched() {
+    VOLUME_TOUCHED_MS.store(now_ms(), Relaxed);
+    wake();
+}
+
+fn volume_boosted() -> bool {
+    let t = VOLUME_TOUCHED_MS.load(Relaxed);
+    t != 0 && now_ms().saturating_sub(t) < VOLUME_BOOST.as_millis() as u64
+}
 
 impl Gate {
     /// Block while detached. Returns whether it had to wait, so the caller can
@@ -25,7 +69,7 @@ impl Gate {
         let mut waited = false;
         while !self.0.attached.load(Relaxed) {
             waited = true;
-            std::thread::sleep(PAUSE_STEP);
+            wait_event(WAKE_CAP);
         }
         waited
     }
@@ -36,7 +80,7 @@ impl Gate {
         let gen = (self.0.attach_gen.load(Relaxed), self.1.kick_gen());
         let start = Instant::now();
         while start.elapsed() < d {
-            std::thread::sleep(PAUSE_STEP.min(d));
+            wait_event(WAKE_CAP.min(d.saturating_sub(start.elapsed())));
             if (self.0.attach_gen.load(Relaxed), self.1.kick_gen()) != gen {
                 return;
             }
@@ -81,6 +125,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     // The network and Bluetooth reads (nmcli, bluetoothctl) start D-Bus clients
     // and cost far more than the volume read, so they refresh less often.
     let mut last_radio = last_slow;
+    let mut last_volume = last_slow;
     let mut clock = Clock::default();
 
     // Remote reachability refreshes on its own (slowest) cadence, on a separate thread so a
@@ -126,6 +171,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
         if gate.wait_attached() {
             last_slow = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
             last_radio = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
+            last_volume = last_radio;
             clock = Clock::default();
         }
         sys.refresh_cpu_usage();
@@ -145,11 +191,18 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
         let radio = last_radio.elapsed() >= RADIO_EVERY || kicked;
         seen_kick = kick;
         let shown = gate.1.want();
-        let want = Want { volume: shown.volume, net: shown.net && radio, bluetooth: shown.bluetooth && radio };
+        // wpctl loads the whole PipeWire client library: about a quarter of a second of CPU on an
+        // Atom netbook per read. The volume is read every VOLUME_IDLE_EVERY, and every SLOW_EVERY for
+        // VOLUME_BOOST after a volume action, an attach or a kick.
+        let volume = shown.volume && (kicked || volume_boosted() || last_volume.elapsed() >= VOLUME_IDLE_EVERY);
+        let want = Want { volume, net: shown.net && radio, bluetooth: shown.bluetooth && radio };
         let readout = if slow {
             last_slow = Instant::now();
             if radio {
                 last_radio = last_slow;
+            }
+            if volume {
+                last_volume = last_slow;
             }
             Some(backend.read_parts(want))
         } else {
@@ -186,8 +239,12 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     }
 }
 
-/// Volume refresh interval (and the cadence of the slow-read check).
+/// Cadence of the slow-read check, and the volume refresh interval just after a volume action.
 const SLOW_EVERY: Duration = Duration::from_secs(3);
+/// Volume refresh interval otherwise (a mixer or a key outside tetron-wm changes it).
+const VOLUME_IDLE_EVERY: Duration = Duration::from_secs(15);
+/// How long after a volume action the volume is read every [`SLOW_EVERY`].
+const VOLUME_BOOST: Duration = Duration::from_secs(30);
 /// WiFi, link, known networks and Bluetooth refresh interval. Showing a hidden
 /// part, attaching, or a tray action (a kick) refreshes them at once.
 const RADIO_EVERY: Duration = Duration::from_secs(10);
@@ -424,6 +481,27 @@ mod gate_tests {
         assert!(g.wait_attached());
         assert!(start.elapsed() >= Duration::from_millis(200), "it really paused");
         t.join().unwrap();
+    }
+
+    #[test]
+    fn wake_ends_a_sleep_at_once_and_the_sleep_does_not_poll() {
+        let (g, st) = gate(true);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            st.attach_gen.fetch_add(1, Relaxed);
+            wake();
+        });
+        let start = Instant::now();
+        g.sleep(Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_millis(600), "woke by the event, not the 1 s cap: {:?}", start.elapsed());
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn volume_is_boosted_only_after_an_action() {
+        assert!(!volume_boosted() || VOLUME_TOUCHED_MS.load(Relaxed) != 0);
+        volume_touched();
+        assert!(volume_boosted());
     }
 
     #[test]

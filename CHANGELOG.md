@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.48] — 2026-12-12
+
+### Fixed
+- The daemon no longer wakes 10 times a second in each of three poller threads while nothing happens. The poller threads slept in 100 ms steps to notice an attach or a kick; they now wait on a condition that an attach, a kick and a volume action signal, with a 1 s cap. On an Atom N450 netbook the daemon went from about 58 to about 22 wakeups a second and from 2.2% to 1.7% of a core at idle (thread wakeups from /proc, 60 s, one run; the rest are the once-a-second clock and CPU read).
+- The volume (`wpctl get-volume`, which loads the whole PipeWire client library and takes about a quarter of a second of CPU on that netbook) was read every 3 s. It is now read every 15 s, and every 3 s for 30 s after a volume or mute action, an attach or a part becoming visible. A volume changed outside tetron-wm shows within 15 s.
+
 ## [0.15.47] — 2026-12-12
 
 ### Fixed

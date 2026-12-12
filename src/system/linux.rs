@@ -101,6 +101,9 @@ impl SystemMonitor for LinuxBackend {
 
 impl SystemControl for LinuxBackend {
     fn apply(&self, intent: &ControlIntent) {
+        if matches!(intent, ControlIntent::VolumeSet(_) | ControlIntent::VolumeUp | ControlIntent::VolumeDown | ControlIntent::ToggleMute) {
+            crate::poller::volume_touched();
+        }
         let wp = |a: &[String]| {
             run_capped("wpctl", &a.iter().map(String::as_str).collect::<Vec<_>>(), 2);
         };

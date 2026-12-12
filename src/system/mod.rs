@@ -336,6 +336,7 @@ impl Interest {
         let was_bt = self.bluetooth.swap(bluetooth, Relaxed);
         if (net && !was_net) || (bluetooth && !was_bt) {
             self.kick.fetch_add(1, Relaxed);
+            crate::poller::wake();
         }
     }
 
@@ -345,6 +346,7 @@ impl Interest {
         use std::sync::atomic::Ordering::Relaxed;
         if open && !self.calendar.swap(true, Relaxed) {
             self.kick.fetch_add(1, Relaxed);
+            crate::poller::wake();
         } else if !open {
             self.calendar.store(false, Relaxed);
         }
