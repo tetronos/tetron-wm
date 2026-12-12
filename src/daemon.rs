@@ -339,6 +339,7 @@ fn serve_client(
     core.apply(ClientMsg::Caps(crate::display::ClientCaps::default()));
     status.attach_gen.fetch_add(1, Relaxed);
     status.attached.store(true, Relaxed);
+    crate::poller::wake();
     crate::cast::set_detached(false);
     let next = serve_client_inner(core, comp, client, ctl, ctl_queue, conns, status);
     // On takeover the next client re-sets this at once.
