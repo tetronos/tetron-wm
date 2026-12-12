@@ -4,6 +4,10 @@ Configuration lives at `~/.config/tetron-wm/config.toml`. A ready-to-copy file w
 
 Out of the box, snapping and window shadows are off and the default theme is midnight.
 
+## System-wide defaults
+
+`/etc/tetron-wm/config.toml` (or the file named by `$TETRON_WM_SYSTEM_CONFIG`) holds defaults for every user of the machine, for example a cloud image that wants a small `scrollback`, `wallpaper_max_px` and `catalog_auto_update = false`. It is read under the user's `~/.config/tetron-wm/config.toml`: a key the user sets replaces the system key, tables merge key by key, and an array (such as `launcher`) in the user's file replaces the system array whole. A key in neither file keeps the built-in default. A system file that does not parse is logged and ignored; a user file that does not parse is left untouched and the system file applies. Saving from Settings writes only the keys you changed into your own file, never the values that came from the system file.
+
 ## Option reference
 
 Each row is the TOML key, its type, the default, and what it does.

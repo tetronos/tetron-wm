@@ -555,6 +555,36 @@ pub fn config_file_path(
     Some(base.join("tetron-wm").join("config.toml"))
 }
 
+/// How the config layers parsed (see [`Config::load_layered`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum LayerStatus {
+    Ok,
+    /// The system-wide file did not parse; it was ignored.
+    SystemInvalid(String),
+    /// The user's file did not parse; the system file (or the defaults) applied.
+    UserInvalid(String),
+}
+
+/// The system-wide config file: `$TETRON_WM_SYSTEM_CONFIG` when set, else
+/// `/etc/tetron-wm/config.toml`. Its keys are the defaults for every user of the machine.
+pub fn system_config_path() -> std::path::PathBuf {
+    std::env::var_os("TETRON_WM_SYSTEM_CONFIG")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/etc/tetron-wm/config.toml"))
+}
+
+/// Put every key of `over` into `base`: tables merge recursively, anything else replaces.
+fn merge_tables(base: &mut toml::Table, over: toml::Table) {
+    for (k, v) in over {
+        match (base.get_mut(&k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge_tables(b, o),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}
+
 /// The example config, compiled in so a packaged install needs no file for it
 /// (WMDEB-002). Every default it sets is the built-in default, so writing it
 /// out changes nothing.
@@ -631,28 +661,70 @@ impl Config {
     /// Parse a `Config` from a TOML string.
     pub fn from_toml_str(s: &str) -> Result<Config, toml::de::Error> { toml::from_str(s) }
 
-    /// Load from `$XDG_CONFIG_HOME/tetron-wm/config.toml` (or `~/.config/tetron-wm/config.toml`),
-    /// falling back to defaults on any error. A file that fails to parse is logged
-    /// and left untouched: `save` refuses to overwrite a file that does not parse.
+    /// Load the config: the system-wide file [`system_config_path`] (defaults for every user of
+    /// the machine, for example a cloud image) with `$XDG_CONFIG_HOME/tetron-wm/config.toml` (or
+    /// `~/.config/tetron-wm/config.toml`) on top, falling back to the built-in defaults on any
+    /// error. A user file that fails to parse is logged and left untouched (`save` refuses to
+    /// overwrite a file that does not parse); the system file alone applies then. A system file
+    /// that fails to parse is logged and ignored.
     pub fn load() -> Config {
-        let path = config_file_path(std::env::var_os("XDG_CONFIG_HOME"), dirs::home_dir());
-        if let Some(p) = path {
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                match Config::from_toml_str(&text) {
-                    Ok(cfg) => {
-                        if let Ok(t) = toml::Table::try_from(&cfg) {
-                            crate::configfile::note_loaded(&p, t);
-                        }
-                        return cfg;
-                    }
-                    Err(e) => crate::dbg_log(&format!(
-                        "config: {} failed to parse, using defaults and NOT overwriting it: {e}",
-                        p.display()
-                    )),
-                }
+        let user_path = config_file_path(std::env::var_os("XDG_CONFIG_HOME"), dirs::home_dir());
+        let system_path = system_config_path();
+        let system = std::fs::read_to_string(&system_path).ok();
+        let user = user_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+        if system.is_none() && user.is_none() {
+            return Config::default();
+        }
+        let (cfg, status) = Config::load_layered(system.as_deref(), user.as_deref());
+        match &status {
+            LayerStatus::Ok => {}
+            LayerStatus::SystemInvalid(e) => {
+                crate::dbg_log(&format!("config: {} failed to parse, ignoring it: {e}", system_path.display()))
+            }
+            LayerStatus::UserInvalid(e) => crate::dbg_log(&format!(
+                "config: {} failed to parse, using the system file or defaults and NOT overwriting it: {e}",
+                user_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+            )),
+        }
+        // The baseline for "what changed since load" is the effective config, so keys that only
+        // came from the system file are not copied into the user's file on the next save. Not
+        // when the user's file is broken: it must stay as it is.
+        if !matches!(status, LayerStatus::UserInvalid(_)) {
+            if let (Some(p), Ok(t)) = (&user_path, toml::Table::try_from(&cfg)) {
+                crate::configfile::note_loaded(p, t);
             }
         }
-        Config::default()
+        cfg
+    }
+
+    /// Layer two TOML texts: `system` as the base and `user` on top (a user key replaces the
+    /// system key; tables merge key by key, arrays are replaced whole). Pure, for tests.
+    pub fn load_layered(system: Option<&str>, user: Option<&str>) -> (Config, LayerStatus) {
+        let parse = |s: &str| s.parse::<toml::Table>();
+        let mut status = LayerStatus::Ok;
+        let mut table = toml::Table::new();
+        if let Some(s) = system {
+            match parse(s) {
+                Ok(t) if Config::from_toml_str(s).is_ok() => table = t,
+                Ok(_) => status = LayerStatus::SystemInvalid("a value has the wrong type".into()),
+                Err(e) => status = LayerStatus::SystemInvalid(e.to_string()),
+            }
+        }
+        if let Some(u) = user {
+            match parse(u) {
+                Ok(t) => {
+                    let mut merged = table.clone();
+                    merge_tables(&mut merged, t);
+                    match toml::Value::Table(merged).try_into::<Config>() {
+                        Ok(cfg) => return (cfg, status),
+                        Err(e) => status = LayerStatus::UserInvalid(e.to_string()),
+                    }
+                }
+                Err(e) => status = LayerStatus::UserInvalid(e.to_string()),
+            }
+        }
+        let cfg = toml::Value::Table(table).try_into::<Config>().unwrap_or_default();
+        (cfg, status)
     }
 
     /// Persist the keys this process changed since it loaded (or last saved) the
