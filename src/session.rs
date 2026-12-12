@@ -6838,7 +6838,13 @@ or a remote-side error — its authorized_keys was left untouched)",
             None => {
                 // Rebuilt on every resize and reload: warn once per picture. The
                 // kind is shared with the "loaded" line, so a later change logs.
-                crate::log_warn_changed("wallpaper", &format!("failed {}", path.display()), &format!("wallpaper: chafa failed/missing for {} — solid fallback (install chafa)", path.display()));
+                // chafa not installed is a choice (the cloud image leaves it out), not
+                // a fault: one INFO line. chafa present but failing stays a WARN.
+                if crate::paths::on_path("chafa") {
+                    crate::log_warn_changed("wallpaper", &format!("failed {}", path.display()), &format!("wallpaper: chafa failed for {}, solid fallback", path.display()));
+                } else {
+                    crate::log_changed("wallpaper", "no chafa", "wallpaper: chafa is not installed, solid background (install chafa for a picture)");
+                }
                 None
             }
         }
