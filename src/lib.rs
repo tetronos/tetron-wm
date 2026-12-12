@@ -50,6 +50,7 @@ pub mod dirpicker;
 pub mod help;
 pub mod imagestore;
 pub mod memtrim;
+pub mod scrollback;
 pub mod thumbnail;
 pub mod icons;
 pub mod glyphs;

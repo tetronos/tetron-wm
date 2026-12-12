@@ -45,6 +45,35 @@ impl LocalAppHost {
         self.apps.get(&id).map(|a| a.take_dirty()).unwrap_or(true)
     }
 
+    /// Scrollback lines held by an app now (0 for an unknown id).
+    pub fn history_lines(&self, id: AppId) -> usize {
+        self.apps.get(&id).map(|a| a.history_lines()).unwrap_or(0)
+    }
+
+    /// Apply the scrollback budget: when all windows together hold more than `budget_bytes` of
+    /// history, trim the least recently active windows (oldest lines first, never below
+    /// [`crate::scrollback::FLOOR_LINES`]). Returns the number of lines dropped.
+    pub fn enforce_scrollback_budget(&self, budget_bytes: usize) -> usize {
+        let wins: Vec<crate::scrollback::Win> = self
+            .apps
+            .iter()
+            .map(|(id, a)| crate::scrollback::Win {
+                id: id.0,
+                hist: a.history_lines(),
+                cols: a.columns(),
+                last_active_ms: a.last_output_ms(),
+            })
+            .collect();
+        let mut dropped = 0;
+        for (id, keep) in crate::scrollback::plan(&wins, budget_bytes, crate::scrollback::FLOOR_LINES) {
+            if let (Some(app), Some(w)) = (self.apps.get(&AppId(id)), wins.iter().find(|w| w.id == id)) {
+                dropped += w.hist.saturating_sub(keep);
+                app.set_history_limit(keep);
+            }
+        }
+        dropped
+    }
+
     /// Mark every app changed (a theme change recolours all snapshots).
     pub fn mark_all_dirty(&self) {
         self.apps.values().for_each(|a| a.mark_dirty());
