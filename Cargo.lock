@@ -3400,7 +3400,7 @@ dependencies = [
 [[package]]
 name = "tetron-catalog"
 version = "0.15.11"
-source = "git+https://github.com/tetronos/tetron-appstore?tag=v0.15.5#41b0290b0849bb1ee03f6ae203b7438f6f569785"
+source = "git+https://github.com/tetronos/tetron-appstore?tag=v0.15.7#3117f77a35142e9fefe03fe6defc576cf95256a7"
 dependencies = [
  "dirs",
  "serde",
@@ -4079,7 +4079,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
