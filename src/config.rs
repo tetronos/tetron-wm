@@ -118,7 +118,7 @@ pub struct Config {
     /// main memory cost of a busy window. Read when a window opens, so a change
     /// applies to new windows without restarting the apphost.
     pub scrollback: usize,
-    /// Memory cap in MB for the scrollback of all windows together (0 = no cap). When the
+    /// Memory cap in megabytes (MB) for the scrollback of all windows together (0 = no cap). When the
     /// windows hold more, the least recently active ones lose their oldest lines first (down to
     /// 1000 lines each) until it fits. A cell takes 24 bytes, so a 200-column window at 10000
     /// lines is about 48 MB. Checked every 2 s by the apphost; changes apply without restart.
