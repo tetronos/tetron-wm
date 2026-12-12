@@ -457,10 +457,22 @@ impl<F: FsOps> FileManager<F> {
         if self.tab().remote.is_some() {
             return Vec::new();
         }
+        // Thumbnails are drawn in Icon view only, and only for the rows on screen: ask for those
+        // plus one row of margin above and below, so scrolling shows them without a wait. (Every
+        // image of the folder was requested before: 400 photos cost 9 MB, a big folder far more.)
+        if self.tab().view != ViewMode::Icon {
+            return Vec::new();
+        }
+        let cols = self.cols_per_row.get().max(1) as usize;
+        let rows = self.vis_rows.get().max(1) as usize;
+        let first_row = (self.scroll_rows().max(0) as usize).saturating_sub(1);
+        let (first, end) = (first_row * cols, (first_row + rows + 2) * cols);
         self.tab()
             .entries
             .iter()
             .enumerate()
+            .skip(first)
+            .take(end - first)
             .filter(|(_, e)| e.role == crate::openwith::Role::Image)
             .map(|(i, e)| (i, e.path.clone()))
             .collect()
