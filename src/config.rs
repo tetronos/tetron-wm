@@ -209,6 +209,12 @@ pub struct Config {
     /// updates the catalog when asked.
     #[serde(default = "default_true")]
     pub catalog_auto_update: bool,
+    /// Settings pages to leave out of the sidebar, by name ("Display", "Cast",
+    /// "Dictation", "App Collections", ...). Sound is also left out by itself on a
+    /// machine with no sound card and no `wpctl`. A machine image that has none of
+    /// the hardware a page is for lists them here (the cloud image does).
+    #[serde(default)]
+    pub settings_hidden: Vec<String>,
     /// Glyph set for file-type icons where the Kitty graphics image icons can't
     /// render (kmscon, a bare VT, plain SSH): "auto" (default: ascii on a bare
     /// VT, unicode elsewhere), "ascii" (renders in every font), "unicode"
@@ -447,6 +453,7 @@ impl Default for Config {
             wallpaper_enabled: true,
             wallpaper_max_px: crate::wallpaper::DEFAULT_MAX_PX,
             catalog_auto_update: true,
+            settings_hidden: Vec::new(),
             icon_style: crate::iconset::IconStyle::default(),
             default_project_dir: None,
             recent_dirs: Vec::new(),
