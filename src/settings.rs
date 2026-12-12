@@ -2310,9 +2310,11 @@ mod tests {
     fn appearance_offers_install_chafa_only_when_it_is_missing() {
         let mut s = Settings::new(Config::default());
         s.enter_section(APPEARANCE);
+        // The page's rows as one text: the row numbers move with the notes above them, so
+        // look for the words, not for a fixed line.
         let line = |s: &Settings| {
             let buf = s.render(100, 30);
-            (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, 11).map_or(' ', |c| c.ch)).collect::<String>()
+            (0..30).map(|y| (0..100).map(|x| buf.get(SIDEBAR_W + 2 + x, y).map_or(' ', |c| c.ch)).collect::<String>()).collect::<Vec<_>>().join("\n")
         };
         if s.chafa_missing() {
             assert_eq!(s.item_count(), 10, "the nine rows and Install chafa");
