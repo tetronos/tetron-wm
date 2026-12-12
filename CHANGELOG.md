@@ -6,6 +6,18 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.49] — 2026-12-12
+
+### Fixed
+- Idle cost, measured on an Atom N450 netbook (one run each, 120 s, /proc counters). The daemon went from about 22 to about 7 wakeups a second, the client from 62 to 4, the app server from 17 to 2; detached, the daemon wakes 3 times a second.
+- `nmcli` ran twice every 10 s. The WiFi state is now read when the kernel's link state changes, after a WiFi action, or once a minute; the saved networks only while the Network popover is open (on first opening, the list appears a moment after the popover).
+- Waiting for a helper program no longer asks every 20 ms whether it has exited.
+- The battery is read every 10 s and the backlight every 5 s instead of every second (a change made with hardware keys shows within that time).
+- The render loop ticks every second once nothing has changed for ten seconds; input, window output and new readings end the wait at once.
+- The client waits 250 ms for input instead of 16 ms; input ends the wait at once.
+- The app server waits 1 s for output instead of 100 ms, and 250 ms for a client instead of 50 ms.
+- The CPU figure is no longer computed over a few milliseconds when an event starts a poll early (since 0.15.48 it could show a wrong value for a second).
+
 ## [0.15.48] — 2026-12-12
 
 ### Fixed
