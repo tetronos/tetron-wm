@@ -38,6 +38,29 @@ const DISPLAY: usize = 10;
 const APP_COLLECTIONS: usize = 11;
 const CAST: usize = 12;
 const DICTATION: usize = 13;
+
+/// Whether this machine has anything to play sound on: a sound card the kernel
+/// lists, or the `wpctl` tool. Tests always say yes.
+fn sound_present() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    let card = std::fs::read_to_string("/proc/asound/cards").map(|t| t.lines().any(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit()))).unwrap_or(false);
+    card || crate::paths::on_path("wpctl")
+}
+
+/// Which sidebar pages are left out: the names in `hidden` (case-insensitive;
+/// About and a page nobody lists stay) and Sound without sound hardware.
+fn hidden_sections(hidden: &[String], sound: bool) -> Vec<bool> {
+    SECTIONS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let last = i == SECTIONS.len() - 1; // About always stays
+            !last && ((i == SOUND && !sound) || hidden.iter().any(|h| h.eq_ignore_ascii_case(name)))
+        })
+        .collect()
+}
 // About is last (index 14) and has no rows.
 
 /// Roles listed in the Default Apps section (config key, label).
@@ -197,6 +220,8 @@ struct AppEdit {
 
 /// Settings panel state (owns a working copy of the config).
 pub struct Settings {
+    /// Sidebar pages left out (see [`hidden_sections`]); the index is the section index.
+    hidden: Vec<bool>,
     /// Whether the running apphost is older than this binary supports.
     apphost_outdated: bool,
     cfg: Config,
@@ -288,9 +313,26 @@ fn config_file_exists() -> bool {
 
 impl Settings {
     /// Create a settings panel editing a copy of `cfg`.
+    /// The section indices shown in the sidebar, top to bottom.
+    fn visible(&self) -> Vec<usize> {
+        (0..SECTIONS.len()).filter(|i| !self.hidden[*i]).collect()
+    }
+
+    /// The shown section `step` places after the current one (wrapping when
+    /// `wrap`, else staying put at an end). A hidden current section (opened
+    /// by name, such as Dictation from the tray) steps from where it would be.
+    fn neighbour(&self, step: i32, wrap: bool) -> usize {
+        let v = self.visible();
+        let at = v.iter().position(|i| *i >= self.section).unwrap_or(0) as i32;
+        let n = v.len() as i32;
+        let to = if wrap { (at + step).rem_euclid(n) } else { (at + step).clamp(0, n - 1) };
+        v[to as usize]
+    }
+
     pub fn new(cfg: Config) -> Self {
         let (stage_bg, stage_fg) = (cfg.terminal_bg.clone(), cfg.terminal_fg.clone());
         Self {
+            hidden: hidden_sections(&cfg.settings_hidden, sound_present()),
             apphost_outdated: false, cfg, section: 0, sel: 0, action: None, update_status: String::new(),
             edit: None, text: None, stage_bg, stage_fg, previewing: false, colors_live: true,
             sound: None, outputs: Vec::new(), in_sidebar: false, wallpaper_note: None,
@@ -743,8 +785,9 @@ impl Settings {
             return;
         }
         if self.in_sidebar {
-            if self.section > 0 {
-                self.enter_section(self.section - 1);
+            let to = self.neighbour(-1, false);
+            if to != self.section {
+                self.enter_section(to);
             }
             return;
         }
@@ -768,8 +811,9 @@ impl Settings {
             return;
         }
         if self.in_sidebar {
-            if self.section + 1 < SECTIONS.len() {
-                self.enter_section(self.section + 1);
+            let to = self.neighbour(1, false);
+            if to != self.section {
+                self.enter_section(to);
             }
             return;
         }
@@ -792,7 +836,7 @@ impl Settings {
         if self.edit.is_some() || self.text.is_some() || self.apps_dlg.is_some() || self.picker.is_some() {
             return; // don't leave a half-typed form via arrow keys
         }
-        self.enter_section((self.section + SECTIONS.len() - 1) % SECTIONS.len());
+        self.enter_section(self.neighbour(-1, true));
     }
     pub fn next_section(&mut self) {
         if let Some(d) = self.apps_dlg.as_mut() {
@@ -802,7 +846,7 @@ impl Settings {
         if self.edit.is_some() || self.text.is_some() || self.apps_dlg.is_some() || self.picker.is_some() {
             return;
         }
-        self.enter_section((self.section + 1) % SECTIONS.len());
+        self.enter_section(self.neighbour(1, true));
     }
 
     /// Append a character to the active text field (Apps add form, or the
@@ -1406,8 +1450,8 @@ impl Settings {
             }
         }
         if p.x < SIDEBAR_W {
-            let i = (p.y - 1) as usize;
-            if i < SECTIONS.len() {
+            let row = (p.y - 1).max(-1);
+            if let Some(i) = usize::try_from(row).ok().and_then(|r| self.visible().get(r).copied()) {
                 self.enter_section(i);
                 self.in_sidebar = true;
             }
@@ -1465,8 +1509,9 @@ impl Settings {
         buf.fill(Cell { ch: ' ', fg: pal_fg(), bg: pal_bg(), attrs: Default::default() });
 
         // Sidebar.
-        for (i, s) in SECTIONS.iter().enumerate() {
-            let y = 1 + i as i32;
+        for (row, i) in self.visible().into_iter().enumerate() {
+            let s = &SECTIONS[i];
+            let y = 1 + row as i32;
             let sel = i == self.section;
             // The current section is always highlighted; the ▸ marker shows
             // when the list itself has keyboard focus.
@@ -1484,7 +1529,7 @@ impl Settings {
         }
         // Keyboard hint for the section list, at the sidebar's foot (below the
         // list, so it never covers a section name).
-        let foot = 1 + SECTIONS.len() as i32 + 1;
+        let foot = 1 + self.visible().len() as i32 + 1;
         if h - 2 >= foot {
             let hint = if self.in_sidebar { "Tab: settings" } else { "Tab: sections" };
             buf.write_str(1, h - 2, hint, pal_dim(), pal_bg());
@@ -2073,6 +2118,63 @@ fn truncate(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn cfg_hiding(names: &[&str]) -> Config {
+        let mut c = Config::default();
+        c.settings_hidden = names.iter().map(|s| s.to_string()).collect();
+        c
+    }
+
+    #[test]
+    fn hidden_pages_are_the_listed_names_and_sound_without_hardware() {
+        let h = hidden_sections(&["display".into(), "Cast".into(), "About".into(), "Nope".into()], false);
+        assert!(h[DISPLAY] && h[CAST] && h[SOUND], "listed (any case) and Sound without hardware");
+        assert!(!h[SECTIONS.len() - 1], "About always stays");
+        assert!(!h[APPEARANCE] && !h[DICTATION]);
+        assert!(!hidden_sections(&[], true).iter().any(|x| *x), "nothing hidden by default");
+    }
+
+    #[test]
+    fn the_sidebar_skips_hidden_pages_in_keys_clicks_and_drawing() {
+        let mut s = Settings::new(cfg_hiding(&["Sound", "Display", "Cast", "Dictation"]));
+        s.in_sidebar = true;
+        s.enter_section(TERMINAL);
+        s.move_down();
+        assert_eq!(SECTIONS[s.section], "App Collections", "Down skips Sound and Display");
+        s.move_down();
+        assert_eq!(SECTIONS[s.section], "About", "and Cast and Dictation");
+        s.move_down();
+        assert_eq!(SECTIONS[s.section], "About", "the last page stays at the end");
+        s.move_up();
+        s.move_up();
+        assert_eq!(SECTIONS[s.section], "Terminal");
+        s.next_section();
+        s.next_section();
+        assert_eq!(SECTIONS[s.section], "About");
+        s.next_section();
+        assert_eq!(SECTIONS[s.section], "Appearance", "wraps past the end");
+        s.prev_section();
+        assert_eq!(SECTIONS[s.section], "About");
+        // A click on y = 10 is the tenth shown page (App Collections), not the tenth page (Sound).
+        s.handle_click(Point { x: 2, y: 10 }, 60, 20);
+        assert_eq!(SECTIONS[s.section], "App Collections");
+        // Drawing: no hidden name in the sidebar, rows packed.
+        let buf = s.render(60, 20);
+        let text: String = (0..12).map(|y| (0..SIDEBAR_W).map(|x| buf.get(x, y).map_or(' ', |c| c.ch)).collect::<String>() + "\n").collect();
+        for gone in ["Sound", "Display", "Cast", "Dictation"] {
+            assert!(!text.contains(gone), "{gone} is drawn");
+        }
+        assert!(text.contains("App Collections") && text.contains("About"));
+    }
+
+    #[test]
+    fn a_page_opened_by_name_while_hidden_still_steps_on() {
+        let mut s = Settings::new(cfg_hiding(&["Dictation"]));
+        s.show_dictation();
+        s.in_sidebar = true;
+        s.move_down();
+        assert_eq!(SECTIONS[s.section], "About");
+    }
+
     use super::*;
 
     /// Advance the section selector to the Apps panel ("Appearance" → … → "Launcher").
