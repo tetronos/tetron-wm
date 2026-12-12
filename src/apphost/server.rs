@@ -86,7 +86,7 @@ pub fn run() -> std::io::Result<()> {
             local.remove(id);
             false
         });
-        match fe_rx.recv_timeout(Duration::from_millis(50)) {
+        match fe_rx.recv_timeout(DETACHED_IDLE) {
             Ok(stream) => {
                 serve_frontend(&mut local, stream, &mut shutdown, &ctl_rx);
                 if shutdown {
@@ -153,7 +153,9 @@ impl Default for ScrollbackBudget {
 /// Minimum time between frame passes.
 const FRAME: Duration = Duration::from_millis(16);
 /// Longest idle wait, so exited apps are still noticed without output.
-const IDLE: Duration = Duration::from_millis(100);
+const IDLE: Duration = Duration::from_secs(1);
+/// The wait for a frontend; a connection ends it at once, a control request waits this long.
+const DETACHED_IDLE: Duration = Duration::from_millis(250);
 
 /// A control-socket request and where its reply goes.
 type CtlReq = (HostReq, mpsc::Sender<HostEvt>);

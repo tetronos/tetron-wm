@@ -60,7 +60,6 @@ pub struct LinuxBackend {
     wpctl: Tool,
     nmcli: Tool,
     bluetoothctl: Tool,
-    wifi: WifiCache,
 }
 
 /// How long a WiFi reading is kept while the link looks unchanged.
@@ -70,6 +69,9 @@ const WIFI_SETTLE: Duration = Duration::from_secs(30);
 
 /// The last `nmcli` WiFi reading. `nmcli` costs far more than looking at the kernel's link
 /// state, so it runs when that changes, after a WiFi action, and otherwise once a minute.
+/// One for the process: the poller reads through its own backend, the tray acts through another.
+static WIFI: WifiCache = WifiCache(Mutex::new(WifiState { seen: None, settle_until: None }));
+
 #[derive(Default)]
 struct WifiCache(Mutex<WifiState>);
 
@@ -137,7 +139,7 @@ fn wifi_steps(text: &str) -> String {
 
 impl LinuxBackend {
     pub fn new() -> Self {
-        Self { wpctl: Tool::new("wpctl"), nmcli: Tool::new("nmcli"), bluetoothctl: Tool::new("bluetoothctl"), wifi: WifiCache::default() }
+        Self { wpctl: Tool::new("wpctl"), nmcli: Tool::new("nmcli"), bluetoothctl: Tool::new("bluetoothctl") }
     }
     fn wpctl(&self) -> bool {
         self.wpctl.present()
@@ -160,7 +162,7 @@ impl SystemMonitor for LinuxBackend {
     fn read_parts(&self, want: Want) -> SystemReadout {
         SystemReadout {
             volume: if want.volume && self.wpctl() { read_volume() } else { VolumeInfo::default() },
-            wifi: if want.net && self.has_nmcli() { self.wifi.read(link_signature(), Instant::now(), read_wifi) } else { None },
+            wifi: if want.net && self.has_nmcli() { WIFI.read(link_signature(), Instant::now(), read_wifi) } else { None },
             net: if want.net { read_net() } else { None },
             known_networks: if want.known && self.has_nmcli() { read_known() } else { Vec::new() },
             bluetooth: if want.bluetooth && self.has_bt() { read_bt() } else { BluetoothInfo::default() },
@@ -181,7 +183,7 @@ impl SystemControl for LinuxBackend {
             crate::poller::volume_touched();
         }
         if matches!(intent, ControlIntent::WifiSetEnabled(_) | ControlIntent::WifiConnectKnown(_)) {
-            self.wifi.forget();
+            WIFI.forget();
         }
         let wp = |a: &[String]| {
             run_capped("wpctl", &a.iter().map(String::as_str).collect::<Vec<_>>(), 2);

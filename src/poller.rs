@@ -127,6 +127,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     let mut last_radio = last_slow;
     let mut last_volume = last_slow;
     let mut clock = Clock::default();
+    let mut last_cpu = None::<Instant>;
     let (mut battery, mut last_battery) = (None, None::<Instant>);
     let (mut brightness, mut last_bright) = (None, None::<Instant>);
 
@@ -177,7 +178,12 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             clock = Clock::default();
             (last_battery, last_bright) = (None, None);
         }
-        sys.refresh_cpu_usage();
+        // CPU use is the time since the last refresh: a pass that an event started a few
+        // milliseconds after the previous one would show nonsense, so it keeps the old figure.
+        if last_cpu.is_none_or(|t| t.elapsed() >= CPU_MIN) {
+            sys.refresh_cpu_usage();
+            last_cpu = Some(Instant::now());
+        }
         sys.refresh_memory();
         let cpu_pct = sys.global_cpu_usage();
         let (used, total) = (sys.used_memory(), sys.total_memory());
@@ -219,7 +225,9 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             None
         };
 
+        let mut hardware_changed = false;
         if let Ok(mut s) = state.write() {
+            hardware_changed = s.brightness != brightness || s.battery != battery;
             s.clock = clock_now;
             s.cpu_pct = cpu_pct;
             s.mem.used = used;
@@ -248,7 +256,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
         }
 
         // Draw a fresh reading now, not at the next idle tick of the render loop.
-        if want.volume || want.net || want.known || want.bluetooth {
+        if hardware_changed || want.volume || want.net || want.known || want.bluetooth {
             crate::daemon::wake();
         }
 
@@ -267,6 +275,8 @@ pub fn brightness_touched() {
     wake();
 }
 
+/// The shortest time a CPU use figure is computed over.
+const CPU_MIN: Duration = Duration::from_millis(500);
 /// Cadence of the slow-read check, and the volume refresh interval just after a volume action.
 const SLOW_EVERY: Duration = Duration::from_secs(3);
 /// Volume refresh interval otherwise (a mixer or a key outside tetron-wm changes it).

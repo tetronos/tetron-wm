@@ -29,6 +29,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The longest the client waits for input before it looks at what the daemon asked for.
+const CLIENT_IDLE_POLL: Duration = Duration::from_millis(250);
+
 /// The sequence that asks VTium for the console text size `want`, when it
 /// differs from what this client asked for last (`applied`). VTium meets
 /// `CSI 8 ; rows ; 0 t` with the largest font size whose grid has that many
@@ -215,7 +218,9 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
         if let Some(what) = asked {
             crate::dictation::dispatch(&mut provider, &crate::config::Config::load(), &what, &forward);
         }
-        if event::poll(Duration::from_millis(16))? {
+        // Keys, the mouse and resizes end this wait at once; the timeout only bounds how late
+        // a detach or a dictation request from the daemon is seen.
+        if event::poll(CLIENT_IDLE_POLL)? {
             let f = *flags.lock().unwrap();
             match event::read()? {
                 Event::Key(k) if k.kind != KeyEventKind::Release => {
