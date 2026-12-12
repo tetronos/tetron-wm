@@ -809,6 +809,8 @@ pub struct SessionCore {
     thumb_ids: HashMap<std::path::PathBuf, u64>,
     /// Pre-generated large file-type icons (one per role) → `ImageStore` id.
     role_icon_ids: HashMap<crate::openwith::Role, u64>,
+    /// Pixel size the role icons were drawn at (`(0, 0)` = none yet).
+    role_icon_size: (u32, u32),
     /// Last `WinMeta` blob pushed to the apphost per app window (change-gate so
     /// we only send `set_meta` when a window actually moved/retitled/minimized).
     last_meta: HashMap<WindowId, Vec<u8>>,
@@ -914,6 +916,7 @@ impl SessionCore {
             thumb_loader: crate::thumbnail::ThumbLoader::new(),
             thumb_ids: HashMap::new(),
             role_icon_ids: HashMap::new(),
+            role_icon_size: (0, 0),
             last_meta: HashMap::new(),
             systems,
             switch_to: None,
@@ -925,7 +928,6 @@ impl SessionCore {
         core.tray.set_tools(core.cfg.tray_tools.clone());
         // A long-lived apphost may predate a config edit made while the UI was down.
         core.push_terminal_colors();
-        core.generate_role_icons();
         core.reload_desktop();
         core
     }
@@ -934,23 +936,54 @@ impl SessionCore {
     /// the exact pixel size of the icon's cell box on the client's terminal (its
     /// reported cell size; 8x16 until one is known), so they are never stretched.
     /// Runs again when a client reports a different cell size.
-    fn generate_role_icons(&mut self) {
+    fn generate_role_icons(&mut self, size: (u32, u32)) {
         use crate::openwith::Role::*;
-        let (cw, ch) = match self.client_caps.cell_px {
-            (w, h) if w > 0 && h > 0 => (w.min(128) as u32, h.min(256) as u32),
-            _ => (8, 16),
-        };
-        let w = (crate::desktop::ICON_W - 2).max(2) as u32 * cw;
-        let h = (crate::desktop::ICON_H - 1).max(1) as u32 * ch;
-        crate::log_debug(&format!("icons: role icons {w}x{h}px (cell {cw}x{ch})"));
+        let (w, h) = size;
+        crate::log_debug(&format!("icons: role icons {w}x{h}px"));
+        let mut fresh = HashMap::new();
         for role in [
             Image, Audio, Video, Text, Code, Archive, Pdf, Directory, Executable, Other,
         ] {
             if let Some(png) = crate::icons::role_icon_png(role, w, h) {
-                let id = self.images.store_png(png, w, h);
-                self.role_icon_ids.insert(role, id);
+                fresh.insert(role, self.images.store_png(png, w, h));
             }
         }
+        // The store keeps an image until it is removed: drop the previous size's icons.
+        let keep: std::collections::HashSet<u64> = fresh.values().copied().collect();
+        for (_, old) in std::mem::replace(&mut self.role_icon_ids, fresh) {
+            if !keep.contains(&old) {
+                self.images.remove(old);
+            }
+        }
+        self.role_icon_size = size;
+    }
+
+    /// Make the role icons exist, but only when something can draw them: a client that shows
+    /// Kitty graphics and `desktop_icons` not set to `cells`. (They used to be rendered, with a
+    /// blur, at every daemon start for every client, and again with every cell size change
+    /// without freeing the old ones.) Regenerates only when the cell size changed.
+    fn ensure_role_icons(&mut self) {
+        let wanted = self.client_caps.kitty_graphics
+            && crate::imageview::Method::parse(&self.cfg.desktop_icons) != crate::imageview::Method::Cells;
+        if !wanted {
+            return;
+        }
+        let size = role_icon_px(self.client_caps.cell_px);
+        if size != self.role_icon_size || self.role_icon_ids.is_empty() {
+            self.generate_role_icons(size);
+        }
+    }
+
+    /// How many role icons exist now (test support).
+    #[doc(hidden)]
+    pub fn role_icon_count(&self) -> usize {
+        self.role_icon_ids.len()
+    }
+
+    /// How many images the daemon holds (test support).
+    #[doc(hidden)]
+    pub fn image_count(&self) -> usize {
+        self.images.len()
     }
 
     /// Rebuild the desktop icons from the configured pins + saved positions, lay
@@ -4410,8 +4443,8 @@ or a remote-side error — its authorized_keys was left untouched)",
                 if w > 0 && h > 0 {
                     self.apphost.set_cell_px(w, h);
                 }
+                self.ensure_role_icons();
                 if new_cell {
-                    self.generate_role_icons();
                     self.refresh_fm_thumbnails();
                 }
                 self.apply_display();
@@ -4583,6 +4616,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 || cfg.terminal_fg != self.cfg.terminal_fg;
             let changed = cfg != self.cfg;
             self.cfg = cfg;
+            self.ensure_role_icons();
             crate::fullscreen::set_enabled(self.cfg.fullscreen);
             crate::logfile::set_level(self.cfg.log_level);
             self.tray.set_tools(self.cfg.tray_tools.clone());
@@ -7597,6 +7631,16 @@ fn compat_dialog_buttons(w: i32, h: i32) -> (Rect, Rect) {
     let restart_w = 24;
     let restart = Rect::new(d.x + d.w - 2 - restart_w, by, restart_w, 1);
     (keep, restart)
+}
+
+/// The pixel size of one file-type icon for a client with cells of `cell_px` pixels (8x16 until
+/// the client reports a size), as wide as a desktop icon tile minus its margins.
+pub(crate) fn role_icon_px(cell_px: (u16, u16)) -> (u32, u32) {
+    let (cw, ch) = match cell_px {
+        (w, h) if w > 0 && h > 0 => (w.min(128) as u32, h.min(256) as u32),
+        _ => (8, 16),
+    };
+    ((crate::desktop::ICON_W - 2).max(2) as u32 * cw, (crate::desktop::ICON_H - 1).max(1) as u32 * ch)
 }
 
 /// Latest release tag via the web redirect, dodging the rate-limited REST API.

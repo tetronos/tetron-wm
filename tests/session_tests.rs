@@ -1597,3 +1597,37 @@ fn desktop_icons_cells_hides_the_picture_icons() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Role icons exist only when something can draw them, and a cell size change replaces them.
+#[test]
+fn role_icons_are_made_for_graphics_clients_only_and_replaced_on_a_cell_size_change() {
+    use tetron_wm::display::ClientCaps;
+    let mut core = SessionCore::new(100, 30, Config::default());
+    assert_eq!(core.role_icon_count(), 0, "none at start: no client yet");
+    assert_eq!(core.image_count(), 0);
+
+    core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: false, cell_px: (10, 20), ..Default::default() }));
+    assert_eq!(core.role_icon_count(), 0, "a client without graphics gets none");
+
+    core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (10, 20), ..Default::default() }));
+    assert_eq!(core.role_icon_count(), 10, "one per role");
+    let first = core.image_count();
+    assert!(first >= 1 && first <= 10);
+
+    core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (10, 20), colors_forced: true, ..Default::default() }));
+    assert_eq!(core.image_count(), first, "same cell size: nothing regenerated");
+
+    core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (12, 24), ..Default::default() }));
+    assert_eq!(core.role_icon_count(), 10);
+    assert_eq!(core.image_count(), first, "the old size's icons were removed from the store, not kept beside the new ones");
+}
+
+#[test]
+fn role_icons_are_not_made_when_desktop_icons_are_cells() {
+    use tetron_wm::display::ClientCaps;
+    let cfg = Config { desktop_icons: "cells".into(), ..Config::default() };
+    let mut core = SessionCore::new(100, 30, cfg);
+    core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (10, 20), ..Default::default() }));
+    assert_eq!(core.role_icon_count(), 0);
+    assert_eq!(core.image_count(), 0);
+}

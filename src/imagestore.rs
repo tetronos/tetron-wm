@@ -83,6 +83,15 @@ impl ImageStore {
         self.by_id.remove(&id);
     }
 
+    /// How many images are stored.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
     pub fn dimensions(&self, id: ImageId) -> Option<(u32, u32)> {
         self.by_id.get(&id).map(|e| (e.w, e.h))
     }
