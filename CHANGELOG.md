@@ -6,6 +6,26 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.46] — 2026-12-12
+
+Memory and idle-work reductions found by measuring the daemon on small machines (1 GB virtual machines, an Atom netbook), plus a few startup and capability fixes. Peak memory of the daemon with a 400-photo folder in a Kitty-graphics terminal: 52 MB idle, 61 MB in Files and 81 MB with a picture open before, 18 MB, 19 MB and 26 MB after.
+
+### Added
+- `/etc/tetron-wm/config.toml` (or `$TETRON_WM_SYSTEM_CONFIG`): system-wide defaults under the user's own file. A key the user sets replaces the system key, tables merge, arrays are replaced whole, a broken system file is ignored, and saving from Settings never copies system values into the user's file.
+- `scrollback_total_mb` (megabytes, default `0` = no cap): a memory cap for the scrollback of all windows together. When it is over, the least recently active windows lose their oldest lines first, down to 1000 lines each. `scrollback` stays the per-window bound, in lines.
+- `wallpaper_max_px` (pixels, default 1920, 320 to 7680): width cap of the picture wallpaper on Kitty-graphics terminals; the finished picture is cached under `$XDG_CACHE_HOME/tetron-wm/wallpaper`.
+- `catalog_auto_update` (default `true`): `false` stops the daemon's own once-a-day catalog check, for machines that should make no network access of their own.
+- `settings_hidden` (array of page names, default empty): Settings pages to leave out of the sidebar. Sound is also left out by itself on a machine with no sound card and no `wpctl`.
+- CI runs `cargo test` on every pull request and on main.
+
+### Changed
+- Freed memory is returned to the system (malloc thresholds and a trim after bursts); the image viewer, Files thumbnails (Icon view, visible rows only, 256 kept) and file-type role icons (only for a graphics client) free what they stored.
+- The default route and its address are read in process, not by forking `ip`; the calendar (`khal`) is read only while the calendar popover is open and `khal` is installed; only CPU and memory are read from the system at start. An idle daemon makes 2 process starts a minute instead of 27.
+- `nmcli` and `bluetoothctl` are looked up again while missing, so installing NetworkManager or BlueZ later is noticed without a restart.
+- The launcher list is built when the launcher opens, not at session start.
+- A missing `chafa` is one INFO line, not a WARN.
+- Config documentation gives the unit of the scrollback keys (lines, megabytes).
+
 ## [0.15.45] — 2026-12-10
 
 ### Fixed
