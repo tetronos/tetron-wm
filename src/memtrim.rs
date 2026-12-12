@@ -50,10 +50,15 @@ mod tests {
         assert_eq!(again.len(), 1024);
     }
 
+    /// The measurement itself: it reads the whole process's VmRSS, so it must run alone. The
+    /// test below runs it in a child process (this test binary with only this test selected);
+    /// run directly under the parallel test harness other tests' allocations disturb VmRSS.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
-    fn freed_big_buffer_leaves_the_resident_set() {
-        // Measures VmRSS around a 64 MB buffer: after free, RSS must drop by most of it.
+    fn rss_probe() {
+        if std::env::var_os("TETRON_WM_RSS_PROBE").is_none() {
+            return; // only meaningful in the child process
+        }
         super::init();
         fn rss_kb() -> u64 {
             std::fs::read_to_string("/proc/self/status")
@@ -73,5 +78,17 @@ mod tests {
         drop(big);
         let after = rss_kb();
         assert!(after < before + 8 * 1024, "freed buffer still resident: before {before} kB, after {after} kB");
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn freed_big_buffer_leaves_the_resident_set() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "memtrim::tests::rss_probe", "--test-threads=1", "--nocapture"])
+            .env("TETRON_WM_RSS_PROBE", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 }
