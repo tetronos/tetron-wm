@@ -111,3 +111,51 @@ fn open_with_table_parses_and_survives_a_save() {
     assert!(Config::default().open_with.is_empty());
     assert!(!toml::to_string(&Config::default()).unwrap().contains("open_with"), "nothing is written when unused");
 }
+
+// The system-wide layer: /etc/tetron-wm/config.toml under the user's file.
+use tetron_wm::config::LayerStatus;
+
+const SYSTEM: &str = "scrollback = 2000\nwallpaper_max_px = 1280\ncatalog_auto_update = false\nfullscreen = false\n";
+
+#[test]
+fn system_file_alone_sets_the_defaults() {
+    let (c, st) = Config::load_layered(Some(SYSTEM), None);
+    assert_eq!(st, LayerStatus::Ok);
+    assert_eq!((c.scrollback, c.wallpaper_max_px, c.catalog_auto_update), (2000, 1280, false));
+    assert!(!c.fullscreen);
+    assert_eq!(c.theme, Config::default().theme, "keys in neither file keep the built-in default");
+}
+
+#[test]
+fn user_keys_win_and_the_other_system_keys_stay() {
+    let (c, st) = Config::load_layered(Some(SYSTEM), Some("scrollback = 10000\ntheme = \"gruvbox\"\n"));
+    assert_eq!(st, LayerStatus::Ok);
+    assert_eq!(c.scrollback, 10_000, "the user's value replaces the system's");
+    assert_eq!(c.theme, "gruvbox");
+    assert_eq!(c.wallpaper_max_px, 1280, "a system key the user did not set stays");
+    assert!(!c.catalog_auto_update);
+}
+
+#[test]
+fn no_system_file_is_the_old_behaviour() {
+    let (c, st) = Config::load_layered(None, Some("scrollback = 3000\n"));
+    assert_eq!(st, LayerStatus::Ok);
+    assert_eq!(c.scrollback, 3000);
+    assert_eq!(c.wallpaper_max_px, Config::default().wallpaper_max_px);
+    let (d, _) = Config::load_layered(None, None);
+    // (Not `== Config::default()`: an empty file also fills `default_apps` from the environment.)
+    assert_eq!((d.scrollback, d.wallpaper_max_px, d.catalog_auto_update), (Config::default().scrollback, Config::default().wallpaper_max_px, true));
+}
+
+#[test]
+fn a_broken_system_file_is_ignored_and_a_broken_user_file_falls_back_to_the_system_file() {
+    let (c, st) = Config::load_layered(Some("scrollback = [oops"), Some("scrollback = 3000\n"));
+    assert!(matches!(st, LayerStatus::SystemInvalid(_)));
+    assert_eq!(c.scrollback, 3000, "the user file still applies");
+    let (c, st) = Config::load_layered(Some(SYSTEM), Some("scrollback = [oops"));
+    assert!(matches!(st, LayerStatus::UserInvalid(_)));
+    assert_eq!(c.scrollback, 2000, "the system file applies when the user's does not parse");
+    let (c, st) = Config::load_layered(Some("scrollback = \"many\""), None);
+    assert!(matches!(st, LayerStatus::SystemInvalid(_)), "a wrong type is a parse failure too");
+    assert_eq!(c.scrollback, Config::default().scrollback, "built-in defaults apply");
+}
