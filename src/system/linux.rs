@@ -224,10 +224,18 @@ fn read_wifi() -> Option<WifiInfo> {
 }
 
 /// The default-route interface and its source IP; WiFi if the interface has a
-/// `wireless` directory in sysfs.
+/// `wireless` directory in sysfs. Read in process (`/proc/net/route` and a connected UDP
+/// socket, nothing is sent): this runs every few seconds while the network segment is shown,
+/// and `ip route get` was a fork and exec each time. `ip` is used only when `/proc/net/route`
+/// cannot be read at all.
 fn read_net() -> Option<NetInfo> {
-    let out = run_capped("ip", &["-4", "route", "get", "1.1.1.1"], 2)?;
-    let (iface, ip) = super::parse_ip_route_get(&out)?;
+    let (iface, ip) = match std::fs::read_to_string("/proc/net/route") {
+        Ok(text) => (super::default_iface_from_proc_route(&text)?, super::source_ip_toward("1.1.1.1:80")?),
+        Err(_) => {
+            let out = run_capped("ip", &["-4", "route", "get", "1.1.1.1"], 2)?;
+            super::parse_ip_route_get(&out)?
+        }
+    };
     let wifi = std::path::Path::new("/sys/class/net").join(&iface).join("wireless").exists();
     Some(NetInfo { iface, ip, wifi })
 }
