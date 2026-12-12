@@ -2466,6 +2466,7 @@ impl SessionCore {
         i.set(net, bt);
         // Calendar events (khal) are read only while the clock popover is open.
         i.set_calendar(open == Some(K::Clock));
+        i.set_known(open == Some(K::Wifi));
     }
 
     /// Attach the daemon's shared system snapshot (written by the `SystemPoller`)

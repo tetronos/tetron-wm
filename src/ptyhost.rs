@@ -629,6 +629,8 @@ static OUTPUT_PENDING: AtomicBool = AtomicBool::new(false);
 /// Wake [`wait_output`]. Called by reader threads after parsing a chunk; also
 /// usable by other event sources (frontend commands) to cut a wait short.
 pub fn notify_output() {
+    // An in-process window's output must end an idle render tick too (a no-op in the app server).
+    crate::daemon::wake();
     if !OUTPUT_PENDING.swap(true, Ordering::AcqRel) {
         let _guard = OUTPUT.0.lock().unwrap_or_else(|e| e.into_inner());
         OUTPUT.1.notify_all();

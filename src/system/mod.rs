@@ -294,13 +294,15 @@ pub struct SystemReadout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
     pub volume: bool,
-    /// WiFi, the primary link (`net`) and the known-network list.
+    /// WiFi and the primary link (`net`).
     pub net: bool,
+    /// The saved-network list: only the Network popover shows it.
+    pub known: bool,
     pub bluetooth: bool,
 }
 
 impl Want {
-    pub const ALL: Want = Want { volume: true, net: true, bluetooth: true };
+    pub const ALL: Want = Want { volume: true, net: true, known: true, bluetooth: true };
 }
 
 /// What the UI currently shows, published by the session for the poller: parts
@@ -312,6 +314,8 @@ pub struct Interest {
     bluetooth: std::sync::atomic::AtomicBool,
     /// The calendar popover is open: only then are calendar events (khal) read.
     calendar: std::sync::atomic::AtomicBool,
+    /// The Network popover is open: only then is the saved-network list read.
+    known: std::sync::atomic::AtomicBool,
     /// Bumped when a part becomes wanted, so the poller reads it at once.
     kick: std::sync::atomic::AtomicU64,
 }
@@ -323,6 +327,7 @@ impl Default for Interest {
             bluetooth: std::sync::atomic::AtomicBool::new(true),
             // Nothing needs the events until the popover is open.
             calendar: std::sync::atomic::AtomicBool::new(false),
+            known: std::sync::atomic::AtomicBool::new(false),
             kick: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -352,6 +357,18 @@ impl Interest {
         }
     }
 
+    /// Publish whether the Network popover is open. Opening it wakes the poller so the
+    /// saved networks are read at once.
+    pub fn set_known(&self, open: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if open && !self.known.swap(true, Relaxed) {
+            self.kick.fetch_add(1, Relaxed);
+            crate::poller::wake();
+        } else if !open {
+            self.known.store(false, Relaxed);
+        }
+    }
+
     /// Whether the calendar popover is open.
     pub fn calendar_wanted(&self) -> bool {
         self.calendar.load(std::sync::atomic::Ordering::Relaxed)
@@ -359,7 +376,12 @@ impl Interest {
 
     pub fn want(&self) -> Want {
         use std::sync::atomic::Ordering::Relaxed;
-        Want { volume: true, net: self.net.load(Relaxed), bluetooth: self.bluetooth.load(Relaxed) }
+        Want {
+            volume: true,
+            net: self.net.load(Relaxed),
+            known: self.known.load(Relaxed),
+            bluetooth: self.bluetooth.load(Relaxed),
+        }
     }
 
     /// Changes whenever a part newly becomes wanted.
@@ -457,21 +479,23 @@ pub fn run_capped(program: &str, args: &[&str], secs: u64) -> Option<String> {
         let _ = tx.send(ok.then_some(buf));
     });
     let deadline = Instant::now() + Duration::from_secs(secs);
+    // Sleep until the output ends, which is when the child exits, instead of asking every
+    // 20 ms: an nmcli run on a slow machine was dozens of wakeups.
+    let out = rx.recv_timeout(Duration::from_secs(secs)).ok().flatten();
+    let mut pause = Duration::from_millis(1);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                // A background grandchild can hold the pipe open after the child
-                // exits; wait for EOF only until the cap.
-                let left = deadline.saturating_duration_since(Instant::now());
-                let out = rx.recv_timeout(left).ok().flatten()?;
-                return status.success().then(|| String::from_utf8(out).ok()).flatten();
+                // No output here: a background grandchild held the pipe open to the cap.
+                return status.success().then(|| String::from_utf8(out?).ok()).flatten();
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     kill_and_reap(child);
                     return None;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(100));
             }
             Err(_) => {
                 kill_and_reap(child);
@@ -651,6 +675,8 @@ mod interest_tests {
     #[test]
     fn everything_is_wanted_until_a_session_says_otherwise() {
         let i = Interest::default();
+        assert_eq!(i.want(), Want { known: false, ..Want::ALL }, "saved networks wait for their popover");
+        i.set_known(true);
         assert_eq!(i.want(), Want::ALL);
     }
 
@@ -667,6 +693,6 @@ mod interest_tests {
         assert_eq!(i.kick_gen(), k + 1);
         i.set(false, false);
         assert_eq!(i.kick_gen(), k + 1, "unwanting never kicks");
-        assert_eq!(i.want(), Want { volume: true, net: false, bluetooth: false });
+        assert_eq!(i.want(), Want { volume: true, net: false, known: false, bluetooth: false });
     }
 }
