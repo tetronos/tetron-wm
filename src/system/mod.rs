@@ -109,6 +109,35 @@ pub fn parse_ip_route_get(out: &str) -> Option<(String, String)> {
     Some((after("dev")?, after("src")?))
 }
 
+/// The interface of the default route in `/proc/net/route` text (Linux). Only routes that
+/// are up (flag 0x1) with destination and mask 0.0.0.0 count; the lowest metric wins, the
+/// first listed on a tie, like the kernel's choice for the common cases.
+pub fn default_iface_from_proc_route(text: &str) -> Option<String> {
+    text.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            // Iface Destination Gateway Flags RefCnt Use Metric Mask ...
+            let flags = u32::from_str_radix(f.get(3)?, 16).ok()?;
+            let metric: u32 = f.get(6)?.parse().ok()?;
+            (f.get(1) == Some(&"00000000") && f.get(7) == Some(&"00000000") && flags & 1 == 1)
+                .then(|| (metric, f[0].to_string()))
+        })
+        .min_by_key(|(metric, _)| *metric)
+        .map(|(_, iface)| iface)
+}
+
+/// The local IPv4 address the kernel would use to reach `target` (`host:port`): connect a UDP
+/// socket (no packet is sent) and read its local address. `None` without a route.
+pub fn source_ip_toward(target: &str) -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect(target).ok()?;
+    match sock.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
 /// Parse `route -n get default` (macOS) into the interface name.
 pub fn parse_route_n_get(out: &str) -> Option<String> {
     out.lines()
@@ -560,6 +589,30 @@ mod tests {
         let out = "1.1.1.1 via 192.168.1.1 dev wlan0 src 192.168.1.42 uid 1000 \n    cache";
         assert_eq!(parse_ip_route_get(out), Some(("wlan0".into(), "192.168.1.42".into())));
         assert_eq!(parse_ip_route_get("RTNETLINK answers: Network is unreachable"), None);
+    }
+
+    const PROC_ROUTE: &str = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n\
+ens5\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+ens5\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n";
+
+    #[test]
+    fn default_interface_comes_from_proc_net_route() {
+        assert_eq!(default_iface_from_proc_route(PROC_ROUTE), Some("ens5".into()), "lowest metric wins");
+        let only_wifi = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\nwlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\n";
+        assert_eq!(default_iface_from_proc_route(only_wifi), Some("wlan0".into()));
+        let no_default = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\nens5\t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\n";
+        assert_eq!(default_iface_from_proc_route(no_default), None, "only a subnet route: no default");
+        let down = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\nens5\t00000000\t0100000A\t0002\t0\t0\t100\t00000000\n";
+        assert_eq!(default_iface_from_proc_route(down), None, "route not up");
+        assert_eq!(default_iface_from_proc_route(""), None);
+        assert_eq!(default_iface_from_proc_route("Iface\nbroken line"), None);
+    }
+
+    #[test]
+    fn source_ip_toward_loopback_is_loopback_and_sends_nothing() {
+        assert_eq!(source_ip_toward("127.0.0.1:9"), Some("127.0.0.1".into()));
+        assert_eq!(source_ip_toward("not an address"), None);
     }
 
     #[test]
