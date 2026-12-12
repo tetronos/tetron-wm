@@ -28,33 +28,49 @@ pub fn wifi_connect_argv(ssid: &str) -> Vec<String> {
     vec!["dev".into(), "wifi".into(), "connect".into(), ssid.into()]
 }
 
+/// A tool looked up on `$PATH`: once found it stays; while missing, a lookup
+/// (no process) on each call, so a tool installed after start (the volume
+/// popover's "Install sound support", NetworkManager or BlueZ added later) is
+/// picked up without a restart.
+struct Tool {
+    name: &'static str,
+    found: std::sync::atomic::AtomicBool,
+}
+
+impl Tool {
+    fn new(name: &'static str) -> Self {
+        Self { name, found: crate::paths::on_path(name).into() }
+    }
+    fn present(&self) -> bool {
+        self.present_with(crate::paths::on_path)
+    }
+    fn present_with(&self, look: impl Fn(&str) -> bool) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !self.found.load(Relaxed) && look(self.name) {
+            self.found.store(true, Relaxed);
+        }
+        self.found.load(Relaxed)
+    }
+}
+
 pub struct LinuxBackend {
-    /// `wpctl` found; looked up again while missing, so sound installed after
-    /// start (the volume popover's "Install sound support") is picked up.
-    has_wpctl: std::sync::atomic::AtomicBool,
-    has_nmcli: bool,
-    has_bt: bool,
+    wpctl: Tool,
+    nmcli: Tool,
+    bluetoothctl: Tool,
 }
 
 impl LinuxBackend {
     pub fn new() -> Self {
-        Self {
-            has_wpctl: crate::paths::on_path("wpctl").into(),
-            has_nmcli: run_capped("which", &["nmcli"], 1).is_some(),
-            has_bt: run_capped("which", &["bluetoothctl"], 1).is_some(),
-        }
+        Self { wpctl: Tool::new("wpctl"), nmcli: Tool::new("nmcli"), bluetoothctl: Tool::new("bluetoothctl") }
     }
-}
-
-impl LinuxBackend {
-    /// Whether `wpctl` is there: once found it stays; while missing, a `$PATH`
-    /// lookup (no process) on each call.
     fn wpctl(&self) -> bool {
-        use std::sync::atomic::Ordering::Relaxed;
-        if !self.has_wpctl.load(Relaxed) && crate::paths::on_path("wpctl") {
-            self.has_wpctl.store(true, Relaxed);
-        }
-        self.has_wpctl.load(Relaxed)
+        self.wpctl.present()
+    }
+    fn has_nmcli(&self) -> bool {
+        self.nmcli.present()
+    }
+    fn has_bt(&self) -> bool {
+        self.bluetoothctl.present()
     }
 }
 
@@ -68,17 +84,17 @@ impl SystemMonitor for LinuxBackend {
     fn read_parts(&self, want: Want) -> SystemReadout {
         SystemReadout {
             volume: if want.volume && self.wpctl() { read_volume() } else { VolumeInfo::default() },
-            wifi: if want.net && self.has_nmcli { read_wifi() } else { None },
+            wifi: if want.net && self.has_nmcli() { read_wifi() } else { None },
             net: if want.net { read_net() } else { None },
-            known_networks: if want.net && self.has_nmcli { read_known() } else { Vec::new() },
-            bluetooth: if want.bluetooth && self.has_bt { read_bt() } else { BluetoothInfo::default() },
+            known_networks: if want.net && self.has_nmcli() { read_known() } else { Vec::new() },
+            bluetooth: if want.bluetooth && self.has_bt() { read_bt() } else { BluetoothInfo::default() },
         }
     }
     fn caps(&self) -> BackendCaps {
         BackendCaps {
             volume: self.wpctl(),
-            wifi: self.has_nmcli,
-            bluetooth: self.has_bt,
+            wifi: self.has_nmcli(),
+            bluetooth: self.has_bt(),
         }
     }
 }
@@ -275,6 +291,14 @@ fn read_bt() -> BluetoothInfo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tool_installed_later_is_picked_up_and_stays_found() {
+        let t = Tool { name: "nmcli", found: false.into() };
+        assert!(!t.present_with(|_| false));
+        assert!(t.present_with(|n| n == "nmcli"), "found on the next look");
+        assert!(t.present_with(|_| false), "once found it stays, no further lookups");
+    }
+
     use super::*;
 
     /// Trimmed `wpctl status` from a laptop with three HDMI outputs.
