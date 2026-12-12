@@ -64,9 +64,9 @@ theme = "midnight"
 ## a busy window. Applies to
 ## windows opened after the change.
 #scrollback = 10000
-# Memory cap in MB for the scrollback of all windows together (0 = none): the least recently active
+# Memory cap in MB for the scrollback of all windows together (0 = none, the default; set one on a small machine): the least recently active
 # windows lose their oldest lines first (down to 1000 each). 24 bytes per cell: 200 columns x 10000 lines = 48 MB.
-scrollback_total_mb = 256
+scrollback_total_mb = 0
 ## Force 24-bit truecolor output on/off. Unset = auto-detect. Set true when your
 ## terminal supports truecolor but does not set COLORTERM (common with
 ## TERM=xterm-256color), else nord/dracula look washed out. Env override:

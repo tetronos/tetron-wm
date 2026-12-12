@@ -19,7 +19,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("terminal_bg", "theme", "terminal default background (#rrggbb or name)"),
     ("terminal_fg", "theme", "terminal default foreground (#rrggbb or name)"),
     ("scrollback", "10000", "scrollback lines per app window (0 to 100000); applies to new windows"),
-    ("scrollback_total_mb", "256", "memory cap in MB for the scrollback of all windows together (0 = none); the least recently active windows lose their oldest lines first, down to 1000 lines each"),
+    ("scrollback_total_mb", "0", "memory cap in MB for the scrollback of all windows together (0 = none); the least recently active windows lose their oldest lines first, down to 1000 lines each"),
     ("truecolor", "auto", "force 24-bit color on/off"),
     ("wallpaper", "default", "desktop picture: default (the theme's own), black, #rrggbb, none (the theme desktop colour), a file in themes/, or a full path (pictures need chafa)"),
     ("wallpaper_enabled", "true", "master wallpaper toggle"),

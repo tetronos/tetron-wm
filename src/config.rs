@@ -509,7 +509,7 @@ fn default_wallpaper_max_px() -> u32 { crate::wallpaper::DEFAULT_MAX_PX }
 
 /// Default total scrollback budget in MB across all windows. Generous: about 5 busy 200-column
 /// windows at the default 10000 lines, or 25 at 80 columns. The cloud profile sets it lower.
-pub const DEFAULT_SCROLLBACK_TOTAL_MB: u32 = 256;
+pub const DEFAULT_SCROLLBACK_TOTAL_MB: u32 = 0; // no cap; a small machine or image sets one
 /// Default scrollback lines per app window (alacritty's own default).
 pub const DEFAULT_SCROLLBACK: usize = 10_000;
 /// Upper bound for `scrollback`, so a typo can not reserve gigabytes per window.
