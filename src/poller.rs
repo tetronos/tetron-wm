@@ -5,7 +5,7 @@
 
 use crate::protocol::DaemonStatus;
 use crate::system::{backend, BatteryInfo, ClockInfo, Interest, SystemState, Want};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -127,6 +127,8 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
     let mut last_radio = last_slow;
     let mut last_volume = last_slow;
     let mut clock = Clock::default();
+    let (mut battery, mut last_battery) = (None, None::<Instant>);
+    let (mut brightness, mut last_bright) = (None, None::<Instant>);
 
     // Remote reachability refreshes on its own (slowest) cadence, on a separate thread so a
     // slow ssh-port probe can never delay the clock/CPU updates. Calendar events (khal) are
@@ -173,20 +175,28 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             last_radio = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
             last_volume = last_radio;
             clock = Clock::default();
+            (last_battery, last_bright) = (None, None);
         }
         sys.refresh_cpu_usage();
         sys.refresh_memory();
         let cpu_pct = sys.global_cpu_usage();
         let (used, total) = (sys.used_memory(), sys.total_memory());
         let clock_now = clock.now();
-        let battery = read_battery();
-        // A few sysfs reads, like the battery: cheap enough every second.
-        let brightness = if cfg!(target_os = "linux") { crate::brightness::read_pct() } else { None };
 
         // The shell-backed metrics refresh less often than CPU/clock, or at once
         // when a hidden part becomes visible. Only the parts the UI shows are read.
         let kick = gate.1.kick_gen();
         let kicked = kick != seen_kick;
+        // Battery and backlight reads go through ACPI and block for tens of milliseconds on
+        // old laptops, so they are not read on every pass.
+        if kicked || last_battery.is_none_or(|t| t.elapsed() >= BATTERY_EVERY) {
+            battery = read_battery();
+            last_battery = Some(Instant::now());
+        }
+        if kicked || BRIGHTNESS_TOUCHED.swap(false, Relaxed) || last_bright.is_none_or(|t| t.elapsed() >= BRIGHTNESS_EVERY) {
+            brightness = if cfg!(target_os = "linux") { crate::brightness::read_pct() } else { None };
+            last_bright = Some(Instant::now());
+        }
         let slow = last_slow.elapsed() >= SLOW_EVERY || kicked;
         let radio = last_radio.elapsed() >= RADIO_EVERY || kicked;
         seen_kick = kick;
@@ -195,7 +205,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
         // Atom netbook per read. The volume is read every VOLUME_IDLE_EVERY, and every SLOW_EVERY for
         // VOLUME_BOOST after a volume action, an attach or a kick.
         let volume = shown.volume && (kicked || volume_boosted() || last_volume.elapsed() >= VOLUME_IDLE_EVERY);
-        let want = Want { volume, net: shown.net && radio, bluetooth: shown.bluetooth && radio };
+        let want = Want { volume, net: shown.net && radio, known: shown.known && radio, bluetooth: shown.bluetooth && radio };
         let readout = if slow {
             last_slow = Instant::now();
             if radio {
@@ -214,7 +224,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             s.cpu_pct = cpu_pct;
             s.mem.used = used;
             s.mem.total = total;
-            s.battery = battery;
+            s.battery = battery.clone();
             s.brightness = brightness;
             // Capabilities are cheap; always set so segments that depend on them
             // (Bluetooth) exist even when their data is not being read. Read each
@@ -224,6 +234,8 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
                 if want.net {
                     s.wifi = r.wifi;
                     s.net = r.net;
+                }
+                if want.known {
                     s.known_networks = r.known_networks;
                 }
                 if want.bluetooth {
@@ -235,8 +247,24 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             }
         }
 
+        // Draw a fresh reading now, not at the next idle tick of the render loop.
+        if want.volume || want.net || want.known || want.bluetooth {
+            crate::daemon::wake();
+        }
+
         gate.sleep(Duration::from_secs(1));
     }
+}
+
+/// Battery and backlight refresh intervals. A brightness key inside tetron-wm reads at once.
+const BATTERY_EVERY: Duration = Duration::from_secs(10);
+const BRIGHTNESS_EVERY: Duration = Duration::from_secs(5);
+static BRIGHTNESS_TOUCHED: AtomicBool = AtomicBool::new(false);
+
+/// Note a brightness change made here: it is read on the next pass.
+pub fn brightness_touched() {
+    BRIGHTNESS_TOUCHED.store(true, Relaxed);
+    wake();
 }
 
 /// Cadence of the slow-read check, and the volume refresh interval just after a volume action.

@@ -1,6 +1,9 @@
 //! Linux backend: volume via `wpctl` (PipeWire), WiFi via `nmcli`, Bluetooth via
 //! `bluetoothctl`/`rfkill`. All commands go through [`run_capped`].
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use super::{
     run_capped, AudioOutput, BackendCaps, BluetoothInfo, BtDevice, ControlIntent, SystemControl, SystemMonitor,
     NetInfo, SystemReadout, VolumeInfo, Want, WifiInfo,
@@ -57,11 +60,84 @@ pub struct LinuxBackend {
     wpctl: Tool,
     nmcli: Tool,
     bluetoothctl: Tool,
+    wifi: WifiCache,
+}
+
+/// How long a WiFi reading is kept while the link looks unchanged.
+const WIFI_EVERY: Duration = Duration::from_secs(60);
+/// How long after a WiFi action every poll reads again (connecting takes a while).
+const WIFI_SETTLE: Duration = Duration::from_secs(30);
+
+/// The last `nmcli` WiFi reading. `nmcli` costs far more than looking at the kernel's link
+/// state, so it runs when that changes, after a WiFi action, and otherwise once a minute.
+#[derive(Default)]
+struct WifiCache(Mutex<WifiState>);
+
+#[derive(Default)]
+struct WifiState {
+    seen: Option<(String, Instant, Option<WifiInfo>)>,
+    settle_until: Option<Instant>,
+}
+
+impl WifiCache {
+    fn read(&self, signature: String, now: Instant, run: impl FnOnce() -> Option<WifiInfo>) -> Option<WifiInfo> {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let settling = st.settle_until.is_some_and(|t| now < t);
+        if let Some((sig, at, info)) = &st.seen {
+            if !settling && *sig == signature && now.duration_since(*at) < WIFI_EVERY && info.is_some() {
+                return info.clone();
+            }
+        }
+        let info = run();
+        st.seen = Some((signature, now, info.clone()));
+        info
+    }
+    fn forget(&self) {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        st.settle_until = Some(Instant::now() + WIFI_SETTLE);
+    }
+}
+
+/// What the kernel says about the links, read without starting a process: interface state,
+/// rfkill switches, the default route and the WiFi signal in the four steps the bar shows.
+fn link_signature() -> String {
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let mut parts = Vec::new();
+    for dir in ["/sys/class/net", "/sys/class/rfkill"] {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let mut line = e.file_name().to_string_lossy().into_owned();
+            for f in ["operstate", "carrier", "soft", "hard"] {
+                line.push(' ');
+                line.push_str(read(e.path().join(f)).trim());
+            }
+            parts.push(line);
+        }
+    }
+    parts.sort();
+    parts.push(wifi_steps(&read("/proc/net/wireless".into())));
+    parts.push(read("/proc/net/route".into()).lines().skip(1).filter_map(|l| {
+        let mut f = l.split_whitespace();
+        let (iface, dest, gw) = (f.next()?, f.next()?, f.next()?);
+        (dest == "00000000").then(|| format!("{iface} {gw}"))
+    }).collect::<Vec<_>>().join(";"));
+    parts.join("\n")
+}
+
+/// `/proc/net/wireless` link quality (out of 70) per interface, in steps of a quarter.
+fn wifi_steps(text: &str) -> String {
+    text.lines()
+        .filter_map(|l| {
+            let (iface, rest) = l.split_once(':')?;
+            let quality: f32 = rest.split_whitespace().nth(1)?.trim_end_matches('.').parse().ok()?;
+            Some(format!("{} {}", iface.trim(), (quality / 17.5) as u8))
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 impl LinuxBackend {
     pub fn new() -> Self {
-        Self { wpctl: Tool::new("wpctl"), nmcli: Tool::new("nmcli"), bluetoothctl: Tool::new("bluetoothctl") }
+        Self { wpctl: Tool::new("wpctl"), nmcli: Tool::new("nmcli"), bluetoothctl: Tool::new("bluetoothctl"), wifi: WifiCache::default() }
     }
     fn wpctl(&self) -> bool {
         self.wpctl.present()
@@ -84,9 +160,9 @@ impl SystemMonitor for LinuxBackend {
     fn read_parts(&self, want: Want) -> SystemReadout {
         SystemReadout {
             volume: if want.volume && self.wpctl() { read_volume() } else { VolumeInfo::default() },
-            wifi: if want.net && self.has_nmcli() { read_wifi() } else { None },
+            wifi: if want.net && self.has_nmcli() { self.wifi.read(link_signature(), Instant::now(), read_wifi) } else { None },
             net: if want.net { read_net() } else { None },
-            known_networks: if want.net && self.has_nmcli() { read_known() } else { Vec::new() },
+            known_networks: if want.known && self.has_nmcli() { read_known() } else { Vec::new() },
             bluetooth: if want.bluetooth && self.has_bt() { read_bt() } else { BluetoothInfo::default() },
         }
     }
@@ -103,6 +179,9 @@ impl SystemControl for LinuxBackend {
     fn apply(&self, intent: &ControlIntent) {
         if matches!(intent, ControlIntent::VolumeSet(_) | ControlIntent::VolumeUp | ControlIntent::VolumeDown | ControlIntent::ToggleMute) {
             crate::poller::volume_touched();
+        }
+        if matches!(intent, ControlIntent::WifiSetEnabled(_) | ControlIntent::WifiConnectKnown(_)) {
+            self.wifi.forget();
         }
         let wp = |a: &[String]| {
             run_capped("wpctl", &a.iter().map(String::as_str).collect::<Vec<_>>(), 2);
@@ -122,10 +201,12 @@ impl SystemControl for LinuxBackend {
             }
             ControlIntent::BrightnessSet(p) => {
                 crate::brightness::set_pct(*p);
+                crate::poller::brightness_touched();
             }
             ControlIntent::BrightnessUp | ControlIntent::BrightnessDown => {
                 if let Some(p) = crate::brightness::read_pct() {
                     crate::brightness::set_pct(crate::brightness::step(p, *intent == ControlIntent::BrightnessUp));
+                    crate::poller::brightness_touched();
                 }
             }
             ControlIntent::ToggleMute => {
@@ -344,5 +425,42 @@ Video
         let one = "Audio\n ├─ Sinks:\n │  *   47. Built-in Audio Analog Stereo [vol: 0.40]\n ├─ Sources:\n";
         assert_eq!(parse_wpctl_sinks(one)[0].name, "Built-in Audio Analog Stereo");
         assert!(parse_wpctl_sinks("").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod wifi_cache_tests {
+    use super::*;
+
+    #[test]
+    fn nmcli_runs_only_on_a_change_an_action_or_once_a_minute() {
+        let cache = WifiCache::default();
+        let runs = std::cell::Cell::new(0);
+        let read = |sig: &str, at: Instant| {
+            cache.read(sig.into(), at, || {
+                runs.set(runs.get() + 1);
+                Some(WifiInfo { ssid: "x".into(), signal: 3, enabled: true })
+            })
+        };
+        let t = Instant::now();
+        read("a", t);
+        read("a", t + Duration::from_secs(10));
+        assert_eq!(runs.get(), 1, "unchanged link: kept");
+        read("b", t + Duration::from_secs(20));
+        assert_eq!(runs.get(), 2, "link changed");
+        read("b", t + Duration::from_secs(90));
+        assert_eq!(runs.get(), 3, "a minute old");
+        cache.forget();
+        read("b", Instant::now());
+        read("b", Instant::now());
+        assert_eq!(runs.get(), 5, "settling after a WiFi action");
+    }
+
+    #[test]
+    fn signal_is_compared_in_the_steps_the_bar_shows() {
+        let line = |q: u8| format!("Inter-| sta\n face | tus\nwlp2s0: 0000   {q}.  -31.  -256 0 0 0\n");
+        assert_eq!(wifi_steps(&line(60)), wifi_steps(&line(68)));
+        assert_ne!(wifi_steps(&line(60)), wifi_steps(&line(30)));
+        assert_eq!(wifi_steps("Inter-| sta\n face | tus\n"), "");
     }
 }

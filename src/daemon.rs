@@ -633,7 +633,7 @@ const IDLE_AFTER: u32 = 30;
 /// Render-loop tick while idle. Input, control messages and app output wake
 /// the loop at once, so this only bounds how late a time-driven change (the
 /// clock, the tray, a notice expiring) is drawn.
-const IDLE_TICK_MS: u64 = 250;
+const IDLE_TICK_MS: u64 = 1000;
 /// Idle tick while the screensaver is up, so its frames stay on time.
 const SAVER_TICK_MS: u64 = 50;
 
