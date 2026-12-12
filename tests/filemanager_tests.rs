@@ -213,7 +213,11 @@ fn thumbnail_requests_lists_image_entries() {
     let d = tmp("thumbreq");
     fs::write(d.join("pic.png"), b"\x89PNG\r\n\x1a\n").unwrap();
     fs::write(d.join("note.txt"), b"hi").unwrap();
-    let fm = FileManager::new(d.clone(), BTreeMap::new());
+    let mut fm = FileManager::new(d.clone(), BTreeMap::new());
+    // Thumbnails are drawn in Icon view only (the default List view shows glyphs).
+    assert!(fm.thumbnail_requests().is_empty(), "list view: no request");
+    fm.set_view(ViewMode::Icon);
+    let _ = fm.render(80, 24);
     let reqs = fm.thumbnail_requests();
     assert_eq!(reqs.len(), 1);
     assert!(reqs[0].1.ends_with("pic.png"));
@@ -488,4 +492,28 @@ fn trash_dialog_answers_enter_and_clicks_and_never_opens_the_file() {
         let _ = fs::remove_file(td.join("zz.txt"));
     }
     let _ = fs::remove_dir_all(&d);
+}
+
+// Thumbnails are requested for the visible rows (plus a margin) in Icon view only.
+#[test]
+fn thumbnail_requests_cover_only_the_visible_rows_of_the_icon_view() {
+    use tetron_wm::filemanager::ViewMode;
+    let d = std::env::temp_dir().join(format!("tw-thumbreq-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    for i in 0..400 {
+        std::fs::write(d.join(format!("img{i:04}.png")), b"x").unwrap();
+    }
+    let mut fm = FileManager::new(d.clone(), BTreeMap::new());
+    fm.set_view(ViewMode::List);
+    assert!(fm.thumbnail_requests().is_empty(), "list view draws no thumbnails");
+    fm.set_view(ViewMode::Icon);
+    let _ = fm.render(120, 40); // sets the tiles per row and the visible rows
+    let reqs = fm.thumbnail_requests();
+    assert!(!reqs.is_empty(), "the first screen is requested");
+    assert!(reqs.len() < 100, "not the whole folder of 400: got {}", reqs.len());
+    // The requests are a contiguous run starting at the top.
+    assert_eq!(reqs[0].0, 0);
+    assert!(reqs.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+    std::fs::remove_dir_all(&d).ok();
 }

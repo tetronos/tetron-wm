@@ -806,7 +806,7 @@ pub struct SessionCore {
     /// loop so a slow/offloaded image never freezes the UI).
     thumb_loader: crate::thumbnail::ThumbLoader,
     /// Maps a source image path to its loaded thumbnail `ImageStore` id.
-    thumb_ids: HashMap<std::path::PathBuf, u64>,
+    thumb_ids: crate::thumbnail::ThumbCache,
     /// Pre-generated large file-type icons (one per role) → `ImageStore` id.
     role_icon_ids: HashMap<crate::openwith::Role, u64>,
     /// Last `WinMeta` blob pushed to the apphost per app window (change-gate so
@@ -912,7 +912,7 @@ impl SessionCore {
             desktop_last_mtime: None,
             app_image_ids: HashMap::new(),
             thumb_loader: crate::thumbnail::ThumbLoader::new(),
-            thumb_ids: HashMap::new(),
+            thumb_ids: crate::thumbnail::ThumbCache::new(crate::thumbnail::THUMB_CACHE_MAX),
             role_icon_ids: HashMap::new(),
             last_meta: HashMap::new(),
             systems,
@@ -999,7 +999,7 @@ impl SessionCore {
     /// not-yet-loaded ones on the background loader. Never blocks on file I/O.
     fn refresh_desktop_thumbnails(&mut self) {
         for (idx, path) in self.desktop.thumbnail_requests() {
-            if let Some(&id) = self.thumb_ids.get(&path) {
+            if let Some(id) = self.thumb_ids.get(&path) {
                 self.desktop.set_thumb(idx, id);
             } else {
                 // Icon tile is 21 cells wide, 4 tall; cells are ~8x16px.
@@ -1044,6 +1044,15 @@ impl SessionCore {
         for r in self.thumb_loader.drain() {
             let id = self.images.store_png(r.png, r.w, r.h);
             self.thumb_ids.insert(r.path, id);
+        }
+        // Bounded: the least recently used thumbnails leave the image store, and may be requested
+        // again when scrolled back into view.
+        let (paths, ids) = self.thumb_ids.evict();
+        for p in paths {
+            self.thumb_loader.forget(&p);
+        }
+        for id in ids {
+            self.images.remove(id);
         }
         self.refresh_desktop_thumbnails();
         self.refresh_fm_thumbnails();
@@ -4695,7 +4704,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         };
         let mut ready: Vec<(usize, u64)> = Vec::new();
         for (idx, path) in reqs {
-            if let Some(&id) = self.thumb_ids.get(&path) {
+            if let Some(id) = self.thumb_ids.get(&path) {
                 ready.push((idx, id));
             } else {
                 // Icon tile's image area is (TILE_W - 2) cells wide by
