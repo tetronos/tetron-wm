@@ -71,6 +71,11 @@ impl LocalAppHost {
                 app.set_history_limit(keep);
             }
         }
+        if dropped > 0 {
+            // The dropped rows are freed in the middle of the heap, where glibc keeps them mapped:
+            // hand the pages back, or the budget would only shrink the count, not the memory.
+            crate::memtrim::trim();
+        }
         dropped
     }
 
