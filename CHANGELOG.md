@@ -8,7 +8,7 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [0.15.46] — 2026-12-12
 
-Memory and idle-work reductions found by measuring the daemon on small machines (1 GB virtual machines, an Atom netbook), plus a few startup and capability fixes. Peak memory of the daemon with a 400-photo folder in a Kitty-graphics terminal: 52 MB idle, 61 MB in Files and 81 MB with a picture open before, 18 MB, 19 MB and 26 MB after.
+Memory and idle-work reductions found by measuring the daemon on small machines (1 GB virtual machines, an Atom netbook), plus a few startup and capability fixes. Peak memory of the daemon with a 400-photo folder in a Kitty-graphics terminal: 52 MB idle, 61 MB in Files and 81 MB with a picture open before, 15 MB, 15 MB and 22 MB after.
 
 ### Added
 - `/etc/tetron-wm/config.toml` (or `$TETRON_WM_SYSTEM_CONFIG`): system-wide defaults under the user's own file. A key the user sets replaces the system key, tables merge, arrays are replaced whole, a broken system file is ignored, and saving from Settings never copies system values into the user's file.
