@@ -743,7 +743,7 @@ impl Settings {
     /// Number of interactive rows in the current section.
     fn item_count(&self) -> usize {
         match self.section {
-            WINDOWS => 11,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service, apphost service
+            WINDOWS => 12,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service, apphost service, drag frame limit
             APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop show files, desktop icons, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
             LAUNCHER => self.cfg.launcher.len() + 3,  // custom apps, "＋ Add app…", Power menu, Launcher label
@@ -1019,6 +1019,7 @@ impl Settings {
                     System | Unsupported => {}
                 }
             }
+            (WINDOWS, 11) => self.cfg.drag_fps = step_drag_fps(self.cfg.drag_fps, dir),
             // Enter lists the themes (WMAST-002's pick list); Left/Right still step.
             (APPEARANCE, 0) if dir == 0 => self.open_theme_picker(),
             (APPEARANCE, 0) => {
@@ -1573,6 +1574,7 @@ impl Settings {
                     Unsupported => "not available here",
                 };
                 self.row(&mut buf, cx, 13, 10, "Keep apps alive (apphost service)", apphost.into());
+                self.row(&mut buf, cx, 14, 11, "Drag frame limit (slow PCs)", format!("\u{25C2} {} \u{25B8}", drag_fps_name(self.cfg.drag_fps)));
             }
             APPEARANCE => {
                 self.row(&mut buf, cx, 3, 0, "Theme", self.theme_value());
@@ -2048,6 +2050,21 @@ fn step_u8(v: u8, dir: i32, lo: u8, hi: u8) -> u8 {
         1 => (v + 1).min(hi),
         _ => if v >= hi { lo } else { v + 1 },
     }
+}
+
+/// The drag frame limit row's choices, frames a second (0 = no limit).
+const DRAG_FPS_CHOICES: [u32; 5] = [0, 30, 20, 15, 10];
+
+/// The next choice; a value written by hand starts again at "off".
+fn step_drag_fps(current: u32, dir: i32) -> u32 {
+    let all = DRAG_FPS_CHOICES;
+    let Some(cur) = all.iter().position(|v| *v == current) else { return all[0] };
+    let next = if dir == -1 { (cur + all.len() - 1) % all.len() } else { (cur + 1) % all.len() };
+    all[next]
+}
+
+fn drag_fps_name(fps: u32) -> String {
+    if fps == 0 { "off".into() } else { format!("{fps} fps") }
 }
 
 /// The Colors row's choices: the config value and its label.
@@ -2860,7 +2877,7 @@ mod tests {
         use crate::iconset::IconStyle;
         let mut s = Settings::new(Config::default());
         s.section = WINDOWS;
-        assert_eq!(s.item_count(), 11);
+        assert_eq!(s.item_count(), 12);
         s.sel = 7;
         let before = s.config().natural_scroll;
         s.toggle();
@@ -3128,6 +3145,23 @@ mod tests {
         s.toggle_pane();
         s.toggle(); // Enter in the list also opens the section
         assert!(!s.sidebar_focused());
+    }
+
+    #[test]
+    fn the_drag_frame_limit_row_steps_through_its_choices() {
+        let mut s = Settings::new(Config::default());
+        s.section = WINDOWS;
+        s.in_sidebar = false;
+        s.sel = 11;
+        assert!(screen(&s).contains("Drag frame limit (slow PCs)"));
+        for want in [30, 20, 15, 10, 0] {
+            s.right();
+            assert_eq!(s.config().drag_fps, want);
+        }
+        s.left();
+        assert_eq!(s.config().drag_fps, 10);
+        assert!(screen(&s).contains("10 fps"));
+        assert_eq!(step_drag_fps(25, 1), 0, "a hand-written value goes to off");
     }
 
     #[test]
