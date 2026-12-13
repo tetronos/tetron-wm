@@ -126,7 +126,7 @@ pub struct Config {
     pub scrollback_total_mb: u32,
     /// Most frames a second drawn while a window is dragged (moved or resized), 0 = no cap (about
     /// 60). A drag changes much of the screen on every frame; on a slow console a lower value such
-    /// as 20 saves CPU here and in the terminal that draws. Read when the daemon starts.
+    /// as 20 saves CPU here and in the terminal that draws. Also set in Settings > Windows.
     #[serde(default)]
     pub drag_fps: u32,
     /// How the image viewer draws: "auto" (Kitty graphics when the terminal
