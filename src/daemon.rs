@@ -622,7 +622,7 @@ fn serve_client_inner(
             let tick = if core.screensaver_active() { SAVER_TICK_MS } else { idle_tick_ms(idle_ticks) };
             wait_wake(Duration::from_millis(tick));
         } else {
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(Duration::from_millis(core.frame_ms()));
         }
     }
 }
