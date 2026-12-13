@@ -68,6 +68,9 @@ theme = "midnight"
 # (0 = no cap, the default; set one on a small machine): the least recently active
 # windows lose their oldest lines first (down to 1000 each). 24 bytes per cell: 200 columns x 10000 lines = 48 MB.
 scrollback_total_mb = 0
+# Most frames a second drawn while a window is moved or resized (0 = no cap, about 60).
+# On a slow console 20 saves CPU.
+drag_fps = 0
 ## Force 24-bit truecolor output on/off. Unset = auto-detect. Set true when your
 ## terminal supports truecolor but does not set COLORTERM (common with
 ## TERM=xterm-256color), else nord/dracula look washed out. Env override:

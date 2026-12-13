@@ -5945,6 +5945,12 @@ or a remote-side error — its authorized_keys was left untouched)",
         }
     }
 
+    /// The pause between frames while the daemon is active: 16 ms, or longer while a window is
+    /// moved or resized and `drag_fps` caps it.
+    pub fn frame_ms(&self) -> u64 {
+        frame_ms(self.drag.is_some(), self.cfg.drag_fps)
+    }
+
     fn handle_mouse(&mut self, kind: MouseKind, p: Point) {
         // The clipboard history popover is modal while open: a click picks a row
         // or a button, anywhere else closes it.
@@ -7798,6 +7804,24 @@ pub(crate) fn descends_from(pid: u32, ancestor: u32) -> bool {
         }
     }
     false
+}
+
+fn frame_ms(dragging: bool, drag_fps: u32) -> u64 {
+    if dragging && drag_fps > 0 { (1000 / u64::from(drag_fps)).max(16) } else { 16 }
+}
+
+#[cfg(test)]
+mod frame_ms_tests {
+    use super::frame_ms;
+
+    #[test]
+    fn only_a_capped_drag_slows_the_frames() {
+        assert_eq!(frame_ms(false, 0), 16);
+        assert_eq!(frame_ms(false, 10), 16);
+        assert_eq!(frame_ms(true, 0), 16);
+        assert_eq!(frame_ms(true, 20), 50);
+        assert_eq!(frame_ms(true, 1000), 16, "never faster than uncapped");
+    }
 }
 
 #[cfg(test)]

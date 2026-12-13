@@ -124,6 +124,11 @@ pub struct Config {
     /// lines is about 48 MB. Checked every 2 s by the apphost; changes apply without restart.
     #[serde(default = "default_scrollback_total_mb")]
     pub scrollback_total_mb: u32,
+    /// Most frames a second drawn while a window is dragged (moved or resized), 0 = no cap (about
+    /// 60). A drag changes much of the screen on every frame; on a slow console a lower value such
+    /// as 20 saves CPU here and in the terminal that draws. Read when the daemon starts.
+    #[serde(default)]
+    pub drag_fps: u32,
     /// How the image viewer draws: "auto" (Kitty graphics when the terminal
     /// has them, never on a bare VT; otherwise cells), "graphics", "cells".
     pub image_viewer: String,
@@ -499,6 +504,7 @@ impl Default for Config {
             tray_placement: std::collections::BTreeMap::new(),
             dock_badges: default_dock_badges(),
             log_level: crate::logfile::Level::Info,
+            drag_fps: 0,
         }
     }
 }

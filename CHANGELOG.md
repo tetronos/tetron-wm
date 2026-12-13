@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- `drag_fps` (default `0` = no cap): the most frames a second drawn while a window is moved or resized, to save CPU on slow machines.
+
 ## [0.15.49] — 2026-12-12
 
 ### Fixed
