@@ -17,7 +17,7 @@ fn pal_accent() -> Rgba { crate::theme::current().accent }
 /// The download size line of the confirmation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Download {
-    /// Not an apt host: no size shown.
+    /// The manager can not estimate a size: none shown.
     NotApt,
     Computing,
     Known(u64),
@@ -77,7 +77,7 @@ struct Confirm {
 pub struct AppsDlg {
     /// Free bytes on `/` in a live session (changes kept in RAM), else None.
     live_free: Option<u64>,
-    apt: bool,
+    sized: bool,
     colls: Vec<Coll>,
     ticked: Vec<bool>,
     sel: usize,
@@ -139,10 +139,10 @@ fn title(name: &str) -> String {
 }
 
 impl AppsDlg {
-    /// `colls`: tetron-appstore's `collection list` here; `apt`: an apt host.
-    pub fn new(colls: Vec<Coll>, apt: bool) -> AppsDlg {
+    /// `colls`: tetron-appstore's `collection list` here; `sized`: the manager can estimate the download (apt, a Nix dry build).
+    pub fn new(colls: Vec<Coll>, sized: bool) -> AppsDlg {
         let ticked = colls.iter().map(|c| c.chosen).collect();
-        AppsDlg { live_free: None, apt, colls, ticked, sel: 0, scripts: true, note: None, confirm: None, view_rows: std::cell::Cell::new(0) }
+        AppsDlg { live_free: None, sized, colls, ticked, sel: 0, scripts: true, note: None, confirm: None, view_rows: std::cell::Cell::new(0) }
     }
 
     fn rows(&self) -> usize {
@@ -231,13 +231,13 @@ impl AppsDlg {
                 None => lines.push("  what tetron-appstore installed for them (it did not say what)".into()),
             }
         }
-        let fetch = self.apt && adding.iter().any(|a| !a.package.is_empty() && !a.is_script());
-        let download = match (self.apt, fetch) {
+        let fetch = self.sized && adding.iter().any(|a| !a.package.is_empty() && !a.is_script());
+        let download = match (self.sized, fetch) {
             (false, _) => Download::NotApt,
             (true, true) => Download::Computing,
             (true, false) => Download::Known(0),
         };
-        let grow = (self.apt && !fetch).then_some(0);
+        let grow = (self.sized && !fetch).then_some(0);
         self.confirm = Some(Confirm { install, remove, adding, lines, scroll: 0, ok: false, download, grow, end_seen: std::cell::Cell::new(false) });
         if fetch { Outcome::Download } else { Outcome::None }
     }
@@ -250,7 +250,7 @@ impl AppsDlg {
             .unwrap_or_default()
     }
 
-    pub fn set_download(&mut self, est: Option<crate::packaging::AptEstimate>) {
+    pub fn set_download(&mut self, est: Option<crate::packaging::InstallEstimate>) {
         if let Some(c) = self.confirm.as_mut() {
             c.download = est.map_or(Download::Unknown, |e| Download::Known(e.download));
             c.grow = est.map(|e| e.grow);
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(d.confirm_with(Some(RemovePlan::default())), Outcome::Download);
         assert_eq!(d.download_pkgs(), ["tmux"], "opencode has its own installer");
         assert_eq!(d.confirm.as_ref().unwrap().download, Download::Computing);
-        d.set_download(Some(crate::packaging::AptEstimate { download: 5_000_000, grow: 0 }));
+        d.set_download(Some(crate::packaging::InstallEstimate { download: 5_000_000, grow: 0 }));
         assert_eq!(d.confirm.as_ref().unwrap().download, Download::Known(5_000_000));
         assert_eq!(d.esc(), Outcome::None, "Esc goes back to the choices");
         assert_eq!(d.esc(), Outcome::Close);
@@ -626,7 +626,7 @@ mod tests {
         d.confirm_with(None);
         assert!(squash(text(&d, 120, 30)).contains("which a collection can exceed"), "size not known yet");
         // tmux (apt) and opencode (150 MB): 300 + 1500 + 150 MB.
-        d.set_download(Some(crate::packaging::AptEstimate { download: 300_000_000, grow: 1_500_000_000 }));
+        d.set_download(Some(crate::packaging::InstallEstimate { download: 300_000_000, grow: 1_500_000_000 }));
         let s = squash(text(&d, 120, 30));
         assert!(s.contains("about 2000 MB free, this needs about 1950 MB") && !s.contains("NOT ENOUGH"), "fits: {s}");
         d.set_live_free(Some(1_500_000_000));
@@ -660,7 +660,7 @@ mod tests {
         d.sel = d.apply_row();
         d.enter();
         d.confirm_with(Some(RemovePlan { debs: vec![], apps: vec![] }));
-        d.set_download(Some(crate::packaging::AptEstimate { download: 42_000_000, grow: 0 }));
+        d.set_download(Some(crate::packaging::InstallEstimate { download: 42_000_000, grow: 0 }));
         let s = text(&d, 120, 30);
         assert!(s.contains("Apply: 4 apps to add, download about 42 MB; remove tetron-wm-tools"), "{s}");
         assert!(s.contains("opencode (its own installer)") && s.contains("nothing tetron-appstore installed") && s.contains("[ Install ]"), "{s}");

@@ -747,7 +747,7 @@ pub struct SessionCore {
     /// Settings > Get more themes worker, read by [`Self::poll_themes`].
     theme_job: Option<std::sync::mpsc::Receiver<crate::themefetch::Msg>>,
     /// Settings > App Collections download size worker, read by [`Self::poll_apps_download`].
-    apps_download_job: Option<std::sync::mpsc::Receiver<Option<crate::packaging::AptEstimate>>>,
+    apps_download_job: Option<std::sync::mpsc::Receiver<Option<crate::packaging::InstallEstimate>>>,
     /// Failures of the desktop cast worker, shown as a window by `poll_cast_errors`.
     cast_errors: (std::sync::mpsc::Sender<String>, std::sync::mpsc::Receiver<String>),
     /// Dictation state reported by the client's provider, for the tray and overlay.
@@ -1529,14 +1529,14 @@ impl SessionCore {
             Some(crate::settings::SettingsAction::ApplyCollections { install, remove, scripts }) => {
                 // Settings > App Collections (WMINST-011): tetron-appstore installs and
                 // removes in a window, so sudo asks where the user can answer.
-                match crate::collections::appstore_with_collections() {
-                    Some(bin) => {
-                        crate::dbg_log(&format!("apps: collections install [{}] remove [{}] (script apps: {scripts})", install.join(" "), remove.join(" ")));
-                        let cmd = crate::collections::apply_command(&bin, &install, &remove, scripts);
+                match crate::collections::manager() {
+                    Ok(m) => {
+                        crate::dbg_log(&format!("apps: collections install [{}] remove [{}] (script apps: {scripts}) with {m:?}", install.join(" "), remove.join(" ")));
+                        let cmd = m.apply_command(&install, &remove, scripts);
                         // "install:" titles rescan $PATH when the window closes (reap_dead).
                         self.launch("install: app collections".into(), "sh".into(), vec!["-lc".into(), cmd]);
                     }
-                    None => crate::log_warn("apps: tetron-appstore is gone; the collections were not changed"),
+                    Err(why) => crate::log_warn(&format!("apps: the collection manager is gone ({}); the collections were not changed", why.text())),
                 }
             }
             Some(crate::settings::SettingsAction::InstallAppstore) => {
@@ -1545,9 +1545,11 @@ impl SessionCore {
             }
             Some(crate::settings::SettingsAction::AppsDownloadSize) => {
                 let pkgs = self.focused_settings_mut().map(|s| s.apps_download_pkgs()).unwrap_or_default();
+                let names = self.focused_settings_mut().map(|s| s.apps_install_names()).unwrap_or_default();
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(crate::packaging::apt_estimate(&pkgs));
+                    let est = crate::collections::manager().ok().and_then(|m| m.estimate(&names, &pkgs));
+                    let _ = tx.send(est);
                 });
                 self.apps_download_job = Some(rx);
             }
