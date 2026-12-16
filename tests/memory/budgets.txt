@@ -1,0 +1,11 @@
+# scenario process Pss_Anon_kB (release build, x86_64, 2026-12-16; a run fails
+# above budget + MARGIN % + 512 kB). Raise a line only for a wanted cost.
+cells client 996
+cells daemon 2896
+cells apphost 392
+graphics client 2640
+graphics daemon 4520
+graphics apphost 396
+scroll client 996
+scroll daemon 3124
+scroll apphost 20572

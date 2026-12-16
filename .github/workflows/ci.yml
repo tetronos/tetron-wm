@@ -33,3 +33,22 @@ jobs:
         run: cargo test --locked
       - name: Tests without default features
         run: cargo test --locked --no-default-features
+
+  memory:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-memory-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-memory-
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y strace
+      - name: Build
+        run: cargo build --release --locked
+      - name: Memory and idle guard
+        run: tests/memory/measure.sh
