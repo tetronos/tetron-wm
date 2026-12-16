@@ -223,9 +223,9 @@ fn sum_uri_sizes(out: &str) -> u64 {
     out.lines().filter(|l| l.starts_with('\'')).filter_map(|l| l.split_whitespace().nth(2)?.parse::<u64>().ok()).sum()
 }
 
-/// What installing a set of packages costs, from apt.
+/// What installing a set of packages or collections costs: apt's estimate or a Nix dry build.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AptEstimate {
+pub struct InstallEstimate {
     /// Bytes to download.
     pub download: u64,
     /// Bytes the installed system grows by ("After this operation, ...").
@@ -287,9 +287,9 @@ pub fn live_mount(mounts: &str, exists: impl Fn(&str) -> bool) -> Option<&'stati
 /// when apt can not say. Names this release lacks are left out, as apt skips
 /// them. Needs no root; runs apt-cache and apt-get, so call it off the main
 /// loop.
-pub fn apt_estimate(pkgs: &[String]) -> Option<AptEstimate> {
+pub fn apt_estimate(pkgs: &[String]) -> Option<InstallEstimate> {
     if pkgs.is_empty() {
-        return Some(AptEstimate::default());
+        return Some(InstallEstimate::default());
     }
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd).args(args).env("LC_ALL", "C").output().ok().filter(|o| o.status.success())
@@ -301,12 +301,12 @@ pub fn apt_estimate(pkgs: &[String]) -> Option<AptEstimate> {
     if have.is_empty() {
         // No name with a candidate at all: apt has no package lists yet (a
         // live image built without them), so the size is unknown, not zero.
-        return if no_candidates(&policy) { None } else { Some(AptEstimate::default()) };
+        return if no_candidates(&policy) { None } else { Some(InstallEstimate::default()) };
     }
     let mut args = vec!["install", "--print-uris", "-q", "-y"];
     args.extend(have.iter().map(String::as_str));
     let out = String::from_utf8_lossy(&run("apt-get", &args)?.stdout).into_owned();
-    Some(AptEstimate { download: sum_uri_sizes(&out), grow: parse_grow(&out) })
+    Some(InstallEstimate { download: sum_uri_sizes(&out), grow: parse_grow(&out) })
 }
 
 /// "about 120 MB" for a byte count (at least 1 MB).

@@ -2,8 +2,8 @@
 home-manager. The binary lives in the read-only, versioned /nix/store and is
 run through a wrapper that sets PATH; nothing is under /usr. These
 requirements make tetron-wm find what it needs there, write no store path to
-disk, and leave upgrades to Nix. Installing and removing apps through Nix is
-not here: it belongs to tetron-appstore."""
+disk, and leave upgrades to Nix. The app collections on a tetron-nixos
+machine are WMNIX-009."""
 from libspec import Requirement
 
 
@@ -67,8 +67,7 @@ class HelpersOnPath(Requirement):
     `/run/tetronos/ssh-temp.status` is unchanged (the helper writes it on
     every system). Remote Access runs the helper under sudo by the full
     path PATH gave, since sudo may reset PATH. The apps-dialog check for apt (`/usr/bin/apt-get`) stays
-    as it is, but with method "nix" the dialog offers no install or removal
-    and says the apps are managed by Nix.
+    as it is; with method "nix" the apps dialog is the one of WMNIX-009.
     """
 
 
@@ -117,4 +116,28 @@ class NoNewUsrPaths(Requirement):
     defaults of the XDG lists (WMDEB-002, WMNIX-005) and the fallbacks
     named in WMNIX-005 and WMNIX-006. reconcile.py fails on a new one
     outside the allowlist, so new code uses PATH or XDG lookups.
+    """
+
+
+class NixAppCollections(Requirement):
+    """REQUIREMENT-ID: WMNIX-009
+
+    Depends on WMINST-011. Settings > App Collections is one dialog whatever
+    manages the collections; the manager is chosen by what the machine has,
+    not by how tetron-wm was installed:
+    - `tetron-nixos-upgrade` on PATH whose `status` says installed: it manages
+      them (a tetron-nixos machine, also when tetron-wm runs from a profile);
+    - else a tetron-appstore with the `collection` command (apt, dnf, pacman,
+      brew);
+    - else the row says why: tetron-appstore missing (Enter installs it),
+      tetron-nixos not installed (a live session), or neither found while
+      tetron-wm runs from the Nix store.
+    With `tetron-nixos-upgrade`: `list` gives the collections in the
+    document of `tetron-appstore collection list --json`; `plan --remove
+    NAME...` the apps that removing them takes; `size NAME...` (a dry build,
+    run off the UI thread) the download and unpacked MiB in the confirmation.
+    Apply opens a window that starts `tetron-nixos-upgrade@add-A:B` (the
+    installs) and then `tetron-nixos-upgrade@remove-A:B` with `systemctl
+    start --wait`, tails `/var/log/tetron-nixos-upgrade.log`, and says
+    whether it finished; a failed rebuild leaves the system as it was.
     """

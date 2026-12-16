@@ -10,6 +10,162 @@ use std::path::{Path, PathBuf};
 /// The program that owns the collections.
 pub const APPSTORE: &str = "tetron-appstore";
 
+/// tetron-nixos-upgrade, the collection manager of a tetron-nixos machine
+/// (tetron-nixos 0.16): `list` and `plan` answer in tetron-appstore's
+/// documents, its systemd unit rebuilds the system.
+pub const NIX_UPGRADE: &str = "tetron-nixos-upgrade";
+
+/// What manages the collections on this machine. Chosen by what the machine
+/// has, not by how tetron-wm was installed: a tetron-nixos machine has the
+/// upgrade helper and an installed host config; any other has tetron-appstore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Manager {
+    /// tetron-appstore with the `collection` command (apt, dnf, pacman, brew).
+    Appstore(PathBuf),
+    /// tetron-nixos-upgrade on an installed tetron-nixos machine.
+    NixUpgrade(PathBuf),
+}
+
+/// Why there is no manager (the Settings row says it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    /// No tetron-appstore with the collection command: Enter installs it.
+    NoAppstore,
+    /// tetron-nixos is here but not installed (a live session).
+    NixNotInstalled,
+    /// tetron-wm runs from the Nix store with no manager next to it.
+    NoManager,
+}
+
+impl Unavailable {
+    pub fn text(self) -> &'static str {
+        match self {
+            Unavailable::NoAppstore => "needs tetron-appstore: Enter installs it",
+            Unavailable::NixNotInstalled => "needs tetron-nixos installed on this machine (not a live session)",
+            Unavailable::NoManager => "needs tetron-appstore or tetron-nixos-upgrade",
+        }
+    }
+}
+
+/// The lines under the Settings row for tetron-appstore.
+pub const APPSTORE_NOTE: [&str; 3] = ["Tick the collections to have, untick one to remove it;", "Apply is confirmed first. tetron-appstore runs it in a window.", ""];
+
+/// The collections and how to present them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub colls: Vec<Coll>,
+    /// The manager can estimate the download of what is ticked.
+    pub sized: bool,
+    /// Lines under the Settings row.
+    pub note: [&'static str; 3],
+}
+
+/// The manager here, or why there is none. Runs a program (a version or a
+/// status question), so call it on opening the section or the dialog, not
+/// per frame.
+pub fn manager() -> Result<Manager, Unavailable> {
+    let mut nix_here = false;
+    if let Some(h) = crate::paths::which(NIX_UPGRADE) {
+        let st = run_bounded(&h, &["status"], 10).and_then(|o| serde_json::from_str::<Value>(&o).ok());
+        if st.is_some_and(|v| v["installed"].as_bool() == Some(true)) {
+            return Ok(Manager::NixUpgrade(h));
+        }
+        nix_here = true;
+    }
+    if let Some(b) = appstore_with_collections() {
+        return Ok(Manager::Appstore(b));
+    }
+    Err(if nix_here {
+        Unavailable::NixNotInstalled
+    } else if crate::paths::running_from_nix() {
+        Unavailable::NoManager
+    } else {
+        Unavailable::NoAppstore
+    })
+}
+
+impl Manager {
+    /// The collections, with their chosen and missing apps.
+    pub fn list(&self) -> Option<Listing> {
+        match self {
+            Manager::Appstore(b) => Some(Listing {
+                colls: parse_list(&run_json(b, &["list"])?)?,
+                sized: Path::new("/usr/bin/apt-get").exists(),
+                note: APPSTORE_NOTE,
+            }),
+            Manager::NixUpgrade(h) => Some(Listing {
+                colls: parse_list(&run_bounded(h, &["list"], 30)?)?,
+                sized: true,
+                note: [
+                    "Tick the collections to have, untick one to remove it;",
+                    "Apply is confirmed first, then the system is rebuilt in a",
+                    "window (the old generation stays in the boot menu).",
+                ],
+            }),
+        }
+    }
+
+    /// What removing `names` takes.
+    pub fn remove_plan(&self, names: &[String]) -> Option<RemovePlan> {
+        if names.is_empty() {
+            return Some(RemovePlan::default());
+        }
+        let mut a = vec!["plan"];
+        a.extend(names.iter().map(String::as_str));
+        a.push("--remove");
+        match self {
+            Manager::Appstore(b) => parse_remove_plan(&run_json(b, &a)?),
+            Manager::NixUpgrade(h) => {
+                let mut a = vec!["plan", "--remove"];
+                a.extend(names.iter().map(String::as_str));
+                parse_remove_plan(&run_bounded(h, &a, 30)?)
+            }
+        }
+    }
+
+    /// What adding `names` (whose missing apps need `pkgs`) costs: apt's
+    /// estimate, or a dry build of the system. Slow: call off the UI thread.
+    pub fn estimate(&self, names: &[String], pkgs: &[String]) -> Option<crate::packaging::InstallEstimate> {
+        match self {
+            Manager::Appstore(_) => crate::packaging::apt_estimate(pkgs),
+            Manager::NixUpgrade(h) => {
+                let mut a = vec!["size"];
+                a.extend(names.iter().map(String::as_str));
+                let v: Value = serde_json::from_str(&run_bounded(h, &a, 600)?).ok()?;
+                let mib = |k: &str| v[k].as_u64().map(|m| m * 1024 * 1024);
+                Some(crate::packaging::InstallEstimate { download: mib("download_mib")?, grow: mib("unpacked_mib")? })
+            }
+        }
+    }
+
+    /// The terminal command that applies the change (already confirmed).
+    pub fn apply_command(&self, install: &[String], remove: &[String], scripts: bool) -> String {
+        match self {
+            Manager::Appstore(b) => apply_command(b, install, remove, scripts),
+            Manager::NixUpgrade(_) => nix_apply_command(install, remove),
+        }
+    }
+}
+
+/// The Nix apply command: one `tetron-nixos-upgrade@add-A:B` unit for the
+/// install, one for the remove (the helper runs the rebuild; the unit logs to
+/// the file tailed here).
+fn nix_apply_command(install: &[String], remove: &[String]) -> String {
+    let mut steps = String::new();
+    for (act, v) in [("add", install), ("remove", remove)] {
+        if !v.is_empty() {
+            steps.push_str(&format!("echo 'Rebuilding the system: {act} {}'; echo; step {act}-{}; ", v.join(" "), v.join(":")));
+        }
+    }
+    format!(
+        "log=/var/log/tetron-nixos-upgrade.log; step() {{ tail -n0 -F \"$log\" 2>/dev/null & t=$!; \
+systemctl start --wait \"tetron-nixos-upgrade@$1\"; s=$?; sleep 1; kill $t 2>/dev/null; echo; \
+if [ $s = 0 ]; then echo \"done: $1\"; else echo \"FAILED ($s): $1; the system is unchanged. Log: $log\"; fi; \
+echo \"apps: tetron-nixos-upgrade $1 exited with status $s\" >> {wmlog}; return $s; }}; {steps}echo; echo 'Press Enter to close.'; read _",
+        wmlog = crate::logfile::shell_path(),
+    )
+}
+
 /// A missing app of a collection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
@@ -165,30 +321,22 @@ pub fn appstore_with_collections() -> Option<PathBuf> {
     None
 }
 
-fn run(args: &[&str]) -> Option<String> {
-    let bin = appstore_with_collections()?;
+/// `bin collection ARGS --json`, for tetron-appstore.
+fn run_json(bin: &Path, args: &[&str]) -> Option<String> {
     let mut a = vec!["collection"];
     a.extend_from_slice(args);
     a.push("--json");
-    run_bounded(&bin, &a, 20)
+    run_bounded(bin, &a, 20)
 }
 
-/// The collections here, or None without a tetron-appstore that has the
-/// `collection` command. Runs the presence checks (fc-list among them), so
-/// call it on entering the section or opening the dialog, not per frame.
-pub fn list() -> Option<Vec<Coll>> {
-    parse_list(&run(&["list"])?)
+/// The collections here, or why there is no manager.
+pub fn list() -> Result<Listing, Unavailable> {
+    manager()?.list().ok_or(Unavailable::NoAppstore)
 }
 
 /// [`RemovePlan`] for `names` here (no apt call: cheap enough on Apply).
 pub fn remove_plan(names: &[String]) -> Option<RemovePlan> {
-    if names.is_empty() {
-        return Some(RemovePlan::default());
-    }
-    let mut a = vec!["plan"];
-    a.extend(names.iter().map(String::as_str));
-    a.push("--remove");
-    parse_remove_plan(&run(&a)?)
+    manager().ok()?.remove_plan(names)
 }
 
 /// The chosen collections, without a shell-out (WMINST-005): the names in
@@ -342,5 +490,42 @@ mod tests {
         assert!(c.ends_with("read _"), "{c}");
         let only = apply_command(bin, &["tetron-wm-tools".into()], &[], true);
         assert!(!only.contains("--no-scripts") && !only.contains("remove"), "{only}");
+    }
+
+    #[test]
+    fn nix_apply_command_is_valid_sh_with_one_unit_per_change() {
+        let c = nix_apply_command(&["essentials".into(), "tetron-wm-tools".into()], &["extras".into()]);
+        assert!(std::process::Command::new("sh").args(["-n", "-c", &c]).status().unwrap().success(), "{c}");
+        assert!(c.contains("step add-essentials:tetron-wm-tools;"), "{c}");
+        assert!(c.find("step add-").unwrap() < c.find("step remove-extras;").unwrap(), "install first: {c}");
+        assert!(c.ends_with("read _"), "{c}");
+        let only = nix_apply_command(&[], &["extras".into()]);
+        assert!(!only.contains("step add-"), "{only}");
+    }
+
+    #[test]
+    fn nix_list_document_parses_like_the_appstore_one() {
+        let j = r#"{"collections":[{"name":"essentials","description":"d","advises":[],"chosen":true,"apps":39,"missing":[]},
+            {"name":"extras","description":"e","advises":["recommended"],"chosen":false,"apps":2,"missing":[{"id":"ncdu","kind":"package","package":"ncdu"}]}]}"#;
+        let c = parse_list(j).unwrap();
+        assert!(c[0].chosen && c[0].missing.is_empty());
+        assert_eq!(c[1].missing[0].package, "ncdu");
+        let p = parse_remove_plan(r#"{"action":"remove","metapackages":[],"apps":[{"id":"ncdu"}]}"#).unwrap();
+        assert_eq!(p.apps, ["ncdu"]);
+    }
+
+    #[test]
+    fn the_manager_decides_the_apply_command_and_the_row_text() {
+        let nix = Manager::NixUpgrade(PathBuf::from("/x/tetron-nixos-upgrade"));
+        let c = nix.apply_command(&["extras".into()], &[], true);
+        assert!(c.contains("systemctl start --wait") && c.contains("step add-extras;"), "{c}");
+        let app = Manager::Appstore(PathBuf::from("/x/tetron-appstore"));
+        let c = app.apply_command(&["extras".into()], &[], true);
+        assert!(c.contains("'/x/tetron-appstore' collection install 'extras' --yes") && !c.contains("systemctl"), "{c}");
+        for u in [Unavailable::NoAppstore, Unavailable::NixNotInstalled, Unavailable::NoManager] {
+            assert!(u.text().starts_with("needs "), "{}", u.text());
+        }
+        assert_ne!(Unavailable::NoAppstore.text(), Unavailable::NixNotInstalled.text());
+        assert!(app.remove_plan(&[]).unwrap().apps.is_empty(), "nothing to remove: no program is run");
     }
 }
