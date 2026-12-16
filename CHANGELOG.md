@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.51] — 2026-12-15
+
 ### Added
 - Settings > App Collections has a collection manager chosen by what the machine has: tetron-appstore (apt, dnf, pacman, brew) as before, or `tetron-nixos-upgrade` on an installed tetron-nixos machine, where Apply rebuilds the system in a window and the confirmation shows a download estimate from a dry build (WMNIX-009). A failed rebuild leaves the system unchanged. The row says why when no manager is found.
 

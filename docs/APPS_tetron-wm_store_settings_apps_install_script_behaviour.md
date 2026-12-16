@@ -73,6 +73,10 @@ OK opens a terminal window that runs `tetron-appstore collection install NAME...
 
 **Remove** never touches an app tetron-appstore did not install, nor a package another installed package needs: apt is asked first (`apt-get -s remove`) and such a package stays.
 
+### On a tetron-nixos machine
+
+The dialog is the same; the manager is [tetron-nixos-upgrade](https://github.com/tetronos/tetron-nixos) (tetron-nixos 0.16), chosen when it is on PATH and reports an installed machine (WMNIX-009). `list` and `plan --remove` answer in tetron-appstore's documents. The confirmation shows the download and unpacked size from a dry build of the system (it takes a while, so it arrives after the dialog opens). OK opens a window that starts `tetron-nixos-upgrade@add-NAME:NAME` and then `tetron-nixos-upgrade@remove-NAME:NAME` with `systemctl start --wait` and tails `/var/log/tetron-nixos-upgrade.log`. A failed rebuild leaves the system and its collection list unchanged; the previous generation stays in the boot menu. On a live session the row says tetron-nixos must be installed first.
+
 ## 4. The suite installer (`install-tetron-wm-suite.sh`)
 
 Run by `curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash`, by the tetronos installer (`curl -fsSL https://tetronos.github.io/install.sh | bash`), by the in-app updater, and by Settings (section 3). Piped from the web it uses `main`; a push to main is live at once. Full option list: `install-tetron-wm-suite.sh --help`.
