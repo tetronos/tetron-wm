@@ -131,3 +131,35 @@ fn menu_shows_cli_badge_on_flagged_leaf() {
     });
     assert!(found, "the auto-expanded Apps panel should show the CLI badge on himalaya's row");
 }
+
+/// `launcher_cli`: where the detected command-line tools go. A tool the user configured
+/// stays in the menu whatever the setting says.
+#[test]
+fn cli_tools_are_in_the_menu_the_search_or_neither() {
+    use tetron_wm::launcher::{add_detected, CliTools};
+    let app = |name: &str, category: &str, cli| AppEntry {
+        name: name.into(), command: name.into(), category: Some(category.into()), cli: Some(cli), ..Default::default()
+    };
+    // (setting, categories in the menu, what typing "j" finds, what an empty search lists)
+    for (setting, cats, typed, empty) in [
+        ("search", vec!["Games", "Mine"], vec!["jumper", "myjq", "jq"], 2),
+        ("", vec!["Games", "Mine"], vec!["jumper", "myjq", "jq"], 2),
+        ("menu", vec!["Data", "Games", "Mine"], vec!["jq", "jumper", "myjq"], 3),
+        ("hide", vec!["Games", "Mine"], vec!["jumper", "myjq"], 2),
+    ] {
+        let mut apps = vec![app("myjq", "Mine", true)]; // the user's own
+        let detected = vec![app("jq", "Data", true), app("jumper", "Games", false), app("MYJQ", "Data", true)];
+        let search_only = add_detected(&mut apps, detected, CliTools::parse(setting));
+        let mut l = Launcher::new(apps);
+        l.set_search_items(search_only);
+        l.toggle_menu();
+        let labels = l.menu_labels();
+        let shown: Vec<&str> = labels.iter().map(String::as_str).filter(|x| ["Data", "Games", "Mine"].contains(x)).collect();
+        assert_eq!(shown, cats, "{setting:?}: a category with only hidden tools is not listed");
+        l.toggle_spotlight();
+        assert_eq!(l.filtered().len(), empty, "{setting:?}: nothing typed yet");
+        l.type_char('j');
+        let found: Vec<String> = l.filtered().iter().map(|a| a.name.clone()).collect();
+        assert_eq!(found, typed, "{setting:?}");
+    }
+}

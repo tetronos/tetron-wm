@@ -79,6 +79,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("power_commands", "{}", "[power_commands] suspend/reboot/poweroff -> command line or list tried in order (replaces the built-in chain)"),
     ("log_level", "info", "how much goes into the log: error | warn | info | debug (TETRON_WM_DEBUG=1 forces debug)"),
     ("power_menu", "true", "show launcher > Power (Suspend/Reboot/Power off); false disables them everywhere (remote servers)"),
+    ("launcher_cli", "search", "command-line tools in the launcher: search (only when you type a name) | menu | hide (Settings > Launcher)"),
     ("launcher_label", "tetron", "menubar launcher button text: up to 6 characters (centred), or @session for the session name"),
     ("screenshot_dir", "", "where screenshots are saved (empty = ~/Pictures if present, else $HOME)"),
     ("leader", "ctrl+space", "leader chord, ctrl+<key> (needs reload)"),

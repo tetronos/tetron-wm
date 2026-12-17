@@ -754,7 +754,7 @@ impl Settings {
             WINDOWS => 12,                           // snapping, threshold, grid rows/cols, gap, auto-tile, launch-maximized, natural scroll, full screen, waiter service, apphost service, drag frame limit
             APPEARANCE => 9 + self.chafa_missing() as usize, // theme, wallpaper toggle, wallpaper file, icon-scrim, icon style, desktop show files, desktop icons, colors, get more themes [, install chafa]
             UPDATES => if self.apphost_outdated { 4 } else { 3 }, // check, install, branch [, restart apphost]
-            LAUNCHER => self.cfg.launcher.len() + 3,  // custom apps, "＋ Add app…", Power menu, Launcher label
+            LAUNCHER => self.cfg.launcher.len() + 4,  // custom apps, "＋ Add app…", Power menu, Launcher label, CLI tools
             CONFIG_EDIT => 4,                          // open in editor, create or reset, reload, log level
             DEFAULT_APPS => DEFAULT_APP_ROLES.len(),
             ASSISTANT => 4,                            // AI: open-as mode, agent, working folder, MCP
@@ -1277,7 +1277,12 @@ impl Settings {
             return;
         }
         let n = self.cfg.launcher.len();
-        // Launcher label (the last row): Enter opens the text box (up to 6
+        if self.sel == n + 3 {
+            let cur = self.cfg.launcher_cli.clone();
+            self.cfg.launcher_cli = cycle(&crate::launcher::CliTools::NAMES, &cur, dir);
+            return;
+        }
+        // Launcher label: Enter opens the text box (up to 6
         // characters, or `@session`); Left / Right do nothing, it is free text.
         if self.sel == n + 2 {
             if dir == 0 {
@@ -1999,11 +2004,15 @@ impl Settings {
             None => self.cfg.launcher_label.clone(),
         };
         self.row(buf, cx, py + 1, self.cfg.launcher.len() + 2, "Launcher label", label_val);
-        buf.write_str(cx, py + 3, "Custom apps are written to the config file and join the Launcher.", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 4, "Power menu off removes Launcher > Power and refuses suspend,", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 5, "reboot and power off everywhere (servers that must stay up).", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 6, "Launcher label: the menubar button, up to 6 characters, or", pal_dim(), pal_bg());
-        buf.write_str(cx, py + 7, "@session for the session name.", pal_dim(), pal_bg());
+        let cli = crate::launcher::CliTools::NAMES[crate::launcher::CliTools::parse(&self.cfg.launcher_cli) as usize];
+        self.row(buf, cx, py + 2, self.cfg.launcher.len() + 3, "CLI tools", format!("\u{25C2} {cli} \u{25B8}"));
+        buf.write_str(cx, py + 4, "Custom apps are written to the config file and join the Launcher.", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 5, "Power menu off removes Launcher > Power and refuses suspend,", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 6, "reboot and power off everywhere (servers that must stay up).", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 7, "Launcher label: the menubar button, up to 6 characters, or", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 8, "@session for the session name.", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 9, "CLI tools (jq, unzip): search finds them when you type a name,", pal_dim(), pal_bg());
+        buf.write_str(cx, py + 10, "menu lists them too, hide leaves them to the shell.", pal_dim(), pal_bg());
     }
 
     /// Draw one labelled form field with a block cursor on the focused field.
@@ -2701,6 +2710,22 @@ mod tests {
         s.backspace();
         s.cancel_edit();
         assert_eq!(s.config().launcher_label, "@session");
+    }
+
+    #[test]
+    fn launcher_cli_tools_row_cycles_and_is_below_the_label() {
+        let mut s = Settings::new(Config::default());
+        to_launcher_label(&mut s);
+        s.move_down();
+        assert!(screen(&s).contains("CLI tools"));
+        for want in ["menu", "hide", "search"] {
+            s.right();
+            assert_eq!(s.config().launcher_cli, want);
+            assert!(screen(&s).contains(&format!("\u{25C2} {want} \u{25B8}")));
+        }
+        s.toggle();
+        assert_eq!(s.config().launcher_cli, "menu", "Enter cycles too");
+        assert!(s.config().power_menu, "the row above is untouched");
     }
 
     #[test]
