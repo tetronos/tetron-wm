@@ -356,6 +356,9 @@ pub struct Config {
     /// are centred in the same 6 cells, so the bar never shifts), or `@session`
     /// to show the session name in a named session. Single-width characters only.
     pub launcher_label: String,
+    /// Where the installed command-line tools are listed in the launcher: "search" (only a
+    /// typed search finds them), "menu" or "hide". Entries of `[[launcher]]` always show.
+    pub launcher_cli: String,
     /// Where screenshots are saved. Empty = `~/Pictures` if it exists, else `$HOME`.
     pub screenshot_dir: String,
     /// Leader chord, `ctrl+<key>` (default `ctrl+space`). Needs `tetron-wm reload`.
@@ -498,6 +501,7 @@ impl Default for Config {
             clipboard_ttl_secs: 0,
             web_home: "https://lite.duckduckgo.com/lite/".into(),
             launcher_label: "tetron".into(),
+            launcher_cli: "search".into(),
             power_menu: true,
             power_commands: std::collections::BTreeMap::new(),
             screensaver: crate::screensaver::DEFAULT_EFFECT.into(),

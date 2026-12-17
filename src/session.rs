@@ -3054,8 +3054,10 @@ or a remote-side error — its authorized_keys was left untouched)",
 
     /// Build the launcher's app list: the configured apps (with categories filled
     /// in from the catalog where missing), plus any known TUIs detected on `$PATH`
-    /// that aren't already listed.
-    fn build_launcher_apps(cfg: &Config, systems: &[crate::systems::RemoteSystem]) -> Vec<AppEntry> {
+    /// that aren't already listed. The second list holds the apps that only a typed search
+    /// finds: with `launcher_cli = "search"`, the detected command-line tools. An app the
+    /// user put in the config is always in the first.
+    fn build_launcher_apps(cfg: &Config, systems: &[crate::systems::RemoteSystem]) -> (Vec<AppEntry>, Vec<AppEntry>) {
         // Pinned tetron-wm actions first (open the store / settings windows).
         let cast_entry = crate::cast::available(cfg).then(|| AppEntry { name: "Cast desktop".into(), command: "@cast".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None });
         let mut apps = vec![
@@ -3121,12 +3123,9 @@ or a remote-side error — its authorized_keys was left untouched)",
                 );
             }
         }
-        for detected in crate::catalog::detect_installed() {
-            if !apps.iter().any(|a| a.name.eq_ignore_ascii_case(&detected.name)) {
-                apps.push(detected);
-            }
-        }
-        apps
+        let cli_tools = crate::launcher::CliTools::parse(&cfg.launcher_cli);
+        let search_only = crate::launcher::add_detected(&mut apps, crate::catalog::detect_installed(), cli_tools);
+        (apps, search_only)
     }
 
     /// Re-scan `$PATH` and rebuild the launcher's app list when it is about to
@@ -3134,7 +3133,9 @@ or a remote-side error — its authorized_keys was left untouched)",
     fn refresh_launcher_if_closed(&mut self) {
         if !self.launcher.is_open() {
             crate::catalog::refresh_installed();
-            self.launcher.set_items(Self::build_launcher_apps(&self.cfg, &self.systems));
+            let (apps, search_only) = Self::build_launcher_apps(&self.cfg, &self.systems);
+            self.launcher.set_items(apps);
+            self.launcher.set_search_items(search_only);
         }
     }
 
@@ -4614,7 +4615,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         if let Some(cfg) = cfg {
             // Rebuilding the launcher rescans $PATH, so only do it when the
             // custom-app list actually changed (not on every shadow/theme tweak).
-            let launcher_changed = cfg.launcher != self.cfg.launcher || cfg.power_menu != self.cfg.power_menu;
+            let launcher_changed = cfg.launcher != self.cfg.launcher || cfg.launcher_cli != self.cfg.launcher_cli || cfg.power_menu != self.cfg.power_menu;
             let clip_changed = cfg.clipboard_history != self.cfg.clipboard_history
                 || cfg.clipboard_persist != self.cfg.clipboard_persist
                 || cfg.clipboard_history_size != self.cfg.clipboard_history_size
@@ -7956,14 +7957,14 @@ mod tests {
     fn power_menu_false_removes_every_power_entry() {
         let mut cfg = safe_power_cfg("true", "true");
         cfg.power_menu = false;
-        let apps = SessionCore::build_launcher_apps(&cfg, &[]);
+        let (apps, _) = SessionCore::build_launcher_apps(&cfg, &[]);
         assert!(!apps.iter().any(|a| a.category.as_deref() == Some(crate::launcher::POWER_CATEGORY)));
     }
 
     #[test]
     fn power_launcher_entries_exist_only_for_available_actions() {
         let cfg = safe_power_cfg("true", "true");
-        let apps = SessionCore::build_launcher_apps(&cfg, &[]);
+        let (apps, _) = SessionCore::build_launcher_apps(&cfg, &[]);
         let power: Vec<&str> = apps
             .iter()
             .filter(|a| a.category.as_deref() == Some(crate::launcher::POWER_CATEGORY))
@@ -8080,7 +8081,7 @@ mod tests {
 
     #[test]
     fn help_is_last_in_tetron_wm_launcher_section() {
-        let apps = SessionCore::build_launcher_apps(&crate::config::Config::default(), &[]);
+        let (apps, _) = SessionCore::build_launcher_apps(&crate::config::Config::default(), &[]);
         let mut l = crate::launcher::Launcher::new(apps);
         let f = l.filtered();
         let tw: Vec<&str> = f.iter().filter(|a| a.category.as_deref() == Some("tetron-wm")).map(|a| a.command.as_str()).collect();

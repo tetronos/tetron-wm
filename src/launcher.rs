@@ -86,6 +86,49 @@ fn system_entry(name: &str, command: &str) -> AppEntry {
     }
 }
 
+/// Where the installed command-line tools are listed (the `launcher_cli` setting). A click on
+/// one only shows its help and a shell, so by default they stay out of the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliTools {
+    /// Not in the menu; a typed search finds them, after the other apps.
+    Search,
+    /// In the menu and the search, like any app.
+    Menu,
+    /// In neither.
+    Hide,
+}
+
+impl CliTools {
+    /// The setting's words, the default first.
+    pub const NAMES: [&'static str; 3] = ["search", "menu", "hide"];
+
+    /// An unknown word is the default.
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "menu" => CliTools::Menu,
+            "hide" => CliTools::Hide,
+            _ => CliTools::Search,
+        }
+    }
+}
+
+/// Add the `detected` programs that `apps` does not name yet. Returns the command-line tools
+/// that only a typed search finds.
+pub fn add_detected(apps: &mut Vec<AppEntry>, detected: Vec<AppEntry>, cli_tools: CliTools) -> Vec<AppEntry> {
+    let mut search_only = Vec::new();
+    for d in detected {
+        if apps.iter().any(|a| a.name.eq_ignore_ascii_case(&d.name)) {
+            continue;
+        }
+        match cli_tools {
+            CliTools::Search if d.cli == Some(true) => search_only.push(d),
+            CliTools::Hide if d.cli == Some(true) => {}
+            _ => apps.push(d),
+        }
+    }
+    search_only
+}
+
 /// How the launcher is currently presented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LauncherMode {
@@ -98,6 +141,8 @@ pub enum LauncherMode {
 /// The launcher widget: state + rendering + hit-testing.
 pub struct Launcher {
     items: Vec<AppEntry>,
+    /// Apps that only a typed search finds (`launcher_cli = "search"`): not in the menu.
+    search_items: Vec<AppEntry>,
     open: Option<LauncherMode>,
     query: String,
     /// Highlighted row index into the currently *filtered* list.
@@ -128,6 +173,7 @@ impl Launcher {
     pub fn new(items: Vec<AppEntry>) -> Self {
         Self {
             items,
+            search_items: Vec::new(),
             open: None,
             query: String::new(),
             selected: 0,
@@ -148,6 +194,11 @@ impl Launcher {
     /// the open/closed state.
     pub fn set_items(&mut self, items: Vec<AppEntry>) {
         self.items = items;
+    }
+
+    /// Replace the apps that only a typed search finds, listed after the others.
+    pub fn set_search_items(&mut self, items: Vec<AppEntry>) {
+        self.search_items = items;
     }
 
     /// The current presentation mode, if open.
@@ -458,25 +509,20 @@ impl Launcher {
         self.focused_entry().map(|e| e.label().to_string())
     }
 
-    /// The apps matching the current query (all apps in `Menu` mode), sorted by
-    /// category then name so groups are contiguous for header rendering.
+    /// The apps matching the current query (the menu's apps when it is empty), sorted by
+    /// category then name so groups are contiguous for header rendering. Search-only apps
+    /// follow the others, and only once something is typed.
     pub fn filtered(&self) -> Vec<AppEntry> {
-        let mut v: Vec<AppEntry> = if self.query.is_empty() {
-            self.items.clone()
-        } else {
-            let q = self.query.to_lowercase();
-            self.items.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect()
+        let q = self.query.to_lowercase();
+        let matching = |from: &[AppEntry]| {
+            let mut v: Vec<AppEntry> = from.iter().filter(|a| a.name.to_lowercase().contains(&q)).cloned().collect();
+            sort_by_category(&mut v);
+            v
         };
-        v.sort_by(|a, b| {
-            let (ca, cb) = (cat_of(a), cat_of(b));
-            // Pin the "tetron-wm" section (Store/Settings) to the very top.
-            let rank = |c: &str| if c == "tetron-wm" { 0 } else { 1 };
-            rank(&ca)
-                .cmp(&rank(&cb))
-                .then_with(|| ca.cmp(&cb))
-                .then_with(|| (a.command == "@help").cmp(&(b.command == "@help")))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        let mut v = matching(&self.items);
+        if !q.is_empty() {
+            v.extend(matching(&self.search_items));
+        }
         v
     }
 
@@ -732,6 +778,14 @@ impl Launcher {
             items,
         }
     }
+}
+
+/// By category, "tetron-wm" (Store/Settings) pinned to the top, then by name, "Help" last.
+fn sort_by_category(v: &mut [AppEntry]) {
+    v.sort_by_cached_key(|a| {
+        let cat = cat_of(a);
+        (cat != "tetron-wm", cat, a.command == "@help", a.name.to_lowercase())
+    });
 }
 
 /// Scroll window for a list of `n` rows with row `sel` highlighted and room for
