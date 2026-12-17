@@ -92,7 +92,7 @@
 #                              --console-program says otherwise) / skip that step
 #   --console / --no-console   run the console program on a VT (replaces getty there)
 #   --vt N                     which VT (default 3; tty1 stays the rescue login). A re-run
-#                              without --vt moves a console set up on another VT to tty3
+#                              without --vt keeps a console on the VT it is on
 #   --fullscreen / --no-fullscreen   install the full screen video helper: a service as your
 #                              user on a spare VT that plays videos full screen from kmscon
 #                              (no sudo at play time; default no, not asked: vtium plays
@@ -172,7 +172,6 @@ SIZE=""; APPS_LIST=""; NO_SCRIPTS=0
 METHOD="${TETRON_WM_METHOD:-}"; CLONE="${TETRON_WM_FROM_CLONE:-}"
 WANT_WM=""; WANT_CONFIG=""; WANT_THEMES=""; WANT_EXTRAS=""; WANT_SERVICES=""; WANT_KMSCON=""; WANT_CONSOLE=""; WANT_AUTOLOGIN=""; WANT_AUTOSTART=""; WANT_FULLSCREEN=""
 FSVT=9; VT=""; PROFILE=""; UNINSTALL=0; REPAIR=0; PURGE=0; DRY_RUN=0; CONSOLE_PROG=""
-CONSOLE_FLAG=""; AUTOLOGIN_FLAG=""; AUTOSTART_FLAG=""; MIGRATE_FROM=""; MOVED_FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes)     ASSUME_YES=1 ;;
@@ -192,14 +191,14 @@ while [ $# -gt 0 ]; do
     --kmscon)     WANT_KMSCON=y; KMSCON_FLAG=1 ;; --no-kmscon) WANT_KMSCON=n ;;
     --vtium)      WANT_KMSCON=y; CONSOLE_PROG=vtium ;;
     --console-program) shift; CONSOLE_PROG="${1:-}"; [ "$CONSOLE_PROG" = auto ] && CONSOLE_PROG="" ;;
-    --console)    WANT_CONSOLE=y; CONSOLE_FLAG=1 ;;     --no-console)   WANT_CONSOLE=n; CONSOLE_FLAG=1 ;;
-    --autologin)  WANT_AUTOLOGIN=y; AUTOLOGIN_FLAG=1 ;; --no-autologin) WANT_AUTOLOGIN=n; AUTOLOGIN_FLAG=1 ;;
-    --autostart)  WANT_AUTOSTART=y; AUTOSTART_FLAG=1 ;; --no-autostart) WANT_AUTOSTART=n; AUTOSTART_FLAG=1 ;;
+    --console)    WANT_CONSOLE=y ;;     --no-console)   WANT_CONSOLE=n ;;
+    --autologin)  WANT_AUTOLOGIN=y ;; --no-autologin) WANT_AUTOLOGIN=n ;;
+    --autostart)  WANT_AUTOSTART=y ;; --no-autostart) WANT_AUTOSTART=n ;;
     --fullscreen) WANT_FULLSCREEN=y ;; --no-fullscreen) WANT_FULLSCREEN=n ;;
     --fullscreen-vt) shift; FSVT="${1:-}" ;;
     --vt)         shift; VT="${1:-}" ;;
-    --appliance)  WANT_CONSOLE=y; WANT_AUTOSTART=y; CONSOLE_FLAG=1; AUTOSTART_FLAG=1 ;;
-    --no-appliance) WANT_CONSOLE=n; WANT_AUTOLOGIN=n; WANT_AUTOSTART=n; CONSOLE_FLAG=1; AUTOLOGIN_FLAG=1; AUTOSTART_FLAG=1 ;;
+    --appliance)  WANT_CONSOLE=y; WANT_AUTOSTART=y ;;
+    --no-appliance) WANT_CONSOLE=n; WANT_AUTOLOGIN=n; WANT_AUTOSTART=n ;;
     --uninstall)  UNINSTALL=1 ;;
     --repair)     REPAIR=1 ;;
     --purge)      PURGE=1 ;;
@@ -1163,7 +1162,8 @@ vtium_boot_would_hang() { have systemctl && [ -n "$(dm_unit)" ] && vtium_unit_ha
 # login prompts for more users (logind starts them on a switch there). What the screen
 # shows at boot is decided by the switch unit below, never by the console program.
 CONSOLE_VT=3
-default_vt() { echo "$CONSOLE_VT"; }
+# The VT of a console this script set up before, else tty3: a re-run never adds a second one.
+default_vt() { local v; v="$(state_get vt)"; echo "${v:-$CONSOLE_VT}"; }
 SWITCH_UNIT_NAME=tetron-console-switch-to-tty3.service
 SWITCH_UNIT="/etc/systemd/system/$SWITCH_UNIT_NAME"
 AUTOLOGIN_HEADER='# written by tetron-wm console autologin'
@@ -1252,20 +1252,13 @@ vtium_unit_file() {
   [ -n "$f" ] && echo "$f" || echo /usr/lib/systemd/system/vtium@.service
 }
 
-# A re-run with the console on another VT (suite state) and no --vt: move it to tty3
-# (WMINST-017). The old VT's unit is disabled, not stopped: a running session goes on
-# until the next boot. setup_console then sets up tty3 with the same program and autologin.
-migrate_console() {
-  local old="$1" prog="$2" u
-  log "moving the tetron console from tty$old to tty3 (Ctrl+Alt+F3)"
-  $SUDO systemctl disable "vtium@tty$old" "kmsconvt@tty$old" 2>/dev/null || true
-  case "$(readlink "/etc/systemd/system/autovt@tty$old.service" 2>/dev/null)" in
-    */vtium@.service|*/kmsconvt@.service) $SUDO rm -f "/etc/systemd/system/autovt@tty$old.service" ;;
-  esac
-  set_autologin "$old" ""
-  for u in vtium kmsconvt; do $SUDO rmdir "/etc/systemd/system/$u@tty$old.service.d" 2>/dev/null || true; done
-  [ "$old" = 1 ] && { $SUDO systemctl enable getty@tty1 >/dev/null 2>&1 || true; }
-  MOVED_FROM="$old"
+warn_console_edit() {  # $1 = VT
+  if [ "$1" = 1 ]; then warn "This edits the login console on tty1, which then has no plain rescue login."
+  else
+    warn "This edits the login console on tty$1. tty1 (Ctrl+Alt+F1) keeps the plain login, so a"
+    warn "mistake can never lock you out."
+  fi
+  warn "To undo later:  install-tetron-wm-suite.sh --uninstall"
 }
 
 # ── Step 4a: kmscon on a VT (optionally with autologin) ────────────────────────
@@ -1276,9 +1269,7 @@ setup_console() {
   if [ "$CONSOLE_PROG" = vtium ]; then setup_console_vtium "$vt" "$autologin"; return; fi
   have kmscon    || { warn "kmscon is not installed — run the kmscon step first; skipping console"; return 0; }
 
-  warn "This edits the login console on tty$vt. tty1 (Ctrl+Alt+F1) keeps the plain login, so a"
-  warn "mistake can never lock you out. To undo later:"
-  warn "  install-tetron-wm-suite.sh --uninstall"
+  warn_console_edit "$vt"
   confirm "Make kmscon the login screen on tty$vt (Ctrl+Alt+F$vt)? It replaces the plain kernel text console, adding truecolor and mouse" y || { log "skipping console setup"; return 0; }
 
   # The autologin drop-in's TERM is the literal xterm-256color (what kmscon emulates),
@@ -1327,13 +1318,13 @@ setup_console_vtium() {
     FAILED="$FAILED console"
     return 0
   fi
-  warn "This edits the login console on tty$vt. tty1 (Ctrl+Alt+F1) keeps the plain login, so a"
-  warn "mistake can never lock you out. To undo later:"
-  warn "  install-tetron-wm-suite.sh --uninstall"
+  warn_console_edit "$vt"
   confirm "Make vtium the login screen on tty$vt (Ctrl+Alt+F$vt)? It replaces the plain kernel text console, adding truecolor, mouse and pictures" y || { log "skipping console setup"; return 0; }
   user="$(logname 2>/dev/null || echo "${SUDO_USER:-$USER}")"
   log "1/2 point tty$vt at vtium instead of the kernel getty (or kmscon)"
-  $SUDO systemctl disable "getty@tty$vt" "kmsconvt@tty$vt" 2>/dev/null || true
+  # Two calls: systemctl disables nothing when one unit of a call does not exist.
+  $SUDO systemctl disable "getty@tty$vt" 2>/dev/null || true
+  $SUDO systemctl disable "kmsconvt@tty$vt" 2>/dev/null || true
   # Enabling kmsconvt@ once made autovt@ttyN point at it; vtium@ takes the alias.
   case "$(readlink "/etc/systemd/system/autovt@tty$vt.service" 2>/dev/null)" in
     */kmsconvt@.service) $SUDO rm -f "/etc/systemd/system/autovt@tty$vt.service" ;;
@@ -1640,8 +1631,8 @@ choose() {
   warn "not a valid choice — using $def"; CHOICE="$def"
 }
 
-# The console VT: --vt, else tty3 (WMINST-017). Not asked: tty3 collides with no display
-# manager, and tty1 stays the rescue login.
+# The console VT: --vt, else the one it is on, else tty3 (WMINST-017). Not asked: tty3
+# collides with no display manager, and tty1 stays the rescue login.
 resolve_vt() { [ -n "$VT" ] || VT="$(default_vt)"; }
 
 # Is this a machine with a desktop session (so kmscon is not what you want)?
@@ -1763,23 +1754,6 @@ main() {
   else
     WANT_SERVICES=n
   fi
-  # A re-run with the console set up on another VT (suite state) moves it to tty3
-  # (WMINST-017) with its program, autologin and autostart, unless --vt or --no-console
-  # says otherwise; a flag for autologin or autostart wins over the state.
-  local old_vt; old_vt="$(state_get vt)"
-  if [ "$IS_LINUX" = 1 ] && have systemctl && [ -z "$VT" ] && [ -n "$old_vt" ] && [ "$old_vt" != "$CONSOLE_VT" ] \
-     && ! { [ -n "$CONSOLE_FLAG" ] && [ "$WANT_CONSOLE" = n ]; }; then
-    MIGRATE_FROM="$old_vt"; WANT_CONSOLE=y
-    if [ -z "$AUTOLOGIN_FLAG" ]; then WANT_AUTOLOGIN=n; [ "$(state_get autologin)" = y ] && WANT_AUTOLOGIN=y; fi
-    if [ -z "$AUTOSTART_FLAG" ] && [ -n "$(state_get autostart_profile)" ]; then WANT_AUTOSTART=y; fi
-    if [ -z "$CONSOLE_PROG" ]; then
-      CONSOLE_PROG="$(state_get console_program)"
-      if [ -z "$CONSOLE_PROG" ]; then
-        if systemctl is-enabled "vtium@tty$old_vt" >/dev/null 2>&1; then CONSOLE_PROG=vtium; else CONSOLE_PROG=kmscon; fi
-      fi
-    fi
-    log "the tetron console on tty$old_vt moves to tty3 (Ctrl+Alt+F3); tty1 keeps the plain login"
-  fi
   if [ "$IS_LINUX" = 1 ]; then
     local kdef=y; is_graphical && kdef=n
     resolve_console_prog
@@ -1789,15 +1763,15 @@ main() {
       resolve WANT_KMSCON "Install kmscon (truecolor + mouse console; compiles from source except on Debian trixie)?" "$kdef"
     fi
     [ "$WANT_AUTOLOGIN" = y ] && [ -z "$WANT_CONSOLE" ] && WANT_CONSOLE=y
-    resolve WANT_CONSOLE   "Make $CONSOLE_PROG the login screen on tty3 (Ctrl+Alt+F3)? It adds truecolor and mouse; tty1 keeps the plain login" n
+    resolve_vt
+    local rescue="; tty1 keeps the plain login"; [ "$VT" = 1 ] && rescue=""
+    resolve WANT_CONSOLE   "Make $CONSOLE_PROG the login screen on tty$VT (Ctrl+Alt+F$VT)? It adds truecolor and mouse$rescue" n
     if [ "$WANT_CONSOLE" = y ]; then
-      resolve_vt
       resolve WANT_AUTOLOGIN "Do you want to log in automatically on tty$VT (no password; anyone at the keyboard gets your account)?" n
     else
       [ -z "$WANT_AUTOLOGIN" ] && WANT_AUTOLOGIN=n
     fi
     resolve WANT_AUTOSTART "Start tetron-wm automatically when you log in on the $CONSOLE_PROG console?" n
-    [ "$WANT_AUTOSTART" = y ] && resolve_vt
     # The full screen helper only on request (--fullscreen): vtium plays video at full
     # resolution itself. One installed earlier is left as it is.
     [ -n "$WANT_FULLSCREEN" ] || WANT_FULLSCREEN=n
@@ -1814,7 +1788,7 @@ main() {
   [ -z "$METHOD" ] && [ "$cur" = own ] && method=own
   [ "$method" = binary ] && [ "$will_be_deb" = 1 ] && method="binary (package kept, its binary diverted)"
   if [ "$DRY_RUN" = 1 ]; then
-    log "plan (dry run, nothing changed): size=$SIZE method=$method wm=$WANT_WM config=$WANT_CONFIG themes=$WANT_THEMES services=$WANT_SERVICES${services:+ ($services)} console_program=${CONSOLE_PROG:-none} kmscon=$WANT_KMSCON console=$WANT_CONSOLE vt=$VT${MIGRATE_FROM:+ (moved from tty$MIGRATE_FROM)} autologin=$WANT_AUTOLOGIN autostart=$WANT_AUTOSTART fullscreen=$WANT_FULLSCREEN$([ "$WANT_FULLSCREEN" = y ] && echo " (tty$FSVT)")"
+    log "plan (dry run, nothing changed): size=$SIZE method=$method wm=$WANT_WM config=$WANT_CONFIG themes=$WANT_THEMES services=$WANT_SERVICES${services:+ ($services)} console_program=${CONSOLE_PROG:-none} kmscon=$WANT_KMSCON console=$WANT_CONSOLE vt=$VT autologin=$WANT_AUTOLOGIN autostart=$WANT_AUTOSTART fullscreen=$WANT_FULLSCREEN$([ "$WANT_FULLSCREEN" = y ] && echo " (tty$FSVT)")"
     if [ "$SIZE" != minimal ] && appstore_collections >/dev/null; then log "apps: tetron-appstore collection install $(size_collections "$SIZE")"
     elif [ "$use_debs" = 1 ]; then log "apps: apt install $(size_debs) (from release $(release_tag) and the tetronos apt repo)$(no_mouse && echo ', without gpm (no mouse device)')${shown:+; missing now: $shown}"
     else log "apps: ${shown:-none}"; fi
@@ -1850,7 +1824,6 @@ main() {
   fi
   [ "$WANT_SERVICES" = y ]  && pm_install "$services"
   [ "$WANT_KMSCON" = y ]    && install_console
-  [ -n "$MIGRATE_FROM" ]     && migrate_console "$MIGRATE_FROM" "$CONSOLE_PROG"
   [ "$WANT_CONSOLE" = y ]   && setup_console "$VT" "$WANT_AUTOLOGIN"
   [ "$WANT_AUTOSTART" = y ] && setup_autostart "$VT"
   [ "$WANT_FULLSCREEN" = y ] && setup_fullscreen "$FSVT"
@@ -1869,10 +1842,6 @@ main() {
     exit 1
   fi
   log "done."
-  if [ -n "${MOVED_FROM:-}" ]; then
-    printf '\n%sThe tetron console moved from tty%s to tty3:%s Ctrl+Alt+F3 is tetron-wm, Ctrl+Alt+F1 a plain\n' "$B" "$MOVED_FROM" "$N"
-    printf 'login (the rescue console). The console on tty%s keeps running until the next boot.\n' "$MOVED_FROM"
-  fi
   if [ "$WANT_AUTOSTART" != y ]; then
     log "run it with:  tetron-wm   (install.sh noted the PATH if the dir is not already on it)"
   fi

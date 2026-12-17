@@ -2,7 +2,7 @@
 # WMINST-017. The suite's console layout: the console on tty3, tty1 left to getty (the
 # rescue login), vtium on F4 and F5 by per-instance links, the switch unit that shows
 # tty3 at boot, autologin only on request and in the drop-in `tetron-wm console
-# autologin` writes, the move of a console set up on another VT, and --uninstall.
+# autologin` writes, a re-run that keeps a console on its VT, and --uninstall.
 # Checked in a Debian 13 container (no network) with a systemctl stand-in that logs
 # every call to /stub/calls and answers is-enabled from /stub/enabled.
 # Usage: tests/install-sh/suite_console_layout.test.sh. Needs docker.
@@ -53,27 +53,25 @@ reset; suite --console --autologin --no-autostart
 ok "--autologin: calls tetron-wm console autologin when it has it" "called 'tw console autologin on root --vt tty3'"
 printf '#!/bin/sh\n' > /usr/local/bin/tetron-wm
 
-# A re-run on a console set up on tty1 with autologin and autostart (suite 0.15.36).
+# A re-run on a console an earlier version set up on tty1 keeps it there.
 old() {
-  reset; mkdir -p /root/.config/tetron-wm $W/getty.target.wants $W/vtium@tty1.service.d
-  printf 'vt=1\nautologin=y\nconsole_program=vtium\nautostart_profile=/root/.bash_profile\nautostart_vt=1\n' > /root/.config/tetron-wm/suite-state
+  reset; mkdir -p /root/.config/tetron-wm
+  printf 'vt=1\nautologin=n\nconsole_program=vtium\n' > /root/.config/tetron-wm/suite-state
   ln -s /usr/lib/systemd/system/vtium@.service $W/autovt@tty1.service
-  printf '# managed by install-tetron-wm-suite.sh\n[Service]\nExecStart=\nExecStart=/usr/bin/vtium --vt=%%I --no-switchvt --login -- /sbin/agetty --autologin root --noclear - xterm-vtium\n' > $W/vtium@tty1.service.d/override.conf
-  printf '# >>> tetron-wm autostart (managed by install-tetron-wm-suite.sh) >>>\nold block --vt=tty1\n# <<< tetron-wm autostart <<<\n' > /root/.bash_profile
   echo vtium@tty1 > /stub/enabled
 }
 old; suite
-ok "re-run: moves to tty3 and says so" "echo \"\$out\" | grep -q 'moved from tty1 to tty3' && grep -qx vt=3 /root/.config/tetron-wm/suite-state"
-ok "re-run: old console disabled, not stopped" "called 'disable vtium@tty1 kmsconvt@tty1' && never 'stop' && never 'restart' && never 'disable --now vtium'"
-ok "re-run: autovt@tty1 and the old drop-in gone, getty@tty1 enabled" "[ ! -e $W/autovt@tty1.service ] && [ ! -e $W/vtium@tty1.service.d ] && called 'enable getty@tty1'"
-ok "re-run: autologin carried to tty3" "grep -q -- '--autologin root' $W/vtium@tty3.service.d/autologin.conf"
-ok "re-run: autostart block rewritten for any vtium VT" "grep -q 'kmscon|vtium\*) _tw=1' /root/.bash_profile && ! grep -q 'old block' /root/.bash_profile"
-old; suite --no-console
-ok "re-run with --no-console: nothing moves" "! echo \"\$out\" | grep -q 'moved from' && [ -L $W/autovt@tty1.service ] && grep -qx vt=1 /root/.config/tetron-wm/suite-state"
-old; suite --vt 1 --dry-run
-ok "re-run with --vt 1: stays" "echo \"\$out\" | grep -q ' vt=1 ' && ! echo \"\$out\" | grep -q 'moved from'"
-old; suite --dry-run
-ok "re-run --dry-run: plan shows the move" "echo \"\$out\" | grep -q 'vt=3 (moved from tty1)'"
+ok "re-run: the console is left alone" "never 'able vtium' && never 'able getty' && [ -L $W/autovt@tty1.service ] && grep -qx vt=1 /root/.config/tetron-wm/suite-state"
+old; suite --console --no-autostart
+ok "re-run --console: stays on tty1, no second console" "called 'enable vtium@tty1' && never 'tty3' && grep -qx vt=1 /root/.config/tetron-wm/suite-state"
+ok "re-run --console on tty1: getty and kmscon each disabled by their own call" "called 'disable getty@tty1' && called 'disable kmsconvt@tty1'"
+ok "re-run --console on tty1: does not promise a rescue login" "! echo \"\$out\" | grep -q 'keeps the plain login'"
+old; suite --vt 3 --dry-run
+ok "re-run with --vt 3: the plan uses tty3" "echo \"\$out\" | grep -q ' vt=3 '"
+old; out="$(bash /src/install-tetron-wm-suite.sh --uninstall -y 2>&1)" || true
+ok "old console --uninstall: tty1 back to getty" "called 'disable vtium@tty1' && called 'enable getty@tty1' && [ ! -L $W/autovt@tty1.service ]"
+suite --console --no-autostart
+ok "then a new install: on tty3" "called 'enable vtium@tty3'"
 
 # --uninstall after the layout.
 reset; suite --console --autologin --no-autostart; echo vtium@tty3 > /stub/enabled
