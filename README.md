@@ -184,7 +184,7 @@ On Debian and Ubuntu, tetron-wm installed by apt (the `.deb`) is updated through
 | `~/.config/tetron-wm/themes/`                | your themes and their pictures                                          |
 | `~/.local/share/tetron-wm/`                  | app-managed data: clipboard history, icon positions, recent directories |
 | `~/.local/state/tetron-wm/debug.log` (`.1` .. `.3`)    | log, rotated at 4 MiB, level from `log_level`                           |
-| `$XDG_RUNTIME_DIR/tetron-wm-$USER/`          | sockets                                                                 |
+| `$XDG_RUNTIME_DIR/tetron-wm-$USER/`          | sockets (macOS: in `$TMPDIR`)                                                                 |
 
 ## More
 

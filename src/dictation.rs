@@ -169,8 +169,8 @@ pub fn tui_pid() -> Option<u32> {
         None => std::env::temp_dir().join(format!("tetron-stt-{}.pid", unsafe { libc::getuid() })),
     };
     let pid: u32 = std::fs::read_to_string(f).ok()?.trim().parse().ok()?;
-    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    (comm.trim() == "tetron-stt").then_some(pid)
+    let (_, name) = crate::procinfo::parent_and_name(pid)?;
+    (name == "tetron-stt").then_some(pid)
 }
 
 /// Ask the TUI to toggle listening (SIGUSR1) or switch mode (SIGUSR2).

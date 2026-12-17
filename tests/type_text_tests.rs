@@ -10,21 +10,6 @@ fn launch(core: &mut SessionCore, script: &str) {
     std::thread::sleep(Duration::from_millis(400));
 }
 
-/// The pid of the process whose command line holds `marker` (the launched sh).
-fn pid_with(marker: &str) -> u32 {
-    for _ in 0..30 {
-        for e in std::fs::read_dir("/proc").unwrap().flatten() {
-            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
-            let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-            if pid != std::process::id() && String::from_utf8_lossy(&cmd).contains(marker) {
-                return pid;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("no process with {marker}");
-}
-
 #[test]
 fn text_is_pasted_into_the_focused_app_and_enter_follows() {
     let out = std::env::temp_dir().join(format!("twm-type-{}.txt", std::process::id()));
@@ -44,15 +29,17 @@ fn text_is_pasted_into_the_focused_app_and_enter_follows() {
 fn from_the_focused_app_itself_the_text_goes_to_the_clipboard() {
     let out = std::env::temp_dir().join(format!("twm-type-self-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&out);
-    let marker = format!("twm-type-self-marker-{}", std::process::id());
+    let pid_file = out.with_extension("pid");
     let mut core = SessionCore::new(100, 30, Config::default());
-    launch(&mut core, &format!("cat > '{}' # {marker}", out.display()));
-    let app = pid_with(&marker);
+    launch(&mut core, &format!("sh -c 'echo $$ > \"$0\"; sleep 30' '{}' & cat > '{}'", pid_file.display(), out.display()));
+    // A program below the focused app, as one started from its shell.
+    let app: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
     core.apply(ClientMsg::TypeText { text: "not for me".into(), enter: true, pid: Some(app) });
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(std::fs::read_to_string(&out).unwrap_or_default(), "", "nothing typed into the caller");
     assert_eq!(core.clip_history().get(0).map(|e| e.text.as_str()), Some("not for me"));
     let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&pid_file);
     core.shutdown();
 }
 

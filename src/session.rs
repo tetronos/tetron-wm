@@ -2852,7 +2852,7 @@ impl SessionCore {
     fn stt_window(&self) -> Option<WindowId> {
         let pid = crate::dictation::tui_pid()?;
         self.wm.z_ordered().iter().rev().find_map(|w| match self.contents.get(&w.id) {
-            Some(WinContent::App(aid)) => self.apphost.pid(*aid).filter(|&app| descends_from(pid, app)).map(|_| w.id),
+            Some(WinContent::App(aid)) => self.apphost.pid(*aid).filter(|&app| crate::procinfo::descends_from(pid, app)).map(|_| w.id),
             _ => None,
         })
     }
@@ -2913,7 +2913,7 @@ impl SessionCore {
             _ => None,
         });
         if let (Some(caller), Some(app)) = (pid, focused_pid) {
-            if descends_from(caller, app) {
+            if crate::procinfo::descends_from(caller, app) {
                 if !text.is_empty() {
                     self.set_clipboard(text);
                     self.pending_clipboard = Some(text.to_string());
@@ -7809,28 +7809,6 @@ fn semver_tuple(v: &str) -> Option<(u64, u64, u64)> {
         return None; // a fourth component → not a MAJOR.MINOR.PATCH version
     }
     Some((major, minor, patch))
-}
-
-
-/// Whether process `pid` is `ancestor` or runs below it (Linux /proc PPid chain).
-pub(crate) fn descends_from(pid: u32, ancestor: u32) -> bool {
-    let mut p = pid;
-    for _ in 0..64 {
-        if p == ancestor {
-            return true;
-        }
-        if p <= 1 {
-            return false;
-        }
-        let parent = std::fs::read_to_string(format!("/proc/{p}/status")).ok().and_then(|s| {
-            s.lines().find_map(|l| l.strip_prefix("PPid:")).and_then(|v| v.trim().parse::<u32>().ok())
-        });
-        match parent {
-            Some(q) => p = q,
-            None => return false,
-        }
-    }
-    false
 }
 
 fn frame_ms(dragging: bool, drag_fps: u32) -> u64 {

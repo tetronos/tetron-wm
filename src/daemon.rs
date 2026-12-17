@@ -70,7 +70,11 @@ pub fn run() -> std::io::Result<()> {
     let status = Arc::new(DaemonStatus::default());
     // What the UI shows, published by the session so the poller skips unseen data.
     let interest = Arc::new(crate::system::Interest::default());
-    if let Ok(ctl_listener) = UnixListener::bind(&ctl_path) {
+    let ctl_listener = UnixListener::bind(&ctl_path);
+    if let Err(e) = &ctl_listener {
+        crate::log_warn(&format!("daemon: no control socket, ls, kill and reload do not reach this session: {}: {e}", ctl_path.display()));
+    }
+    if let Ok(ctl_listener) = ctl_listener {
         let _ = std::fs::set_permissions(&ctl_path, Permissions::from_mode(0o600));
         let ctl_flag = Arc::clone(&ctl);
         let queue = Arc::clone(&ctl_queue);

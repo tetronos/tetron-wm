@@ -112,6 +112,23 @@ fn default_session_keeps_legacy_dir_named_nests() {
     assert_eq!(session_dir("work"), socket_root().join("sessions").join("work"));
 }
 
+/// Every allowed name gets a directory whose sockets can be bound, also under the long
+/// temp directory of macOS. A name that fits keeps its plain directory.
+#[test]
+fn long_session_names_fit_a_socket_path() {
+    use std::path::Path;
+    use tetron_wm::protocol::session_dir_in;
+    let mac = Path::new("/var/folders/db/sq7nm3wn2zd1jrch91y6xdlr0000gn/T/tetron-wm-erik");
+    assert_eq!(session_dir_in(mac, "work"), mac.join("sessions/work"));
+    let (a, b) = (session_dir_in(mac, &"a".repeat(32)), session_dir_in(mac, &"b".repeat(32)));
+    assert!(a.starts_with(mac.join("s")) && a != b);
+    assert_eq!(a, session_dir_in(mac, &"a".repeat(32)));
+    for n in 1..=32 {
+        let sock = session_dir_in(mac, &"n".repeat(n)).join("apphost-ctl.sock");
+        assert!(std::os::unix::net::SocketAddr::from_pathname(&sock).is_ok(), "{n}: {}", sock.display());
+    }
+}
+
 // ── Packed cell spans (daemon → client) ─────────────────────────────────────
 
 /// A noisy 200x50 diff: every 3rd row fully changed in one style (text

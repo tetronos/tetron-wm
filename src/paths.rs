@@ -196,7 +196,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("twm-paths-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        d.canonicalize().unwrap() // the macOS temp directory is behind a link
     }
 
     fn exe(p: &Path) {
