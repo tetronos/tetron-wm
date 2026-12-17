@@ -46,6 +46,10 @@ pub struct AppEntry {
     /// so its `--help` output stays visible before dropping into a shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli: Option<bool>,
+    /// Run it with sudo (or doas), which asks for the password in the window. Unset: as the
+    /// catalog says for the command, when the entry gives no arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<bool>,
     /// When set, launching this entry first shows a confirmation dialog with
     /// this message (see `launchwarn.rs`) instead of launching immediately —
     /// e.g. a variant that skips a tool's own safety prompts. User config

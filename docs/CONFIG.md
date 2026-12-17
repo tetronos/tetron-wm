@@ -112,6 +112,7 @@ Each row is the TOML key, its type, the default, and what it does.
 | `requires_cwd` | bool           | Prompt for a working directory before launching.                          |
 | `cwd`          | string         | Fixed working directory to start in.                                      |
 | `cli`          | bool           | Wrap a CLI tool so its window does not exit instantly (gives it a shell). |
+| `root`         | bool           | Run it with `sudo` (or `doas`), which asks for your password in the window. `false`: never, for example for `termshark` when you are in the `wireshark` group. Unset: apps the catalog knows to need root (`iftop`, `powertop`, `cfdisk`) do, when the entry has no `args`. Not read for `[[apps]]`. |
 | `warn`         | string         | Confirmation text shown before launching (for destructive tools).         |
 
 Example:

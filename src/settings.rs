@@ -1349,6 +1349,7 @@ impl Settings {
             requires_cwd: None,
             cwd: None,
             cli: None,
+            root: None,
             warn: None,
         });
         self.edit = None;
@@ -2831,8 +2832,8 @@ mod tests {
     fn left_removes_selected_custom_app() {
         let cfg = Config {
             launcher: vec![
-                AppEntry { name: "A".into(), command: "a".into(), args: vec![], category: Some("Custom".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-                AppEntry { name: "B".into(), command: "b".into(), args: vec![], category: Some("Custom".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
+                AppEntry { name: "A".into(), command: "a".into(), args: vec![], category: Some("Custom".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+                AppEntry { name: "B".into(), command: "b".into(), args: vec![], category: Some("Custom".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
             ],
             ..Config::default()
         };
