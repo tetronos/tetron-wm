@@ -335,13 +335,30 @@ pub fn socket_root() -> PathBuf {
 }
 
 /// Directory of session `name`: the root itself for `default`, else
-/// `<root>/sessions/<name>`.
+/// `<root>/sessions/<name>`, or a short one where that is too long for a socket.
 pub fn session_dir(name: &str) -> PathBuf {
+    session_dir_in(&socket_root(), name)
+}
+
+/// File in a short session directory that holds the session's name.
+const SESSION_NAME_FILE: &str = "name";
+
+/// [`session_dir`] under `root`. A socket path holds at most 103 bytes on macOS and 107 on
+/// Linux, and the macOS temp directory takes 49: a name that does not fit gets
+/// `<root>/s/<hash>`, with the name in a file there ([`ensure_socket_dir`]).
+pub fn session_dir_in(root: &Path, name: &str) -> PathBuf {
     if name == DEFAULT_SESSION {
-        socket_root()
-    } else {
-        socket_root().join("sessions").join(name)
+        return root.to_path_buf();
     }
+    let dir = root.join("sessions").join(name);
+    // SAFETY: sockaddr_un is plain data, valid when all zero.
+    let max = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }.sun_path.len() - 1;
+    if dir.join("apphost-ctl.sock").as_os_str().len() <= max {
+        return dir;
+    }
+    // FNV-1a: the same in every version, so a newer binary finds a running session.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    root.join("s").join(format!("{hash:08x}"))
 }
 
 /// Directory that holds the active session's sockets. Created mode `0700` (see
@@ -367,6 +384,9 @@ pub fn ensure_socket_dir() -> std::io::Result<PathBuf> {
             None => break,
         }
     }
+    if dir.parent() == Some(root.join("s").as_path()) {
+        std::fs::write(dir.join(SESSION_NAME_FILE), session_name())?;
+    }
     Ok(dir)
 }
 
@@ -384,6 +404,14 @@ pub fn list_sessions() -> Vec<String> {
     if has_sockets(&socket_root()) {
         out.push(DEFAULT_SESSION.to_string());
     }
+    let mut short: Vec<String> = std::fs::read_dir(socket_root().join("s"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| has_sockets(&e.path()))
+        .filter_map(|e| std::fs::read_to_string(e.path().join(SESSION_NAME_FILE)).ok())
+        .filter(|n| valid_session_name(n))
+        .collect();
     if let Ok(rd) = std::fs::read_dir(socket_root().join("sessions")) {
         let mut named: Vec<String> = rd
             .flatten()
@@ -391,9 +419,10 @@ pub fn list_sessions() -> Vec<String> {
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| valid_session_name(n))
             .collect();
-        named.sort();
-        out.extend(named);
+        short.append(&mut named);
     }
+    short.sort();
+    out.extend(short);
     out
 }
 

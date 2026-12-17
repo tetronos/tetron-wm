@@ -10,6 +10,7 @@ pub mod theme;
 pub mod themefetch;
 pub mod packaging;
 pub mod paths;
+pub mod procinfo;
 pub mod display;
 pub mod buffer;
 pub mod wallpaper;

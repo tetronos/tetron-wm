@@ -11,14 +11,16 @@ const BIN: &str = env!("CARGO_BIN_EXE_tetron-wm");
 
 struct Env {
     root: PathBuf,
+    started: std::cell::RefCell<Vec<String>>,
 }
 
 impl Env {
     fn new(tag: &str) -> Env {
-        let root = std::env::temp_dir().join(format!("twm-{tag}-{}", std::process::id()));
+        // Not temp_dir(): on macOS that is 49 bytes long, and a socket path holds 103.
+        let root = Path::new("/tmp").join(format!("twm-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        Env { root }
+        Env { root, started: Default::default() }
     }
 
     fn cmd(&self, session: &str) -> Command {
@@ -27,6 +29,7 @@ impl Env {
             .env("HOME", &self.root)
             .env("XDG_CONFIG_HOME", self.root.join("cfg"))
             .env("XDG_DATA_HOME", self.root.join("data"))
+            .env("TETRON_WM_LOG_DIR", self.root.join("log"))
             .env("TETRON_WM_SESSION", session)
             .stdin(Stdio::null());
         c
@@ -34,17 +37,14 @@ impl Env {
 
     fn sock(&self, session: &str) -> PathBuf {
         let base = self.root.join(format!("tetron-wm-{}", std::env::var("USER").unwrap_or_else(|_| "user".into())));
-        if session == "default" {
-            base.join("daemon.sock")
-        } else {
-            base.join("sessions").join(session).join("daemon.sock")
-        }
+        tetron_wm::protocol::session_dir_in(&base, session).join("daemon.sock")
     }
 
     fn start(&self, session: &str) {
         // The daemon runs until `kill`; keep the handle so the child is reaped.
         let child = self.cmd(session).arg("--daemon").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         std::mem::forget(child);
+        self.started.borrow_mut().push(session.into());
         let sock = self.sock(session);
         let t = Instant::now();
         while UnixStream::connect(&sock).is_err() {
@@ -65,6 +65,10 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
+        // A failed test leaves no daemon or apphost behind.
+        for s in self.started.take() {
+            self.kill(&s);
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -232,7 +236,7 @@ fn screensaver_starts_over_the_control_socket_and_a_key_wakes_it() {
 
     let out = env.cmd("sv").args(["screensaver", "on", "clock"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let log_path = env.root.join(".local/state/tetron-wm/debug.log");
+    let log_path = env.root.join("log/debug.log");
     let wait_for = |needle: &str| {
         let t = Instant::now();
         loop {
@@ -250,4 +254,22 @@ fn screensaver_starts_over_the_control_socket_and_a_key_wakes_it() {
     writeln!(writer, r#"{{"Key":[97]}}"#).unwrap();
     wait_for("screensaver: off");
     env.kill("sv");
+}
+
+/// The longest name allowed: its sockets do not fit in `sessions/<name>` on macOS, and
+/// not here either with this long a runtime directory.
+#[test]
+fn a_session_with_the_longest_name_starts_lists_and_stops() {
+    let env = Env::new(&"long".repeat(6));
+    let name = "n".repeat(32);
+    env.start(&name);
+    let mut a = attach(&env.sock(&name), false);
+    expect_frame(&mut a);
+    assert_eq!(state_of(&env.ls(), &name), "attached");
+    env.kill(&name);
+    let t = Instant::now();
+    while !state_of(&env.ls(), &name).is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(5), "still listed: {}", env.ls());
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

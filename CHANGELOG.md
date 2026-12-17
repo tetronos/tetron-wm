@@ -6,6 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- macOS: named sessions work with names up to the allowed 32 characters. With more than about 13, depending on the user name, `tetron-wm ps` did not answer, and a longer name could not start or be attached. A session of 14 to 17 characters started by an older version has to be stopped with that version.
+- macOS: `tetron-wm type` run in the focused window, or by a program started there, puts its text on the clipboard as on Linux; it was typed into the window itself.
+- macOS: the dictation key reaches a running tetron-stt window.
+
 ## [0.15.52] — 2026-12-17
 
 ### Added
