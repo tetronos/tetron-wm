@@ -645,13 +645,12 @@ class SuiteConsoleLayout(Requirement):
     shell whose ancestor is vtium or kmscon, or on the raw console VT, so it works on
     F3, F4 and F5.
 
-    A re-run on a machine whose suite state says the console is on another VT, with
-    no `--vt` given, moves it to tty3 and says so: the console unit, autovt link and
-    drop-ins of the old VT go, getty comes back there, the autologin drop-in moves to
-    tty3, the autostart block and the state say tty3. It never stops a running
-    console; the move takes effect at the next boot. `--uninstall` removes the switch
-    unit it wrote and the autovt links of tty3 to tty5 that point to vtium@.service,
-    and gives the VTs back to getty. `--repair` knows these links. Checked by
+    A re-run keeps a console on the VT it is on (the suite state) unless `--vt` is
+    given, and never sets up a second one beside it. A console on another VT gets
+    to tty3 by `--uninstall` and a new install. getty@ and kmsconvt@ are disabled in
+    separate systemctl calls: a call that names a missing unit disables nothing.
+    `--uninstall` removes the switch unit it wrote and the autovt links of tty3 to
+    tty5 that point to vtium@.service, and gives the VTs back to getty. `--repair` knows these links. Checked by
     tests/install-sh/suite_vtium_display_manager.test.sh and
     tests/install-sh/suite_console_layout.test.sh.
     """

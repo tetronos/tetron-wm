@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Changed
+- A re-run of the suite installer keeps a console on the VT it is on; it no longer moves one from tty1 or tty2 to tty3. To move it, run the script with `--uninstall`, then again without it.
+
+### Fixed
+- Setting up vtium with `--vt 1` now turns off the plain login there on a machine without kmscon.
+
 ## [0.15.51] — 2026-12-15
 
 ### Added
