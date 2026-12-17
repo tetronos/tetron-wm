@@ -8,12 +8,14 @@
 #   curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash
 #
 # Common setups (pick one from the menu, or pass --profile):
-#   gui        a machine with a desktop: tetron-wm in a terminal window.
-#              Installs the binary + config only.
-#   console    a VC tty with VTium (or kmscon: truecolor + mouse) and a normal
-#              login prompt. You log in and run `tetron-wm` yourself.
-#   login      the same, and tetron-wm starts after you log in (this is the
-#              default on a console-only box). Both then ask "Do you want to
+#   terminal   tetron-wm in a terminal: a window on a desktop, or over SSH to a
+#              machine with no display. No console changes. The default on a
+#              desktop and over SSH. (`--profile gui` is the older name.)
+#   console    the machine's own screen without a desktop: a VC tty with VTium
+#              (or kmscon: truecolor + mouse) and a normal login prompt. You log
+#              in and run `tetron-wm` yourself.
+#   login      the same, and tetron-wm starts after you log in (the default at
+#              the text console of a machine without a desktop). Both then ask "Do you want to
 #              log in automatically?" (default no).
 #   appliance  not in the menu, for scripts: the console and tetron-wm after the login
 #              (--appliance). Autologin only with --autologin: anyone at the keyboard
@@ -61,7 +63,7 @@
 #                    Defaults: wm=yes, config=yes, kmscon=yes on a console box
 #                    (no on a GUI box), console/autologin/autostart=NO unless
 #                    selected by a flag or --profile.
-#   --profile P      gui | console | login | appliance (see above)
+#   --profile P      terminal | console | login | appliance (see above)
 #   --all            wm + config + console program + console + autostart (=appliance)
 #   --wm / --no-wm             force the tetron-wm step on/off
 #   --config / --no-config     force the config-dir step on/off
@@ -208,7 +210,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-case "$PROFILE" in ""|gui|console|login|appliance) ;; *) die "--profile must be gui, console, login or appliance" ;; esac
+[ "$PROFILE" = gui ] && PROFILE=terminal   # the older name
+case "$PROFILE" in ""|terminal|console|login|appliance) ;; *) die "--profile must be terminal, console, login or appliance" ;; esac
 case "$CONSOLE_PROG" in ""|vtium|kmscon) ;; *) die "--console-program must be vtium, kmscon or auto" ;; esac
 # --kmscon alone keeps its old meaning: the kmscon console.
 [ "${KMSCON_FLAG:-0}" = 1 ] && [ -z "$CONSOLE_PROG" ] && CONSOLE_PROG=kmscon
@@ -1646,7 +1649,7 @@ apply_profile() {  # set any WANT_ flag the user has not already set on the comm
   local k v
   set_default() { eval "[ -n \"\$$1\" ] || $1=$2"; }
   case "$1" in
-    gui)       set_default WANT_KMSCON n; set_default WANT_CONSOLE n; set_default WANT_AUTOLOGIN n; set_default WANT_AUTOSTART n ;;
+    terminal)  set_default WANT_KMSCON n; set_default WANT_CONSOLE n; set_default WANT_AUTOLOGIN n; set_default WANT_AUTOSTART n ;;
     # console and login leave autologin unset: it is asked about below, default no.
     console)   set_default WANT_KMSCON y; set_default WANT_CONSOLE y; set_default WANT_AUTOSTART n ;;
     login)     set_default WANT_KMSCON y; set_default WANT_CONSOLE y; set_default WANT_AUTOSTART y ;;
@@ -1661,21 +1664,23 @@ main() {
   if [ "$REPAIR" = 1 ]; then do_repair; return; fi
   printf '%stetron-wm suite installer%s  (repo: %s, branch: %s)\n\n' "$B" "$N" "$REPO" "$BRANCH"
 
-  local gui_default=2
+  local use_default=3   # at the machine's text console: login prompt, then tetron-wm; never autologin
   if [ "$IS_LINUX" = 1 ]; then
-    is_graphical && gui_default=1 || gui_default=3   # 3 = login prompt, then tetron-wm; never autologin
+    if [ -n "${SSH_CONNECTION:-}" ] || is_graphical; then use_default=1; fi
     # Menu only when no profile and nothing console-related was given as a flag.
     if [ -z "$PROFILE" ] && [ "$HAVE_TTY" = 1 ] && [ -z "$WANT_KMSCON$WANT_CONSOLE$WANT_AUTOLOGIN$WANT_AUTOSTART" ]; then
-      choose "What are you setting up?" "$gui_default" \
-        "A desktop machine: tetron-wm in a terminal window  (gui)" \
-        "A text console (vtium or kmscon), normal login prompt, start tetron-wm yourself  (console)" \
-        "A text console (vtium or kmscon), normal login prompt, tetron-wm starts after you log in  (login)" \
+      choose "How will you use tetron-wm on this machine?" "$use_default" \
+        "In a terminal: a window on a desktop, or over SSH to a machine
+     with no display. Changes nothing else.  (terminal)" \
+        "On this machine's own screen, without a desktop: log in on a text
+     console and start tetron-wm yourself  (console)" \
+        "The same as 2, but tetron-wm starts after you log in  (login)" \
         "Custom: ask me about each piece"
-      case "$CHOICE" in 1) PROFILE=gui ;; 2) PROFILE=console ;; 3) PROFILE=login ;; esac
+      case "$CHOICE" in 1) PROFILE=terminal ;; 2) PROFILE=console ;; 3) PROFILE=login ;; esac
     fi
     [ -n "$PROFILE" ] && apply_profile "$PROFILE"
   else
-    PROFILE=gui; apply_profile gui
+    PROFILE=terminal; apply_profile terminal
   fi
 
   # Size: every user chooses; essentials is the default.

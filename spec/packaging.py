@@ -656,6 +656,22 @@ class SuiteConsoleLayout(Requirement):
     """
 
 
+class SuiteSetupQuestion(Requirement):
+    """REQUIREMENT-ID: WMINST-018
+
+    Depends on WMINST-017. The suite script first asks how tetron-wm will be used on
+    the machine: in a terminal (a window on a desktop, or over SSH to a machine with no
+    display; nothing but tetron-wm and its apps is set up), on the machine's own screen
+    with a login prompt, the same with tetron-wm started after the login, or custom.
+    The wording names both uses of the first choice, so a remote machine with no
+    display is not taken for a console setup. The default is the terminal over SSH
+    (SSH_CONNECTION) and on a desktop, else the console with tetron-wm started after
+    the login. The profiles are terminal, console, login and appliance; gui is the
+    older name of terminal and is still accepted. Checked by
+    tests/install-sh/suite_setup_question.test.sh.
+    """
+
+
 class ConsoleAutologinCommand(Requirement):
     """REQUIREMENT-ID: WMCON-001
 

@@ -29,7 +29,7 @@ The collections are the same everywhere: the suite installer's list, the `tetron
 
 ## Ways to install
 
-**The suite installer** (`install-tetron-wm-suite.sh`) is the front door. It installs tetron-wm, the apps of the collection you choose and, if you ask, the console setup. On Debian and Ubuntu it uses the `.deb` packages when the release has them, so apt manages tetron-wm and the whole app set; elsewhere it uses the system's package manager (dnf, pacman, Homebrew). Options: `--size minimal|essentials|recommended|extras` (`desktop` is read as essentials), `--profile gui|console|login|appliance`, `-y` (take every default), `--dry-run` (print the plan, change nothing), `--help`.
+**The suite installer** (`install-tetron-wm-suite.sh`) is the front door. It installs tetron-wm, the apps of the collection you choose and, if you ask, the console setup. On Debian and Ubuntu it uses the `.deb` packages when the release has them, so apt manages tetron-wm and the whole app set; elsewhere it uses the system's package manager (dnf, pacman, Homebrew). Options: `--size minimal|essentials|recommended|extras` (`desktop` is read as essentials), `--profile terminal|console|login|appliance`, `-y` (take every default), `--dry-run` (print the plan, change nothing), `--help`.
 
 **`install.sh`** installs tetron-wm only: the `.deb` on Debian and Ubuntu when the release has one, otherwise the prebuilt binary in `/usr/local/bin` (or `TETRON_WM_BIN_DIR`). When it finishes it prints the suite installer command for the apps.
 
@@ -100,11 +100,11 @@ The repository stays when you switch to binary. With an own build, Settings > Ab
 
 ## Console setups (Debian and Ubuntu)
 
-Asked by the suite installer as "What are you setting up?", or given with `--profile`:
+Asked by the suite installer as "How will you use tetron-wm on this machine?", or given with `--profile`. The default is terminal on a desktop and over SSH, and login at the text console of a machine without a desktop:
 
 | Setup | What it does |
 |---|---|
-| gui | A machine with a graphical desktop: tetron-wm runs in a terminal window. No console changes. |
+| terminal | tetron-wm runs in a terminal: a window on a desktop, or over SSH to a machine with no display. No console changes. `--profile gui` is the older name and still works. |
 | console | Installs kmscon (a console with truecolor and mouse) on a text console with a normal login prompt; you start `tetron-wm` yourself. |
 | login | The same, and tetron-wm starts after you log in on that console. |
 | appliance | The console and tetron-wm after the login on tty3. Only with `--appliance` (or `--profile appliance`); add `--autologin` to skip the password, and anyone at the keyboard gets your account. |
