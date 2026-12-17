@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.52] — 2026-12-17
+
 ### Added
 - `week_start` (`auto`, `sunday`, `monday`; Settings > Display > Calendar week starts) sets the first day of the week in the menubar calendar.
 - Apps that only work as root (iftop, nethogs, powertop, cfdisk, termshark and 15 more) start with sudo, or doas, which asks for the password in the window; before, the window closed at once. An error stays on the screen until Enter. `root = true` or `false` on a `[[launcher]]` or `[[desktop_pins]]` entry sets it for your own.
@@ -19,7 +21,7 @@ carry user-visible feature work and the occasional breaking config change.
 
 ### Fixed
 - The launcher lists an app only when its own command is installed, not when some program has the app's name.
-- Catalog from tetron-appstore 0.15.8: a same-named system program (mailcap's `edit`, mtools' `mcat`, SoX's `play`, nmap's `nping`) is no longer listed as the app, moc starts `mocp`, mosh, catt and fbi count as command-line tools, tig asks for a folder, and helm (a timer, taken for Kubernetes Helm) is removed.
+- Catalog from tetron-appstore 0.15.9: a same-named system program (mailcap's `edit`, mtools' `mcat`, SoX's `play`, nmap's `nping`) is no longer listed as the app, moc starts `mocp`, mosh, catt and fbi count as command-line tools, tig asks for a folder, and helm (a timer, taken for Kubernetes Helm) is removed.
 - Setting up vtium with `--vt 1` now turns off the plain login there on a machine without kmscon.
 
 ## [0.15.51] — 2026-12-15
