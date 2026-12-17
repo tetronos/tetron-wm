@@ -23,6 +23,7 @@ pub fn detect_installed() -> Vec<AppEntry> {
             requires_cwd,
             cwd: None,
             cli: Some(c.cli),
+            root: None,
             warn: None,
         });
         for v in &c.variants {
@@ -36,6 +37,7 @@ pub fn detect_installed() -> Vec<AppEntry> {
                 // Variants launch exactly as declared, not through the CLI
                 // help-then-shell wrapper.
                 cli: None,
+                root: None,
                 warn: v.warn.clone(),
             });
         }

@@ -947,6 +947,7 @@ fn cli_flagged_launcher_app_wraps_in_shell() {
         requires_cwd: None,
         cwd: None,
         cli: Some(true),
+        root: None,
         warn: None,
     });
     let mut core = SessionCore::new(80, 24, cfg);
@@ -977,6 +978,7 @@ fn non_cli_launcher_app_launches_bare_binary() {
         requires_cwd: None,
         cwd: None,
         cli: Some(false),
+        root: None,
         warn: None,
     });
     let mut core = SessionCore::new(80, 24, cfg);
@@ -1005,6 +1007,7 @@ fn warn_flagged_launcher_app_opens_dialog_then_launches_on_confirm() {
         requires_cwd: None,
         cwd: None,
         cli: None,
+        root: None,
         warn: Some("careful?".into()),
     });
     let mut core = SessionCore::new(80, 24, cfg);
@@ -1037,6 +1040,7 @@ fn warn_flagged_launcher_app_cancel_does_not_launch() {
         requires_cwd: None,
         cwd: None,
         cli: None,
+        root: None,
         warn: Some("careful?".into()),
     });
     let mut core = SessionCore::new(80, 24, cfg);
@@ -1073,6 +1077,42 @@ fn bare_cli_launch_via_client_msg_wraps_in_shell() {
     assert!(script.contains("'gum' --help"), "script: {script}");
     assert!(script.contains("exec \"${SHELL:-sh}\""), "script: {script}");
     core.shutdown();
+}
+
+/// An app that needs root starts through the sudo script: one the catalog marks, with no
+/// arguments, or an entry with `root = true`. `root = false` starts it as it is. The
+/// commands do not exist or do nothing, so no test runs a program as root.
+#[test]
+fn apps_that_need_root_start_with_sudo() {
+    let launched = |core: &mut SessionCore| {
+        let (cmd, args) = core.focused_app_launch_cmd_for_test().expect("app launched");
+        core.shutdown();
+        (cmd, args.get(1).cloned().unwrap_or_default())
+    };
+    let entry = |command: &str, args: &[&str], root| tetron_wm::config::AppEntry {
+        name: "App".into(),
+        command: command.into(),
+        args: args.iter().map(|a| a.to_string()).collect(),
+        cli: Some(false),
+        root,
+        ..Default::default()
+    };
+    for (e, sudo) in [
+        (entry("/nonexistent/iftop", &[], None), true),
+        (entry("true", &["-i", "a b"], Some(true)), true),
+        (entry("true", &[], None), false),
+    ] {
+        let mut core = SessionCore::new(80, 24, Config::default());
+        core.launch_entry_for_test(e.clone());
+        let (cmd, script) = launched(&mut core);
+        assert_eq!(cmd == "sh" && script.contains("as=sudo"), sudo, "{e:?}: {cmd} {script}");
+        if !e.args.is_empty() {
+            assert!(script.contains("$as \"$p\" '-i' 'a b'; s=$?"), "{script}");
+        }
+    }
+    let mut core = SessionCore::new(80, 24, Config::default());
+    core.apply(ClientMsg::Launch { name: "iftop".into(), command: "/nonexistent/iftop".into(), args: vec![], cwd_prompt: false });
+    assert!(launched(&mut core).1.contains("as=sudo"), "tetron-wm launch, the Store and desktop pins too");
 }
 
 /// Explicit args mean an intentional invocation — `tetron-wm launch gum choose a`
@@ -1410,6 +1450,7 @@ fn wheel_scrolls_the_working_directory_picker() {
         requires_cwd: Some(true),
         cwd: None,
         cli: None,
+        root: None,
         warn: None,
     });
     let mut core = SessionCore::new(80, 24, cfg);

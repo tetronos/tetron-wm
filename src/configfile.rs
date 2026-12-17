@@ -274,6 +274,7 @@ claude = \"orange\"
             requires_cwd: None,
             cwd: None,
             cli: None,
+            root: None,
             warn: None,
         });
         c.natural_scroll = !c.natural_scroll; // a brand-new root key after the tables exist

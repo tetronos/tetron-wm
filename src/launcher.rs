@@ -82,6 +82,7 @@ fn system_entry(name: &str, command: &str) -> AppEntry {
         requires_cwd: None,
         cwd: None,
         cli: None,
+        root: None,
         warn: None,
     }
 }
@@ -822,6 +823,7 @@ fn shell_entry() -> AppEntry {
         requires_cwd: None,
         cwd: None,
         cli: None,
+        root: None,
         warn: None,
     }
 }
@@ -893,7 +895,7 @@ mod tests {
     use super::*;
 
     fn app(name: &str, cat: &str) -> AppEntry {
-        AppEntry { name: name.into(), command: name.into(), args: vec![], category: Some(cat.into()), requires_cwd: None, cwd: None, cli: None, warn: None }
+        AppEntry { name: name.into(), command: name.into(), args: vec![], category: Some(cat.into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None }
     }
 
     fn many() -> Vec<AppEntry> {
@@ -978,7 +980,7 @@ mod tests {
         let power = AppEntry {
             name: "Reboot".into(), command: "@reboot".into(), args: vec![],
             category: Some(POWER_CATEGORY.into()),
-            requires_cwd: None, cwd: None, cli: None, warn: None,
+            requires_cwd: None, cwd: None, cli: None, root: None, warn: None,
         };
         let mut l = Launcher::new(vec![app("Ccc", "Tools"), app("bbb", "Games"), app("Aaa", "Games"), power]);
         l.toggle_menu();
@@ -997,7 +999,7 @@ mod tests {
         let files = AppEntry {
             name: "Files on box".into(), command: "@rfiles".into(), args: vec!["box".into()],
             category: Some(REMOTE_FILES_CATEGORY.into()),
-            requires_cwd: None, cwd: None, cli: None, warn: None,
+            requires_cwd: None, cwd: None, cli: None, root: None, warn: None,
         };
         let mut l = Launcher::new(vec![app("Aaa", "Games"), files]);
         l.toggle_menu();
@@ -1128,7 +1130,7 @@ mod tests {
         let power = |name: &str, cmd: &str| AppEntry {
             name: name.into(), command: cmd.into(), args: vec![],
             category: Some(POWER_CATEGORY.into()),
-            requires_cwd: None, cwd: None, cli: None, warn: None,
+            requires_cwd: None, cwd: None, cli: None, root: None, warn: None,
         };
         let mut l = Launcher::new(vec![
             app("Aaa", "Games"),
@@ -1170,7 +1172,7 @@ mod tests {
     #[test]
     fn tall_menu_panel_fits_screen_and_hides_offscreen_rows() {
         let apps: Vec<AppEntry> = (0..60)
-            .map(|i| AppEntry { name: format!("app{i:02}"), command: "true".into(), args: vec![], category: Some("Big".into()), requires_cwd: None, cwd: None, cli: None, warn: None })
+            .map(|i| AppEntry { name: format!("app{i:02}"), command: "true".into(), args: vec![], category: Some("Big".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None })
             .collect();
         let mut l = Launcher::new(apps);
         l.toggle_menu();

@@ -3059,17 +3059,17 @@ or a remote-side error — its authorized_keys was left untouched)",
     /// user put in the config is always in the first.
     fn build_launcher_apps(cfg: &Config, systems: &[crate::systems::RemoteSystem]) -> (Vec<AppEntry>, Vec<AppEntry>) {
         // Pinned tetron-wm actions first (open the store / settings windows).
-        let cast_entry = crate::cast::available(cfg).then(|| AppEntry { name: "Cast desktop".into(), command: "@cast".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None });
+        let cast_entry = crate::cast::available(cfg).then(|| AppEntry { name: "Cast desktop".into(), command: "@cast".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None });
         let mut apps = vec![
-            AppEntry { name: "Store".into(), command: "@store".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Settings".into(), command: "@settings".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Files".into(), command: "@files".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Logs".into(), command: "@logs".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Activity".into(), command: "@activity".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Clipboard".into(), command: "@clipboard".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Screenshot".into(), command: "@screenshot".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Screensaver".into(), command: "@screensaver".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
-            AppEntry { name: "Help".into(), command: "@help".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, warn: None },
+            AppEntry { name: "Store".into(), command: "@store".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Settings".into(), command: "@settings".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Files".into(), command: "@files".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Logs".into(), command: "@logs".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Activity".into(), command: "@activity".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Clipboard".into(), command: "@clipboard".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Screenshot".into(), command: "@screenshot".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Screensaver".into(), command: "@screensaver".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
+            AppEntry { name: "Help".into(), command: "@help".into(), args: vec![], category: Some("tetron-wm".into()), requires_cwd: None, cwd: None, cli: None, root: None, warn: None },
         ];
         apps.extend(cast_entry);
         // Suspend / Reboot / Power off: the launcher's bottom "Power" submenu,
@@ -3084,6 +3084,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                     requires_cwd: None,
                     cwd: None,
                     cli: None,
+                    root: None,
                     warn: None,
                 });
             }
@@ -3098,6 +3099,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 requires_cwd: None,
                 cwd: None,
                 cli: None,
+                root: None,
                 warn: None,
             });
         }
@@ -3595,6 +3597,8 @@ or a remote-side error — its authorized_keys was left untouched)",
                     && (crate::catalog::is_cli(&command) || crate::catalog::is_cli(&name))
                 {
                     cli_wrap(&command, &args)
+                } else if args.is_empty() && crate::catalog::needs_root(&command) {
+                    as_root(&name, &command, &args)
                 } else {
                     (command, args)
                 };
@@ -5570,6 +5574,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                     requires_cwd: None,
                     cwd: None,
                     cli: None,
+                    root: None,
                     warn: None,
                 });
             }
@@ -5596,6 +5601,12 @@ or a remote-side error — its authorized_keys was left untouched)",
         if self.desktop.overlay_commit() {
             self.reload_desktop();
         }
+    }
+
+    /// Start a launcher entry as a click does (integration tests).
+    #[doc(hidden)]
+    pub fn launch_entry_for_test(&mut self, e: AppEntry) {
+        self.launch_entry(e);
     }
 
     /// Activate a launcher entry: open the store/settings for the pinned tetron-wm
@@ -5651,7 +5662,12 @@ or a remote-side error — its authorized_keys was left untouched)",
             "@reboot" => self.confirm_power(crate::powermenu::PowerAction::Reboot),
             "@poweroff" => self.confirm_power(crate::powermenu::PowerAction::PowerOff),
             _ => {
-                let cli = e.cli.unwrap_or(false);
+                let mut e = e;
+                let root = e.root.unwrap_or_else(|| e.args.is_empty() && crate::catalog::needs_root(&e.command));
+                if root {
+                    (e.command, e.args) = as_root(&e.name, &e.command, &e.args);
+                }
+                let cli = !root && e.cli.unwrap_or(false);
                 let requires_cwd = e.requires_cwd.unwrap_or(false);
                 if let Some(message) = e.warn {
                     // A warn-flagged entry (e.g. the Claude Code "skip
@@ -7362,6 +7378,11 @@ or a remote-side error — its authorized_keys was left untouched)",
     }
 }
 
+/// The command that runs an app with sudo or doas, as the Store does (ASCAT-033).
+fn as_root(name: &str, command: &str, args: &[String]) -> (String, Vec<String>) {
+    ("sh".into(), vec!["-c".into(), crate::catalog::root_script(name, command, args)])
+}
+
 /// Rewrite a CLI-flagged app's command/args into the `sh -lc` wrapper: run the
 /// bare binary with `--help` so its usage is visible immediately, then drop
 /// into the user's shell (tool still on `$PATH`, ready to invoke properly).
@@ -7848,7 +7869,7 @@ mod tests {
     fn entry_for(cmd: &str) -> crate::config::AppEntry {
         crate::config::AppEntry {
             name: cmd.into(), command: cmd.into(), args: Vec::new(), category: None,
-            requires_cwd: None, cwd: None, cli: None, warn: None,
+            requires_cwd: None, cwd: None, cli: None, root: None, warn: None,
         }
     }
 
@@ -8024,7 +8045,7 @@ mod tests {
     fn power_menu_false_still_allows_detach_reload_quit() {
         let entry = |cmd: &str| crate::config::AppEntry {
             name: cmd.into(), command: cmd.into(), args: Vec::new(), category: None,
-            requires_cwd: None, cwd: None, cli: None, warn: None,
+            requires_cwd: None, cwd: None, cli: None, root: None, warn: None,
         };
         let cfg = crate::config::Config { power_menu: false, ..Default::default() };
         let mut core = SessionCore::new(80, 24, cfg);
@@ -8047,6 +8068,7 @@ mod tests {
             requires_cwd: None,
             cwd: None,
             cli: None,
+            root: None,
             warn: None,
         };
         let mut core = SessionCore::new(80, 24, crate::config::Config::default());

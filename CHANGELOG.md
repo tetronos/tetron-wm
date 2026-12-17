@@ -8,6 +8,7 @@ carry user-visible feature work and the occasional breaking config change.
 
 ### Added
 - `week_start` (`auto`, `sunday`, `monday`; Settings > Display > Calendar week starts) sets the first day of the week in the menubar calendar.
+- Apps that only work as root (iftop, nethogs, powertop, cfdisk, termshark and 15 more) start with sudo, or doas, which asks for the password in the window; before, the window closed at once. An error stays on the screen until Enter. `root = true` or `false` on a `[[launcher]]` or `[[desktop_pins]]` entry sets it for your own.
 - `launcher_cli` (`search`, `menu`, `hide`; Settings > Launcher > CLI tools) sets where installed command-line tools are listed.
 
 ### Changed

@@ -387,6 +387,9 @@ kilo = "yellow"
 ##   requires_cwd true = ask for a working directory on launch
 ##   cli          true = a one-shot CLI tool: run via a shell so its output stays
 ##                visible instead of the window vanishing
+##   root         true = run it with sudo (or doas), which asks for your password in
+##                the window; false = never. Unset: apps known to need root do
+##                (not read for [[apps]])
 ##   warn         confirmation text shown before launching
 ## Example: a shell and htop at every start.
 #[[apps]]
