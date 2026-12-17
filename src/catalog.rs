@@ -7,14 +7,13 @@ pub use tetron_catalog::*;
 
 use crate::config::AppEntry;
 
-/// Return catalog apps whose binary is present on the current `$PATH`, plus
+/// Return catalog apps that are installed and have a command to start, plus
 /// one extra entry per declared [`Variant`] of each installed app (e.g. the
 /// Claude Code "⚠️" skip-permissions flavor) — data-driven, no per-app
 /// special-casing here.
 pub fn detect_installed() -> Vec<AppEntry> {
-    let bins = installed_bins();
     let mut entries = Vec::new();
-    for c in catalog().iter().filter(|c| bins.contains(&c.bin) || bins.contains(&c.name.to_lowercase())) {
+    for c in catalog().iter().filter(|c| c.launchable() && app_installed(c)) {
         let requires_cwd = Some(recipe(&c.name).map(|r| r.requires_cwd).unwrap_or(false));
         entries.push(AppEntry {
             name: c.name.clone(),
@@ -76,6 +75,15 @@ mod tests {
         assert!(variant.warn.as_deref().unwrap_or("").contains("--dangerously-skip-permissions"));
 
         // Leave the cache empty so a later real scan repopulates it lazily.
+
+        // A program that only has the app's name is not the app.
+        let has = |bins: &[&str], name: &str| {
+            set_installed_bins(Some(bins.iter().map(|b| b.to_string()).collect()));
+            detect_installed().iter().any(|e| e.name == name)
+        };
+        let app = catalog().iter().find(|c| c.launchable() && !c.name.eq_ignore_ascii_case(&c.bin)).expect("an app named unlike its command");
+        assert!(!has(&[&app.name.to_lowercase()], &app.name), "{}", app.name);
+        assert!(has(&[&app.bin], &app.name), "{}", app.name);
         set_installed_bins(None);
     }
 
