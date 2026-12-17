@@ -451,6 +451,8 @@ pub struct Tray {
     open: Option<(SegmentKind, i32)>,
     /// Months the calendar popover is offset from the current month (◂ ▸ nav).
     cal_offset: i32,
+    /// The `week_start` setting: the calendar's first column (empty is auto).
+    week_start: String,
     /// Pending bell notifications, newest first.
     notifs: Vec<Notif>,
     /// `[tray_tools]` overrides for the popovers' Open rows.
@@ -529,6 +531,11 @@ impl Tray {
     /// Set the `[tray_tools]` config (call on startup and config change).
     pub fn set_tools(&mut self, tools: crate::traytools::TrayTools) {
         self.tools = tools;
+    }
+
+    /// Set the `week_start` config (call on startup and config change).
+    pub fn set_week_start(&mut self, setting: &str) {
+        self.week_start = setting.to_string();
     }
 
     /// The kind whose popover is currently open, if any.
@@ -1086,7 +1093,8 @@ impl Tray {
         }
         let t = crate::theme::current();
         let (year, month) = crate::calendar::add_months(c.year, c.month, self.cal_offset);
-        let weeks = crate::calendar::month_grid(year, month);
+        let week_start = crate::calendar::week_start(&self.week_start);
+        let weeks = crate::calendar::month_grid(year, month, week_start);
         // Upcoming events (khal): mark their days in the grid and list a few.
         let listed: Vec<&crate::system::CalEvent> = st.events.iter().take(3).collect();
         let app = calendar_app(&self.tools, &crate::catalog::is_installed);
@@ -1101,7 +1109,7 @@ impl Tray {
         buf.write_str(2, 1, "◂", t.accent, t.window_bg);
         buf.write_str(tx, 1, &title, t.accent, t.window_bg);
         buf.write_str(box_w - 3, 1, "▸", t.accent, t.window_bg);
-        buf.write_str(2, 2, "Mo Tu We Th Fr Sa Su", t.dim, t.window_bg);
+        buf.write_str(2, 2, &crate::calendar::week_heading(week_start), t.dim, t.window_bg);
         for (wi, week) in weeks.iter().enumerate() {
             let y = 3 + wi as i32;
             for (di, day) in week.iter().enumerate() {

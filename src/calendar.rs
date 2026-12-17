@@ -55,10 +55,104 @@ pub fn month_name(month: u32) -> &'static str {
     NAMES[((month.clamp(1, 12)) - 1) as usize]
 }
 
-/// The weeks of a month as rows of `Option<day>`, Monday-first. Leading/trailing
-/// `None`s pad the first/last week so every row has exactly 7 entries.
-pub fn month_grid(year: i32, month: u32) -> Vec<[Option<u32>; 7]> {
-    let first_wd = weekday(year, month, 1) as usize;
+/// The choices of the `week_start` setting.
+pub const WEEK_STARTS: [&str; 3] = ["auto", "sunday", "monday"];
+
+const MONDAY: u32 = 0;
+const SUNDAY: u32 = 6;
+
+/// The first day of the week (Monday = 0 … Sunday = 6) for a `week_start` setting.
+/// "auto", and any other word, is the system's.
+pub fn week_start(setting: &str) -> u32 {
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "sunday" => SUNDAY,
+        "monday" => MONDAY,
+        _ => system_week_start(),
+    }
+}
+
+/// The system's first day of the week, read once; Sunday when it can not tell.
+fn system_week_start() -> u32 {
+    static DAY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *DAY.get_or_init(|| read_system_week_start().unwrap_or(SUNDAY))
+}
+
+/// glibc: the LC_TIME locale of the environment. `None` when that locale is not installed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn read_system_week_start() -> Option<u32> {
+    // langinfo.h: _NL_TIME_WEEK_1STDAY (a date such as 19971130) and
+    // _NL_TIME_FIRST_WEEKDAY (1 = the weekday of that date).
+    const WEEK_1STDAY: libc::nl_item = 0x20066;
+    const FIRST_WEEKDAY: libc::nl_item = 0x20068;
+    // SAFETY: the locale is checked for null and freed after the last use. glibc returns
+    // FIRST_WEEKDAY as a pointer to one byte and WEEK_1STDAY as a 32-bit value in the pointer.
+    unsafe {
+        let loc = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if loc.is_null() {
+            return None;
+        }
+        let first = libc::nl_langinfo_l(FIRST_WEEKDAY, loc);
+        let first = if first.is_null() { 0 } else { *first as u8 };
+        let origin = libc::nl_langinfo_l(WEEK_1STDAY, loc) as usize as u32;
+        libc::freelocale(loc);
+        locale_week_start(origin, first)
+    }
+}
+
+/// CoreFoundation's calendar of the user: System Settings' first day of week, else the region's.
+#[cfg(target_os = "macos")]
+fn read_system_week_start() -> Option<u32> {
+    use std::ffi::c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFCalendarCopyCurrent() -> *mut c_void;
+        fn CFCalendarGetFirstWeekday(calendar: *mut c_void) -> isize;
+        fn CFRelease(object: *const c_void);
+    }
+    // SAFETY: the calendar is checked for null and released once, after its only use.
+    let first = unsafe {
+        let cal = CFCalendarCopyCurrent();
+        if cal.is_null() {
+            return None;
+        }
+        let first = CFCalendarGetFirstWeekday(cal);
+        CFRelease(cal);
+        first
+    };
+    // 1 = Sunday … 7 = Saturday.
+    (1..=7).contains(&first).then(|| (first as u32 + 5) % 7)
+}
+
+#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
+fn read_system_week_start() -> Option<u32> {
+    None
+}
+
+/// A glibc locale's first day of the week: `first` counts from 1 at the weekday of the
+/// date `origin` (yyyymmdd).
+#[cfg_attr(not(all(target_os = "linux", target_env = "gnu")), allow(dead_code))]
+fn locale_week_start(origin: u32, first: u8) -> Option<u32> {
+    let (y, m, d) = (origin / 10_000, origin / 100 % 100, origin % 100);
+    let valid = (1..=7).contains(&first) && (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d);
+    valid.then(|| (weekday(y as i32, m, d) + first as u32 - 1) % 7)
+}
+
+/// English name of a weekday (Monday = 0 … Sunday = 6).
+pub fn weekday_name(day: u32) -> &'static str {
+    const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    NAMES[(day % 7) as usize]
+}
+
+/// The two-letter day names of a week that starts on `start`, as the grid's heading.
+pub fn week_heading(start: u32) -> String {
+    (0..7).map(|i| &weekday_name(start + i)[..2]).collect::<Vec<_>>().join(" ")
+}
+
+/// The weeks of a month as rows of `Option<day>`, the first column being the weekday
+/// `start` (Monday = 0 … Sunday = 6). Leading/trailing `None`s pad the first/last week so
+/// every row has exactly 7 entries.
+pub fn month_grid(year: i32, month: u32, start: u32) -> Vec<[Option<u32>; 7]> {
+    let first_wd = ((weekday(year, month, 1) + 7 - start % 7) % 7) as usize;
     let n = days_in_month(year, month);
     let mut weeks = Vec::new();
     let mut row = [None; 7];
@@ -111,7 +205,7 @@ mod tests {
 
     #[test]
     fn june_2026_grid_shape() {
-        let g = month_grid(2026, 6);
+        let g = month_grid(2026, 6, MONDAY);
         // June 2026 starts on a Monday and has 30 days → 5 rows, no leading pad.
         assert_eq!(g.len(), 5);
         assert_eq!(g[0][0], Some(1));
@@ -125,9 +219,57 @@ mod tests {
     #[test]
     fn padded_first_week() {
         // Feb 2026 starts on a Sunday → six leading Nones.
-        let g = month_grid(2026, 2);
+        let g = month_grid(2026, 2, MONDAY);
         assert_eq!(&g[0][..6], &[None; 6]);
         assert_eq!(g[0][6], Some(1));
         assert_eq!(days_in_month(2026, 2), 28);
+    }
+
+    /// Whatever day the week starts on, every date stands under its own weekday's name.
+    #[test]
+    fn every_date_is_under_its_weekday_for_every_start() {
+        for start in 0..7 {
+            let heading = week_heading(start);
+            let names: Vec<&str> = heading.split(' ').collect();
+            for month in 1..=12 {
+                let grid = month_grid(2026, month, start);
+                let days: Vec<u32> = grid.iter().flatten().flatten().copied().collect();
+                assert_eq!(days, (1..=days_in_month(2026, month)).collect::<Vec<_>>());
+                for row in &grid {
+                    assert!(row.iter().any(Option::is_some), "no empty week");
+                    for (col, day) in row.iter().enumerate() {
+                        if let Some(d) = day {
+                            assert!(weekday_name(weekday(2026, month, *d)).starts_with(names[col]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn headings() {
+        assert_eq!(week_heading(SUNDAY), "Su Mo Tu We Th Fr Sa");
+        assert_eq!(week_heading(MONDAY), "Mo Tu We Th Fr Sa Su");
+        assert_eq!(week_heading(5), "Sa Su Mo Tu We Th Fr");
+    }
+
+    #[test]
+    fn locale_values() {
+        assert_eq!(locale_week_start(19971130, 1), Some(SUNDAY), "en_US, C");
+        assert_eq!(locale_week_start(19971130, 2), Some(MONDAY), "en_GB, de_DE");
+        assert_eq!(locale_week_start(19971130, 7), Some(5), "ar_EG: Saturday");
+        assert_eq!(locale_week_start(19971201, 1), Some(MONDAY), "weeks counted from a Monday");
+        assert_eq!(locale_week_start(19971130, 0), None);
+        assert_eq!(locale_week_start(0, 1), None);
+    }
+
+    #[test]
+    fn setting_wins_over_the_system() {
+        assert_eq!(week_start("sunday"), SUNDAY);
+        assert_eq!(week_start(" Monday "), MONDAY);
+        assert_eq!(week_start("auto"), system_week_start());
+        assert_eq!(week_start("nonsense"), system_week_start());
+        assert!(system_week_start() < 7);
     }
 }

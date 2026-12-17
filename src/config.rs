@@ -148,6 +148,9 @@ pub struct Config {
     /// thumbnails where the terminal shows Kitty graphics, else the `icon_style`
     /// glyphs), "cells" (always the `icon_style` glyphs). Settings > Appearance.
     pub desktop_icons: String,
+    /// First day of the week in the menubar calendar: "auto" (the system's), "sunday" or
+    /// "monday". Settings > Display.
+    pub week_start: String,
     /// The Chromecast for the right-click "Cast to Chromecast": a device name
     /// or IP, as catt's `-d` takes it. Empty = catt's own default device.
     pub cast_device: String,
@@ -444,6 +447,7 @@ impl Default for Config {
             console_text_size: "default".into(),
             wallpaper_mode: "auto".into(),
             desktop_icons: "auto".into(),
+            week_start: "auto".into(),
             cast_device: String::new(),
             cast_command: String::new(),
             cast_fps: 15,
