@@ -143,7 +143,7 @@ tetron-wm draws everything as cells, so it also runs on a raw Linux console. For
 curl -fsSL https://tetronos.github.io/tetron-wm/install.sh | bash
 ```
 
-It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile gui`, `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan. For scripts, `--appliance` sets up the console with tetron-wm starting after the login.
+It asks before every step, is safe to re-run, and `--uninstall` puts your login console back (`--repair` fixes a machine that an earlier run left hanging at the boot splash screen). Choose `--profile terminal` (a window on a desktop, or over SSH; no console changes), `console` (a login prompt, you start tetron-wm) or `login` (a login prompt, tetron-wm starts after you log in); it then asks "Do you want to log in automatically?" (default no, `--autologin` to say yes), and use `--dry-run` to preview the plan. For scripts, `--appliance` sets up the console with tetron-wm starting after the login.
 
 The console layout is the same as on TetronOS:
 
