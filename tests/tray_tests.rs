@@ -108,8 +108,33 @@ fn clock_popover_is_a_calendar_with_month_nav() {
 #[test]
 fn calendar_grid_marks_today() {
     // June 2026: the 4th is a Thursday — the calendar must place it in column 3.
-    let weeks = tetron_wm::calendar::month_grid(2026, 6);
+    let weeks = tetron_wm::calendar::month_grid(2026, 6, 0);
     assert_eq!(weeks[0][3], Some(4));
+}
+
+/// `week_start` moves the heading and the days together; today and event days stay marked.
+#[test]
+fn calendar_week_start_setting() {
+    use tetron_wm::system::CalEvent;
+    let mut st = sample();
+    (st.clock.year, st.clock.month, st.clock.day) = (2026, 6, 4); // a Thursday
+    st.events = vec![CalEvent { year: 2026, month: 6, day: 9, text: "dentist".into() }]; // a Tuesday
+    let mut tray = Tray::new();
+    tray.force_open(SegmentKind::Clock);
+    for (setting, heading, today_x, event_x) in
+        [("sunday", "Su Mo Tu We Th Fr Sa", 2 + 4 * 3, 2 + 2 * 3), ("monday", "Mo Tu We Th Fr Sa Su", 2 + 3 * 3, 2 + 3)]
+    {
+        tray.set_week_start(setting);
+        let r = tray.render(100, 30, &st);
+        let buf = &r.layers[0].buf;
+        let text = |x: i32, y: i32, n: i32| (x..x + n).filter_map(|x| buf.get(x, y)).map(|c| c.ch).collect::<String>();
+        assert_eq!(text(2, 2, 20), heading);
+        assert_eq!(text(today_x, 3, 2), " 4", "{setting}: today's column");
+        let plain = buf.get(2, 1).unwrap().bg;
+        assert_ne!(buf.get(today_x, 3).unwrap().bg, plain, "{setting}: today is highlighted");
+        assert_eq!(text(event_x, 4, 2), " 9", "{setting}: the event's column");
+        assert!(buf.get(event_x, 4).unwrap().attrs.underline, "{setting}: the event day is underlined");
+    }
 }
 
 #[test]

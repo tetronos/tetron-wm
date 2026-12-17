@@ -761,7 +761,7 @@ impl Settings {
             CLIPBOARD => 10,                           // clipboard: history, disk, selections, size, shims, osc52 read, fake display, expiry, max item, clear
             TERMINAL => 6,                            // terminal: preset, background, foreground, preview, save, revert
             SOUND => 4,                        // sound: volume, mute, output, mixer
-            DISPLAY => self.brightness.is_some() as usize + 1, // [brightness, when there is a backlight,] console text size
+            DISPLAY => self.brightness.is_some() as usize + 2, // [brightness, when there is a backlight,] console text size, calendar week start
             APP_COLLECTIONS => 1,                      // the collections dialog
             CAST => 2 + self.cast_missing() as usize,           // cast: device, updates per second [, install casttui]
             DICTATION => 6 + self.dictation_missing() as usize, // dictation: on/off, mode, pause, enter word, threads, download models [, install tetron-stt]
@@ -1221,7 +1221,7 @@ impl Settings {
                 self.action = Some(SettingsAction::SetOutput(self.outputs[next].id));
             }
             (SOUND, 3) if dir == 0 => self.action = Some(SettingsAction::OpenMixer),
-            // Console text size: the last row (after Brightness when there is
+            // Console text size: the first row (after Brightness when there is
             // a backlight); Enter opens the list, Left / Right cycle (as Theme).
             (DISPLAY, k) if k == self.console_size_row() && dir == 0 => self.open_console_size_picker(),
             (DISPLAY, k) if k == self.console_size_row() => {
@@ -1231,6 +1231,10 @@ impl Settings {
                 let i = all.iter().position(|v| *v == cur).unwrap_or(0);
                 let next = if dir == -1 { (i + all.len() - 1) % all.len() } else { (i + 1) % all.len() };
                 self.cfg.console_text_size = all[next].name().to_string();
+            }
+            (DISPLAY, k) if k == self.console_size_row() + 1 => {
+                let cur = self.cfg.week_start.clone();
+                self.cfg.week_start = cycle(&crate::calendar::WEEK_STARTS, &cur, dir);
             }
             (DISPLAY, 0) if dir != 0 => {
                 if let Some(p) = self.brightness {
@@ -1805,13 +1809,14 @@ impl Settings {
     }
 
         fn render_display(&self, buf: &mut CellBuffer, cx: i32) {
-        // Rows: [Brightness,] Console text size; notes under them.
+        // Rows: [Brightness,] Console text size, Calendar week starts; notes under them.
         let size_row = self.brightness.is_some() as usize;
         if let Some(p) = self.brightness {
             self.row(buf, cx, 3, 0, "Brightness", format!("\u{25C2} {p}% \u{25B8}"));
         }
         self.row(buf, cx, 3 + size_row as i32, size_row, "Console text size", self.console_size_value());
-        let mut y = 5 + size_row as i32;
+        self.row(buf, cx, 4 + size_row as i32, size_row + 1, "Calendar week starts", format!("\u{25C2} {} \u{25B8}", week_start_name(&self.cfg.week_start)));
+        let mut y = 6 + size_row as i32;
         match self.brightness {
             Some(_) => {
                 buf.write_str(cx, y, "Brightness: Left / Right change it in 5% steps; leader -", pal_dim(), pal_bg());
@@ -2080,6 +2085,12 @@ const COLOR_CHOICES: [(&str, &str); 5] = [
 fn color_choice_name(v: &str) -> &'static str {
     let d = crate::display::ColorDepth::parse(v);
     COLOR_CHOICES.iter().find(|(c, _)| crate::display::ColorDepth::parse(c) == d).map_or("Auto", |(_, n)| n)
+}
+
+/// The Calendar week starts row's value; auto names the day it stands for.
+fn week_start_name(v: &str) -> String {
+    let day = crate::calendar::weekday_name(crate::calendar::week_start(v));
+    if matches!(v.trim().to_ascii_lowercase().as_str(), "sunday" | "monday") { day.into() } else { format!("Auto ({day})") }
 }
 
 /// The Desktop icons row's choices (`desktop_icons`), parsed like `image_viewer`.
@@ -3335,7 +3346,7 @@ mod tests {
         s.toggle();
         assert_eq!(s.take_action(), None, "Enter does nothing");
         s.brightness = None;
-        assert_eq!(s.item_count(), 1, "console text size only");
+        assert_eq!(s.item_count(), 2, "console text size and calendar week start");
         assert!(screen(&s).contains("No backlight"));
     }
 
@@ -3344,7 +3355,7 @@ mod tests {
         let mut s = Settings::new(Config::default());
         s.enter_section(DISPLAY);
         s.brightness = Some(50);
-        assert_eq!(s.item_count(), 2);
+        assert_eq!(s.item_count(), 3);
         assert!(screen(&s).contains("Console text size"));
         assert!(screen(&s).contains("Default"));
         s.sel = 1;
@@ -3359,7 +3370,7 @@ mod tests {
         s.brightness = None;
         s.sel = 0;
         s.toggle();
-        assert!(s.picker.is_some(), "Enter opens the list; the only row without a backlight");
+        assert!(s.picker.is_some(), "Enter opens the list; the first row without a backlight");
         s.cancel_edit();
         assert!(s.picker.is_none(), "Esc closes the list");
         s.cfg.console_text_size = "default".into();
@@ -3369,6 +3380,28 @@ mod tests {
         s.toggle();
         assert_eq!(s.config().console_text_size, "medium", "the list picks a size directly");
         assert!(s.picker.is_none());
+    }
+
+    #[test]
+    fn display_week_start_cycles_with_and_without_a_backlight() {
+        for (brightness, row) in [(None, 1), (Some(50), 2)] {
+            let mut s = Settings::new(Config::default());
+            s.enter_section(DISPLAY);
+            s.brightness = brightness;
+            s.sel = row;
+            assert!(screen(&s).contains("Calendar week starts"));
+            assert!(screen(&s).contains("Auto ("), "auto names the day it stands for");
+            for want in ["sunday", "monday", "auto"] {
+                s.right();
+                assert_eq!(s.config().week_start, want);
+            }
+            s.left();
+            assert_eq!(s.config().week_start, "monday", "Left wraps back");
+            assert!(screen(&s).contains("Monday"));
+            assert_eq!(s.take_action(), None, "a config change, no brightness action");
+            s.handle_click(Point::new(SIDEBAR_W + 2 + 34, 3 + row as i32), 100, 30);
+            assert_eq!(s.config().week_start, "auto", "a click cycles");
+        }
     }
 
     /// Display > Console text size: the words cycle, the list icon opens the list (as Theme).

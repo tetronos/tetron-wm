@@ -87,6 +87,9 @@ icon_style = "auto"
 ## Text of the menubar launcher button: up to 6 characters (centred), or
 ## "@session" to show the session name in a named session.
 launcher_label = "tetron"
+## First day of the week in the menubar calendar: "auto" (the system's: LC_TIME on
+## Linux, the region settings on macOS), "sunday" or "monday". Settings > Display.
+week_start = "auto"
 
 ## ── Wallpaper ─────────────────────────────────────────────────────────────
 ## Desktop wallpaper: "default" (the theme's own picture; empty means the same),

@@ -6,7 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- `week_start` (`auto`, `sunday`, `monday`; Settings > Display > Calendar week starts) sets the first day of the week in the menubar calendar.
+
 ### Changed
+- The menubar calendar starts the week on the system's first day (Sunday in the US, Monday in most of Europe) instead of always Monday. It is read from `LC_TIME` on Linux and the region settings on macOS.
 - The suite installer's first question is now "How will you use tetron-wm on this machine?". Its first choice says that it covers a desktop window and SSH to a machine with no display, and it is the default over SSH. The profile is called `terminal`; `--profile gui` still works.
 - A re-run of the suite installer keeps a console on the VT it is on; it no longer moves one from tty1 or tty2 to tty3. To move it, run the script with `--uninstall`, then again without it.
 

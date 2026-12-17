@@ -927,6 +927,7 @@ impl SessionCore {
             repaint: false,
         };
         core.tray.set_tools(core.cfg.tray_tools.clone());
+        core.tray.set_week_start(&core.cfg.week_start);
         // A long-lived apphost may predate a config edit made while the UI was down.
         core.push_terminal_colors();
         core.reload_desktop();
@@ -1274,6 +1275,7 @@ impl SessionCore {
     pub fn set_config_for_test(&mut self, cfg: Config) {
         self.cfg = cfg;
         self.tray.set_tools(self.cfg.tray_tools.clone());
+        self.tray.set_week_start(&self.cfg.week_start);
         self.apply_clipboard_config();
     }
 
@@ -4633,6 +4635,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             crate::fullscreen::set_enabled(self.cfg.fullscreen);
             crate::logfile::set_level(self.cfg.log_level);
             self.tray.set_tools(self.cfg.tray_tools.clone());
+            self.tray.set_week_start(&self.cfg.week_start);
             crate::theme::set(&self.cfg.theme);
             crate::iconset::set(self.cfg.icon_style);
             crate::openwith::set_extra(&self.cfg.open_with);
