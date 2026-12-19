@@ -101,7 +101,10 @@ impl WifiCache {
 }
 
 /// What the kernel says about the links, read without starting a process: interface state,
-/// rfkill switches, the default route and the WiFi signal in the four steps the bar shows.
+/// rfkill switches and the default route. Not the WiFi signal: without a process the kernel
+/// only tells it in `/proc/net/wireless`, and reading that file makes it print "uses wireless
+/// extensions which will stop working for Wi-Fi 7 hardware", which VTium shows over the desktop.
+/// The signal bars follow the reading of `nmcli` once a minute.
 fn link_signature() -> String {
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
     let mut parts = Vec::new();
@@ -116,25 +119,12 @@ fn link_signature() -> String {
         }
     }
     parts.sort();
-    parts.push(wifi_steps(&read("/proc/net/wireless".into())));
     parts.push(read("/proc/net/route".into()).lines().skip(1).filter_map(|l| {
         let mut f = l.split_whitespace();
         let (iface, dest, gw) = (f.next()?, f.next()?, f.next()?);
         (dest == "00000000").then(|| format!("{iface} {gw}"))
     }).collect::<Vec<_>>().join(";"));
     parts.join("\n")
-}
-
-/// `/proc/net/wireless` link quality (out of 70) per interface, in steps of a quarter.
-fn wifi_steps(text: &str) -> String {
-    text.lines()
-        .filter_map(|l| {
-            let (iface, rest) = l.split_once(':')?;
-            let quality: f32 = rest.split_whitespace().nth(1)?.trim_end_matches('.').parse().ok()?;
-            Some(format!("{} {}", iface.trim(), (quality / 17.5) as u8))
-        })
-        .collect::<Vec<_>>()
-        .join(";")
 }
 
 impl LinuxBackend {
@@ -456,13 +446,5 @@ mod wifi_cache_tests {
         read("b", Instant::now());
         read("b", Instant::now());
         assert_eq!(runs.get(), 5, "settling after a WiFi action");
-    }
-
-    #[test]
-    fn signal_is_compared_in_the_steps_the_bar_shows() {
-        let line = |q: u8| format!("Inter-| sta\n face | tus\nwlp2s0: 0000   {q}.  -31.  -256 0 0 0\n");
-        assert_eq!(wifi_steps(&line(60)), wifi_steps(&line(68)));
-        assert_ne!(wifi_steps(&line(60)), wifi_steps(&line(30)));
-        assert_eq!(wifi_steps("Inter-| sta\n face | tus\n"), "");
     }
 }
