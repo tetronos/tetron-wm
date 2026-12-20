@@ -90,7 +90,7 @@ impl Manager {
         match self {
             Manager::Appstore(b) => Some(Listing {
                 colls: parse_list(&run_json(b, &["list"])?)?,
-                sized: Path::new("/usr/bin/apt-get").exists(),
+                sized: crate::catalog::is_installed("apt-get"),
                 note: APPSTORE_NOTE,
             }),
             Manager::NixUpgrade(h) => Some(Listing {
