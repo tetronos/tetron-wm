@@ -166,6 +166,23 @@ fn bell_popover_rows_focus_and_clear() {
 }
 
 #[test]
+fn a_message_row_opens_the_message_not_only_its_window() {
+    use tetron_wm::tray::Notif;
+    let mut tray = Tray::new();
+    tray.notify(7, "shell".into(), "09:40".into());
+    tray.add_notif(Notif { win: Some(7), text: "Build: done - all green".into(), time: "09:41".into(), key: 3, ..Default::default() });
+    tray.force_open(SegmentKind::Bell);
+    let r = tray.render(100, 30, &sample());
+    assert!(screen_text(&r).contains("09:41 Build: done - all green"));
+    let intents: Vec<_> = r.hits.iter().map(|h| h.intent.clone()).collect();
+    assert_eq!(intents, [ControlIntent::NotifOpen(3), ControlIntent::NotifFocus(7), ControlIntent::NotifClear]);
+    for k in 10..100 {
+        tray.add_notif(Notif { key: k, ..Default::default() });
+    }
+    assert!(tray.notif_count() <= 50 && tray.notif(99).is_some() && tray.notif(3).is_none());
+}
+
+#[test]
 fn calendar_lists_upcoming_events() {
     let mut st = sample();
     st.events = vec![

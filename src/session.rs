@@ -537,6 +537,9 @@ pub enum ClientMsg {
     CastTv { device: Option<String>, #[serde(default)] browser: bool },
     /// One line about the cast (answered by the control thread).
     CastStatus,
+    /// `tetron-wm notify`: show a desktop notification. `pids` are the sender's
+    /// process and its parents, to find the window a click goes to.
+    Notify { note: crate::notify::Note, #[serde(default)] pids: Vec<u32> },
     /// `tetron-wm share`: the desktop as JSON lines on this connection until it
     /// closes (see [`crate::share`]; answered by the control thread).
     Share,
@@ -757,6 +760,14 @@ pub struct SessionCore {
     dictation: crate::dictation::DictationState,
     /// A tray click asked for this provider command (`toggle`); the next frame carries it.
     dictate_request: Option<&'static str>,
+    /// Notification cards now at the top right.
+    cards: crate::notify::Cards,
+    /// The last key given to a notification.
+    note_key: u64,
+    /// The D-Bus notification service (daemon only, see `notify_dbus`).
+    notify_bus: Option<crate::dbus::Service>,
+    /// A press on a card: its release belongs to the card too.
+    card_press: bool,
     /// A running Store Update list fetch (WMCAT-004).
     /// Modal "are you sure?" shown when closing an app window (which kills it).
     confirm_close: ConfirmClose,
@@ -896,6 +907,10 @@ impl SessionCore {
             cast_errors: std::sync::mpsc::channel(),
             dictation: Default::default(),
             dictate_request: None,
+            cards: Default::default(),
+            note_key: 0,
+            notify_bus: None,
+            card_press: false,
             update_check: None,
             confirm_close: ConfirmClose::new(),
             win_picker: crate::winpicker::WinPicker::new(),
@@ -1293,6 +1308,8 @@ impl SessionCore {
     /// daemon tick; cheap (drains in-memory counters).
     pub fn pump_app_events(&mut self) {
         self.check_stt_gone();
+        self.pump_notify_bus();
+        self.expire_cards();
         let focused = self.wm.focused();
         let minimized: std::collections::HashSet<WindowId> =
             self.wm.z_ordered().iter().filter(|w| w.minimized).map(|w| w.id).collect();
@@ -1310,6 +1327,16 @@ impl SessionCore {
             if bells > 0 && (focused != Some(id) || minimized.contains(&id)) {
                 crate::dbg_log(&format!("notify: '{title}' rang the bell x{bells}"));
                 self.tray.notify(id.0, title.clone(), now.clone());
+            }
+            for mut note in self.apphost.take_notes(aid) {
+                // The user is looking at the window that says it, as in a terminal.
+                if focused == Some(id) && !minimized.contains(&id) {
+                    continue;
+                }
+                if note.app.is_empty() {
+                    note.app = title.clone();
+                }
+                self.post_note(note, crate::tray::Notif { win: Some(id.0), ..Default::default() });
             }
             if let Some(text) = self.apphost.take_clipboard(aid) {
                 crate::dbg_log(&format!("clipboard: forwarding {} bytes from '{title}' (OSC 52)", text.len()));
@@ -1344,6 +1371,120 @@ impl SessionCore {
             self.pending_clipboard = Some(t);
         }
         crate::clipboard::lock(&self.clip).save_if_due(false);
+    }
+
+    /// Serve `org.freedesktop.Notifications` from now on (the daemon calls this once).
+    pub fn attach_notify_bus(&mut self, bus: crate::dbus::Service) {
+        self.notify_bus = Some(bus);
+    }
+
+    /// Take what other programs sent over D-Bus since the last tick.
+    fn pump_notify_bus(&mut self) {
+        let Some(bus) = &self.notify_bus else { return };
+        let events: Vec<_> = bus.events.try_iter().collect();
+        for e in events {
+            match e {
+                crate::dbus::Event::Notify { id, note, transient, wants_click, pids } => {
+                    let win = self.window_of(&pids).map(|w| w.0);
+                    self.post_note(note, crate::tray::Notif { win, dbus: Some(id), wants_click, transient, ..Default::default() });
+                }
+                crate::dbus::Event::Close(id) => {
+                    let gone = self.tray.take_notifs(|n| n.dbus == Some(id));
+                    self.notes_gone(gone, crate::dbus::Closed::ByCall);
+                }
+            }
+        }
+    }
+
+    /// The app window one of these processes is the program of.
+    fn window_of(&self, pids: &[u32]) -> Option<WindowId> {
+        self.contents.iter().find_map(|(id, c)| match c {
+            WinContent::App(aid) if self.apphost.pid(*aid).is_some_and(|p| pids.contains(&p)) => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// Show a message: a row in the tray list and, with `notify_popups`, a card.
+    /// `row` says where it came from; its text, time and key are filled in here.
+    fn post_note(&mut self, note: crate::notify::Note, mut row: crate::tray::Notif) {
+        let Some(note) = note.clean() else { return };
+        // The text may be private, so the log names only the sender.
+        crate::dbg_log(&format!("notify: from '{}' (window {:?}, D-Bus id {:?})", note.app, row.win, row.dbus));
+        // A D-Bus sender replaces its message by sending the same id again.
+        let old = row.dbus.and_then(|id| self.tray.notif_key_of_dbus(id));
+        row.key = old.unwrap_or_else(|| {
+            self.note_key += 1;
+            self.note_key
+        });
+        self.tray.take_notifs(|n| n.key == row.key);
+        row.time = self.tray_state.read().map(|st| st.clock.time.clone()).unwrap_or_default();
+        row.text = crate::notify::heading(&note);
+        if !note.body.is_empty() {
+            row.text.push_str(" - ");
+            row.text.push_str(&note.body.replace('\n', " "));
+        }
+        let key = row.key;
+        let pushed_out = self.tray.add_notif(row);
+        self.notes_gone(pushed_out, crate::dbus::Closed::Expired);
+        if self.cfg.notify_popups {
+            self.cards.push(key, note, self.cfg.notify_secs);
+        }
+    }
+
+    /// Take the cards whose time is up off the screen. Their rows stay in the
+    /// tray list, except for the ones sent as transient.
+    fn expire_cards(&mut self) {
+        if self.cards.is_empty() || self.screensaver_active() {
+            return;
+        }
+        let over = self.cards.tick(std::time::Instant::now(), self.w, self.h);
+        if !over.is_empty() {
+            let gone = self.tray.take_notifs(|n| n.transient && over.contains(&n.key));
+            self.notes_gone(gone, crate::dbus::Closed::Expired);
+        }
+    }
+
+    /// Messages left the list: their cards go too, and D-Bus senders are told.
+    fn notes_gone(&mut self, gone: Vec<crate::tray::Notif>, why: crate::dbus::Closed) {
+        for n in gone.iter().filter(|n| n.key != 0) {
+            self.cards.remove(n.key);
+            if let (Some(bus), Some(id)) = (&self.notify_bus, n.dbus) {
+                bus.closed(id, why);
+            }
+        }
+    }
+
+    /// A click on a message: go to its window, tell its sender, take it off the list.
+    fn open_note(&mut self, key: u64) {
+        let Some(n) = self.tray.notif(key).cloned() else { return self.cards.remove(key) };
+        if let Some(id) = n.win.map(WindowId).filter(|id| self.contents.contains_key(id)) {
+            self.focus_window(id);
+        }
+        if let (Some(bus), Some(id), true) = (&self.notify_bus, n.dbus, n.wants_click) {
+            bus.clicked(id);
+        }
+        self.dismiss_note(key);
+    }
+
+    fn dismiss_note(&mut self, key: u64) {
+        self.cards.remove(key);
+        let gone = self.tray.take_notifs(|n| n.key == key);
+        self.notes_gone(gone, crate::dbus::Closed::Dismissed);
+    }
+
+    /// Handle a press at `p` when a card is there. Open menus and dialogs are
+    /// drawn over the cards, so they come first.
+    fn press_card(&mut self, p: Point) -> bool {
+        if self.overlay_active() {
+            return false;
+        }
+        let Some(click) = self.cards.click(p, self.w, self.h) else { return false };
+        self.card_press = true;
+        match click {
+            crate::notify::CardClick::Open(key) => self.open_note(key),
+            crate::notify::CardClick::Dismiss(key) => self.dismiss_note(key),
+        }
+        true
     }
 
     /// Point the desktop at a specific directory and reload (integration tests).
@@ -2314,7 +2455,8 @@ impl SessionCore {
             I::CalendarNext => return self.tray.calendar_step(1),
             I::NotifFocus(raw) => {
                 let id = WindowId(raw);
-                self.tray.clear_notifs_for(raw);
+                let gone = self.tray.take_notifs(|n| n.win == Some(raw));
+                self.notes_gone(gone, crate::dbus::Closed::Dismissed);
                 self.tray.close();
                 if self.contents.contains_key(&id) {
                     self.wm.unminimize(id);
@@ -2322,8 +2464,13 @@ impl SessionCore {
                 }
                 return;
             }
+            I::NotifOpen(key) => {
+                self.tray.close();
+                return self.open_note(key);
+            }
             I::NotifClear => {
-                self.tray.clear_notifs();
+                let gone = self.tray.take_notifs(|_| true);
+                self.notes_gone(gone, crate::dbus::Closed::Dismissed);
                 self.tray.close();
                 return;
             }
@@ -3609,6 +3756,9 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
             ClientMsg::MouseDown(p) => {
                 self.cursor = p;
+                if self.press_card(p) {
+                    return;
+                }
                 // A click ends the keyboard move mode, keeping the new geometry.
                 self.move_mode_end(false);
                 // A press inside a terminal window's content starts a text
@@ -3649,6 +3799,10 @@ or a remote-side error — its authorized_keys was left untouched)",
                 self.handle_mouse(MouseKind::Drag, p);
             }
             ClientMsg::MouseUp(p) => {
+                if std::mem::take(&mut self.card_press) {
+                    self.cursor = p;
+                    return;
+                }
                 if self.image_pan.take().is_some() {
                     self.cursor = p;
                     return;
@@ -4326,6 +4480,10 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::Dictation(ev) => self.apply_dictation(ev),
             ClientMsg::TypeText { text, enter, pid } => self.type_text(&text, enter, pid),
             ClientMsg::Dictate(cmd) => self.dictate(&cmd),
+            ClientMsg::Notify { note, pids } => {
+                let win = self.window_of(&pids).map(|w| w.0);
+                self.post_note(note, crate::tray::Notif { win, ..Default::default() });
+            }
             ClientMsg::Screensaver { mode, effect } => {
                 use crate::screensaver::SaverMode;
                 match (mode, self.saver.is_some()) {
@@ -6993,6 +7151,8 @@ or a remote-side error — its authorized_keys was left untouched)",
             }
         }
 
+        layers.extend(self.cards.render(self.w, self.h));
+
         // Launcher (dropdown / Spotlight) renders above all chrome.
         layers.extend(self.launcher.render(self.w, self.h).layers);
 
@@ -7189,6 +7349,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 layers.extend(popup_layers);
             }
         }
+        layers.extend(self.cards.render(self.w, self.h));
         layers.extend(self.launcher.render(self.w, self.h).layers);
         {
             layers.extend(self.tray_render_now().layers);
@@ -7357,6 +7518,12 @@ or a remote-side error — its authorized_keys was left untouched)",
         // it is the only pointer on screen, and without this it stayed behind
         // at the edge of any focused mouse-capturing app (mc, fresh, htop).
         self.cursor = Point::new(m.col, m.row);
+        // A card covers part of the app: its presses are not the app's.
+        match m.action {
+            crate::mouse::MouseAction::Down if self.press_card(self.cursor) => return,
+            crate::mouse::MouseAction::Up if std::mem::take(&mut self.card_press) => return,
+            _ => {}
+        }
         let Some(area) = self.app_mouse_area() else { return };
         if m.col < area.x || m.col >= area.x + area.w || m.row < area.y || m.row >= area.y + area.h {
             return;

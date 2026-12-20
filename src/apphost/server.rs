@@ -251,7 +251,7 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
         apps: local
             .list()
             .into_iter()
-            .map(|id| RosterEntry { app: id.0, meta: local.meta(id).unwrap_or_default() })
+            .map(|id| RosterEntry { app: id.0, meta: local.meta(id).unwrap_or_default(), pid: local.pid(id) })
             .collect(),
         proto: crate::apphost::proto::PROTO_VERSION,
     };
@@ -356,6 +356,7 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
             }
 
             let bells = local.take_bells(id);
+            let notes = local.take_notes(id);
             let clip = local.take_clipboard(id);
             let clip_reqs = local.take_clip_requests(id);
             let packed = if packed_ok { crate::apphost::proto::pack_grid(&grid, last_grid.get(&id)) } else { None };
@@ -365,10 +366,10 @@ fn serve_frontend(local: &mut LocalAppHost, stream: UnixStream, shutdown: &mut b
             // A bare cursor move (e.g. arrow keys in a shell) changes no cells,
             // so it must be tracked separately or the caret would never update.
             let cursor_changed = last_cursor.get(&id) != Some(&cursor);
-            if grid_changed || placements_changed || mouse_changed || cursor_changed || !images.is_empty() || bells > 0 || clip.is_some() || !clip_reqs.is_empty() {
+            if grid_changed || placements_changed || mouse_changed || cursor_changed || !images.is_empty() || bells > 0 || clip.is_some() || !clip_reqs.is_empty() || !notes.is_empty() {
                 // A packed frame leaves `grid` empty; no `packed` then means "grid unchanged".
                 let (wire_grid, kept) = if packed_ok { (crate::buffer::CellBuffer::new(0, 0), Some(grid)) } else { (grid, None) };
-                let evt = HostEvt::Frame { app: id.0, grid: wire_grid, placements, images, alive: true, mouse, cursor, bells, clip, clip_reqs, packed };
+                let evt = HostEvt::Frame { app: id.0, grid: wire_grid, placements, images, alive: true, mouse, cursor, bells, clip, clip_reqs, notes, packed };
                 if send(&mut writer, &evt).is_err() {
                     return;
                 }

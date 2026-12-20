@@ -65,6 +65,9 @@ pub trait AppHost: Send {
     /// Bell rings since the last call (drained; default none for test fakes).
     fn take_bells(&mut self, _id: AppId) -> u32 { 0 }
 
+    /// Notifications the app sent since the last call (drained; default none).
+    fn take_notes(&mut self, _id: AppId) -> Vec<crate::notify::Note> { Vec::new() }
+
     /// The app's latest OSC-52 clipboard store, if any (drained; default none).
     fn take_clipboard(&mut self, _id: AppId) -> Option<String> { None }
 

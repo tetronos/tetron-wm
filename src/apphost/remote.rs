@@ -29,9 +29,10 @@ struct Cached {
     clip: Option<String>,
     /// OSC-52 clipboard read queries not yet answered.
     clip_reqs: Vec<crate::apphost::proto::ClipReq>,
-    /// The app's OS pid, as reported by the apphost on `Spawned`. `None`
-    /// for apps the frontend learned about via the connect-time `Roster`
-    /// (already running before this frontend came up).
+    /// Notifications accumulated since the frontend last drained them.
+    notes: Vec<crate::notify::Note>,
+    /// The app's OS pid, as reported by the apphost on `Spawned`, or in the
+    /// connect-time `Roster` (v8+, else `None`) for apps already running.
     pid: Option<u32>,
     /// Original `cmd` + `args` the frontend asked the apphost to spawn.
     /// `None` for roster-only entries.
@@ -155,7 +156,7 @@ fn apply_evt(evt: HostEvt, cache: &Arc<Mutex<Cache>>, pending: &Pending, infligh
                 let _ = tx.send(Err(error));
             }
         }
-        HostEvt::Frame { app, grid, placements, images, alive, mouse, cursor, bells, clip, clip_reqs, packed } => {
+        HostEvt::Frame { app, grid, placements, images, alive, mouse, cursor, bells, clip, clip_reqs, notes, packed } => {
             let mut c = cache.lock().unwrap();
             let entry = c.apps.entry(AppId(app)).or_default();
             if let Some(p) = packed {
@@ -177,6 +178,8 @@ fn apply_evt(evt: HostEvt, cache: &Arc<Mutex<Cache>>, pending: &Pending, infligh
                 entry.clip = clip;
             }
             entry.clip_reqs.extend(clip_reqs);
+            let room = crate::notify::MAX_PENDING.saturating_sub(entry.notes.len());
+            entry.notes.extend(notes.into_iter().take(room));
             for b in images {
                 use base64::Engine;
                 if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&b.png_b64) {
@@ -195,7 +198,9 @@ fn apply_evt(evt: HostEvt, cache: &Arc<Mutex<Cache>>, pending: &Pending, infligh
             for entry in apps {
                 let id = AppId(entry.app);
                 c.meta.insert(id, entry.meta);
-                c.apps.entry(id).or_default().alive = true;
+                let app = c.apps.entry(id).or_default();
+                app.alive = true;
+                app.pid = entry.pid;
             }
         }
         HostEvt::AppList { .. } => {
@@ -293,6 +298,10 @@ impl AppHost for RemoteAppHost {
 
     fn take_bells(&mut self, id: AppId) -> u32 {
         self.cache.lock().unwrap().apps.get_mut(&id).map(|c| std::mem::take(&mut c.bells)).unwrap_or(0)
+    }
+
+    fn take_notes(&mut self, id: AppId) -> Vec<crate::notify::Note> {
+        self.cache.lock().unwrap().apps.get_mut(&id).map(|c| std::mem::take(&mut c.notes)).unwrap_or_default()
     }
 
     fn take_clip_requests(&mut self, id: AppId) -> Vec<crate::apphost::proto::ClipReq> {

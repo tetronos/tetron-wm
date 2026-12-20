@@ -154,6 +154,7 @@ fn main() -> std::io::Result<()> {
         Some("tile") => ctl(&tetron_wm::session::ClientMsg::TileAll),
         Some("show-desktop") => ctl(&tetron_wm::session::ClientMsg::ShowDesktopToggle),
         Some("type") => type_cmd(&rest),
+        Some("notify") => notify_cmd(&rest),
         Some("dictation-state") => dictation_state_cmd(&rest),
         Some("drives") => drives_cmd(&rest),
         Some("screensaver") => screensaver_cmd(&rest),
@@ -318,6 +319,52 @@ fn type_cmd(rest: &[String]) -> std::io::Result<()> {
     };
     let msg = tetron_wm::session::ClientMsg::TypeText { text, enter, pid: Some(std::process::id()) };
     if !send_control(&msg)? {
+        eprintln!("tetron-wm: no daemon running (start it with `tetron-wm`)");
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `tetron-wm notify [-u LEVEL] [-t SECS] [-a APP] TITLE [BODY]`: show a desktop
+/// notification. A click on it focuses the window this runs in.
+fn notify_cmd(rest: &[String]) -> std::io::Result<()> {
+    use tetron_wm::notify::{Note, Urgency};
+    let usage = |why: &str| -> ! {
+        eprintln!("tetron-wm notify: {why}\nusage: tetron-wm notify [-u low|normal|critical] [-t SECONDS] [-a APP] TITLE [BODY]");
+        std::process::exit(2);
+    };
+    let mut note = Note::default();
+    let mut words: Vec<&str> = Vec::new();
+    let mut it = rest.iter().map(String::as_str);
+    while let Some(a) = it.next() {
+        match a {
+            "-u" | "--urgency" => {
+                note.urgency = match it.next() {
+                    Some("low") => Urgency::Low,
+                    Some("normal") => Urgency::Normal,
+                    Some("critical") => Urgency::Critical,
+                    _ => usage("-u takes low, normal or critical"),
+                }
+            }
+            "-t" | "--time" => match it.next().and_then(|s| s.parse().ok()) {
+                Some(s) => note.secs = Some(s),
+                None => usage("-t takes whole seconds, 0 to stay until clicked"),
+            },
+            "-a" | "--app" => match it.next() {
+                Some(s) => note.app = s.into(),
+                None => usage("-a takes a name"),
+            },
+            "--" => words.extend(it.by_ref()),
+            _ if a.starts_with('-') && a.len() > 1 && words.is_empty() => usage(&format!("unknown option {a}")),
+            _ => words.push(a),
+        }
+    }
+    let Some((title, body)) = words.split_first() else { usage("no title") };
+    note.title = title.to_string();
+    note.body = body.join(" ");
+    let Some(note) = note.clean() else { usage("the title is empty") };
+    let pids = tetron_wm::procinfo::lineage(std::process::id());
+    if !send_control(&tetron_wm::session::ClientMsg::Notify { note, pids })? {
         eprintln!("tetron-wm: no daemon running (start it with `tetron-wm`)");
         std::process::exit(1);
     }

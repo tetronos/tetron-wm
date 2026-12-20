@@ -39,22 +39,21 @@ pub fn parent_and_name(_pid: u32) -> Option<(u32, String)> {
     None
 }
 
+/// `pid` and its parents, nearest first. Empty when `pid` does not run.
+pub fn lineage(pid: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut p = pid;
+    while out.len() < 64 {
+        let Some((parent, _)) = parent_and_name(p) else { break };
+        out.push(p);
+        p = parent;
+    }
+    out
+}
+
 /// Whether process `pid` is `ancestor` or runs below it.
 pub fn descends_from(pid: u32, ancestor: u32) -> bool {
-    let mut p = pid;
-    for _ in 0..64 {
-        if p == ancestor {
-            return true;
-        }
-        if p <= 1 {
-            return false;
-        }
-        match parent_and_name(p) {
-            Some((parent, _)) => p = parent,
-            None => return false,
-        }
-    }
-    false
+    pid == ancestor || lineage(pid).contains(&ancestor)
 }
 
 #[cfg(test)]

@@ -232,6 +232,8 @@ pub enum ControlIntent {
     /// Focus the window a notification came from / clear all notifications.
     /// Handled by the session, not the OS backend.
     NotifFocus(u64),
+    /// Open one notification (its `Notif::key`): its window, or its sender.
+    NotifOpen(u64),
     NotifClear,
     /// Copy text to the clipboard (the network popover's IP row). Handled by
     /// the session, not the OS backend.
