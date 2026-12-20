@@ -173,8 +173,6 @@ FIXED_PATHS_ALLOWED = {
     ("src/packaging.rs", "/var/lib/dpkg/info"),  # dpkg support (WMDEB-005, WMINST-005)
     ("src/collections.rs", "/var/lib/dpkg/info"),  # the collection debs dpkg has (WMINST-005)
     ("src/packaging.rs", "/var/lib/dpkg/diversions"),  # dpkg support (WMINST-013)
-    ("src/packaging.rs", "/usr/bin/apt-get"),  # apt host check (WMINST-011)
-    ("src/settings.rs", "/usr/bin/apt-get"),  # apt host check (WMINST-011)
     ("src/packaging.rs", "/usr/sbin"),  # app check: not on a Debian user's PATH
     ("src/packaging.rs", "/sbin"),  # app check: not on a Debian user's PATH
     ("src/paths.rs", "/usr/local/share:/usr/share"),  # XDG default (WMDEB-002)
