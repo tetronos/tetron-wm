@@ -30,6 +30,9 @@ fn tools() -> Value {
         {"name": "list_themes", "description": "Names of the installed themes.", "inputSchema": none},
         {"name": "set_theme", "description": "Switch the desktop theme.", "inputSchema": {
             "type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}},
+        {"name": "notify", "description": "Show a desktop notification to the user.", "inputSchema": {
+            "type": "object", "required": ["title"], "properties": {"title": {"type": "string"}, "body": {"type": "string"},
+            "urgency": {"type": "string", "enum": ["low", "normal", "critical"], "description": "critical stays until clicked"}}}},
         {"name": "screenshot", "description": "Save a PNG of the whole screen; returns its path.", "inputSchema": {
             "type": "object", "properties": {"path": {"type": "string", "description": "absolute .png path; default: the current folder"}}}},
     ])
@@ -79,6 +82,17 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
             }
             send(&ClientMsg::SetTheme(t.clone()), &format!("theme {t}"))
         }
+        "notify" => {
+            use crate::notify::{Note, Urgency};
+            let urgency = match arg_str(args, "urgency").as_deref() {
+                Some("low") => Urgency::Low,
+                Some("critical") => Urgency::Critical,
+                _ => Urgency::Normal,
+            };
+            let title = arg_str(args, "title").ok_or("notify needs a title")?;
+            let note = Note { title, body: arg_str(args, "body").unwrap_or_default(), urgency, ..Default::default() };
+            send(&ClientMsg::Notify { note, pids: crate::procinfo::lineage(std::process::id()) }, "shown")
+        }
         "screenshot" => {
             let path = match arg_str(args, "path") {
                 Some(p) => std::path::absolute(p).map_err(|e| e.to_string())?,
@@ -112,7 +126,9 @@ pub fn handle(req: &Value) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let out = call(name, &args);
-            crate::log_debug(&format!("mcp: {name} {args} -> {}", match &out { Ok(_) => "ok", Err(e) => e }));
+            // A notification's text may be private.
+            let shown = if name == "notify" { "(text not logged)".to_string() } else { args.to_string() };
+            crate::log_debug(&format!("mcp: {name} {shown} -> {}", match &out { Ok(_) => "ok", Err(e) => e }));
             let (text, error) = match out { Ok(t) => (t, false), Err(e) => (e, true) };
             json!({"content": [{"type": "text", "text": text}], "isError": error})
         }
@@ -155,7 +171,7 @@ mod tests {
         assert_eq!(r["result"]["serverInfo"]["name"], "tetron-wm");
         let r = handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["status", "list_windows", "launch", "tile", "show_desktop", "set_theme", "screenshot"] {
+        for n in ["status", "list_windows", "launch", "tile", "show_desktop", "set_theme", "notify", "screenshot"] {
             assert!(names.contains(&n), "{n}");
         }
     }

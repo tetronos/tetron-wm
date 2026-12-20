@@ -8,6 +8,7 @@ They are how you open windows and arrange the user's desktop.
     with **no args** automatically opens a shell with the tool's `--help`
     printed first, instead of a window that prints usage and dies. Passing
     args runs the command exactly as given.
+- `tetron-wm notify "Title" "Body"`       show the user a desktop notification (`-u critical` stays until clicked)
 - `tetron-wm tile`                       tile all windows into the configured grid
 - `tetron-wm show-desktop`               minimize every window; again brings them back
 - `tetron-wm theme <name>`               switch theme (newmoon|midnight|nord|gruvbox|dracula|pastoral)

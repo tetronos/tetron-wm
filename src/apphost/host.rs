@@ -150,6 +150,10 @@ impl AppHost for LocalAppHost {
         self.apps.get(&id).map(|a| a.take_bells()).unwrap_or(0)
     }
 
+    fn take_notes(&mut self, id: AppId) -> Vec<crate::notify::Note> {
+        self.apps.get(&id).map(|a| a.take_notes()).unwrap_or_default()
+    }
+
     fn take_clipboard(&mut self, id: AppId) -> Option<String> {
         self.apps.get(&id).and_then(|a| a.take_clipboard())
     }

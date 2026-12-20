@@ -111,6 +111,8 @@ pub struct AppInstance {
     graphics: Arc<Mutex<crate::kittygfx::GraphicsState>>,
     /// Bell rings + OSC-52 clipboard stores captured by the emulator's events.
     bells: Arc<std::sync::atomic::AtomicU32>,
+    /// Notifications from the app's output, not yet collected.
+    notes: Arc<Mutex<Vec<crate::notify::Note>>>,
     clip: Arc<Mutex<Option<String>>>,
     loads: Arc<Mutex<Vec<crate::apphost::proto::ClipReq>>>,
     /// Set when anything a frame carries may have changed (output parsed,
@@ -223,6 +225,10 @@ impl AppInstance {
             PtyResponder { writer: writer.clone(), bells: bells.clone(), clip: clip.clone(), loads: loads.clone() },
         )));
 
+        // Notifications the app sent (OSC 9 / 777 / 99), found by the reader thread.
+        let notes: Arc<Mutex<Vec<crate::notify::Note>>> = Arc::default();
+        let nclone = notes.clone();
+
         // Captured Kitty-graphics state, shared with the reader thread.
         let graphics = Arc::new(Mutex::new(crate::kittygfx::GraphicsState::new()));
 
@@ -242,6 +248,7 @@ impl AppInstance {
             let mut parser = Processor::<StdSyncHandler>::new();
             let mut tap = crate::kittygfx::GraphicsTap::new();
             let mut split = crate::kittygfx::Split::default();
+            let mut osc = crate::notify::OscTap::default();
             let mut buf = [0u8; 8192];
             loop {
                 let n = match reader.read(&mut buf) {
@@ -260,6 +267,13 @@ impl AppInstance {
                     // Plain output (the bulk of it) goes to the emulator as read;
                     // only chunks touching a graphics APC are copied by the tap.
                     let chunk = &buf[..n];
+                    let found = osc.feed(chunk);
+                    if !found.is_empty() {
+                        if let Ok(mut l) = nclone.lock() {
+                            let room = crate::notify::MAX_PENDING.saturating_sub(l.len());
+                            l.extend(found.into_iter().take(room));
+                        }
+                    }
                     let text = if tap.passes_through(chunk) {
                         split.commands.clear();
                         chunk
@@ -317,7 +331,7 @@ impl AppInstance {
             notify_output();
         });
 
-        Ok(AppInstance { term, master: pair.master, writer, child, graphics, bells, clip, loads, dirty, last_output_ms, cols, rows, spawned_at: Instant::now() })
+        Ok(AppInstance { term, master: pair.master, writer, child, graphics, bells, notes, clip, loads, dirty, last_output_ms, cols, rows, spawned_at: Instant::now() })
     }
 
     /// Whether the app may have changed since the last call (cleared). Starts
@@ -361,6 +375,11 @@ impl AppInstance {
     /// Bell rings since the last call (drained).
     pub fn take_bells(&self) -> u32 {
         self.bells.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Notifications the app sent since the last call (drained).
+    pub fn take_notes(&self) -> Vec<crate::notify::Note> {
+        self.notes.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default()
     }
 
     /// The app's latest OSC-52 clipboard store, if any (drained).

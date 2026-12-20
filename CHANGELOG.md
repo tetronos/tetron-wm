@@ -6,6 +6,13 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- Desktop notifications. Messages show as cards at the top right for a few seconds and stay in the bell list in the menubar. A click goes to the window the message came from, the `x` dismisses it. They come from `tetron-wm notify [-u LEVEL] [-t SECONDS] TITLE [BODY]`, from `notify-send` and other programs over D-Bus (`org.freedesktop.Notifications`), from apps in background windows that print OSC 9, OSC 777 or OSC 99, and from the AI agent's desktop tools. A terminal bell still only adds a dot and a row in the list.
+- `notify_popups`, `notify_secs` and `notify_dbus` (Settings > Notifications). Inside a graphical desktop tetron-wm leaves D-Bus notifications to that desktop unless `notify_dbus = "on"`.
+
+### Changed
+- The app server protocol is now 8. Apps started before the update keep running, but their own OSC notifications show only after the app server restarts (Settings > Updates).
+
 ## [0.15.55] — 2026-12-20
 
 ### Added

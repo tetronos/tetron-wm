@@ -26,6 +26,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 infer = "0.19"
 mime_guess = "2"
 base64 = "0.22"
+unicode-width = "0.2"
 flate2 = "1"
 libc = "0.2"
 memchr = "2"

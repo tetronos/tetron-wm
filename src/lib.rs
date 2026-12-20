@@ -24,6 +24,8 @@ pub mod wm;
 pub mod chrome;
 pub mod cast;
 pub mod dictation;
+pub mod notify;
+pub mod dbus;
 pub mod catalog;
 pub mod settings;
 pub mod share;

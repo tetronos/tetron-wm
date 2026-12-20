@@ -178,6 +178,14 @@ pub struct Config {
     pub dictation_enter_word: String,
     /// CPU threads for the provider; 0 lets it choose.
     pub dictation_threads: u32,
+    /// Show notifications as cards at the top right. Off: only in the tray list.
+    pub notify_popups: bool,
+    /// Seconds a card shows; 0 keeps it until it is clicked. Critical ones
+    /// always stay, and a sender may ask for its own time.
+    pub notify_secs: u32,
+    /// Receive other programs' notifications (D-Bus): `auto` unless tetron-wm
+    /// was started inside a graphical desktop, which shows them itself; `on`; `off`.
+    pub notify_dbus: String,
     /// Force 24-bit ("truecolor") SGR output on/off. Unset = auto-detect from the
     /// terminal (known truecolor terminals + `COLORTERM`). Set `true` when your
     /// terminal supports truecolor but does not advertise it (many set
@@ -398,6 +406,16 @@ pub struct Config {
 }
 
 impl Config {
+    /// Whether to serve notifications on the session bus (`notify_dbus`).
+    pub fn serves_notifications(&self) -> bool {
+        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        match self.notify_dbus.as_str() {
+            "on" => true,
+            "off" => false,
+            _ => !set("DISPLAY") && !set("WAYLAND_DISPLAY"),
+        }
+    }
+
     /// Resolve the desktop icon-label scrim color (see [`desktop_scrim`]).
     /// Unset, `"none"` or `"off"` → transparent (no scrim, the default); `"on"`
     /// → a semi-transparent black; any other value → that color, falling back
@@ -464,6 +482,9 @@ impl Default for Config {
             dictation_pause: 1.2,
             dictation_enter_word: "make it so".into(),
             dictation_threads: 0,
+            notify_popups: true,
+            notify_secs: 5,
+            notify_dbus: "auto".into(),
             truecolor: None,
             wallpaper: default_wallpaper(),
             wallpaper_enabled: true,

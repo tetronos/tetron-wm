@@ -20,7 +20,7 @@ fn red() -> Rgba { crate::theme::current().error }
 fn green() -> Rgba { crate::theme::current().success }
 
 const SIDEBAR_W: i32 = 18;
-const SECTIONS: &[&str] = &["Appearance", "Windows", "Updates", "Launcher", "Config Edit", "Default Apps", "AI", "Clipboard", "Terminal", "Sound", "Display", "App Collections", "Cast", "Dictation", "About"];
+const SECTIONS: &[&str] = &["Appearance", "Windows", "Updates", "Launcher", "Config Edit", "Default Apps", "AI", "Clipboard", "Terminal", "Sound", "Display", "App Collections", "Cast", "Dictation", "Notifications", "About"];
 
 // Indices into [`SECTIONS`]; Settings opens on the first one. Code and tests
 // name a section by these, never by a bare number.
@@ -38,6 +38,7 @@ const DISPLAY: usize = 10;
 const APP_COLLECTIONS: usize = 11;
 const CAST: usize = 12;
 const DICTATION: usize = 13;
+const NOTIFICATIONS: usize = 14;
 
 /// Whether this machine has anything to play sound on: a sound card the kernel
 /// lists, or the `wpctl` tool. Tests always say yes.
@@ -765,6 +766,7 @@ impl Settings {
             APP_COLLECTIONS => 1,                      // the collections dialog
             CAST => 2 + self.cast_missing() as usize,           // cast: device, updates per second [, install casttui]
             DICTATION => 6 + self.dictation_missing() as usize, // dictation: on/off, mode, pause, enter word, threads, download models [, install tetron-stt]
+            NOTIFICATIONS => 3,                        // notifications: popups, seconds, from other programs
             _ => 0,                            // About
         }
     }
@@ -1114,6 +1116,14 @@ impl Settings {
                 let next = if dir == -1 { (cur + RATES.len() - 1) % RATES.len() } else { (cur + 1) % RATES.len() };
                 self.cfg.cast_fps = RATES[next];
             }
+            (NOTIFICATIONS, 0) => self.cfg.notify_popups = flip(self.cfg.notify_popups, dir),
+            (NOTIFICATIONS, 1) => {
+                const SECS: [u32; 6] = [3, 5, 8, 15, 30, 0];
+                let cur = SECS.iter().position(|s| *s == self.cfg.notify_secs).unwrap_or(1);
+                let next = if dir == -1 { (cur + SECS.len() - 1) % SECS.len() } else { (cur + 1) % SECS.len() };
+                self.cfg.notify_secs = SECS[next];
+            }
+            (NOTIFICATIONS, 2) => self.cfg.notify_dbus = cycle(&["auto", "on", "off"], &self.cfg.notify_dbus, dir),
             // Dictation section: provider options (applied when the provider starts).
             (DICTATION, 0) => self.cfg.dictation_enabled = flip(self.cfg.dictation_enabled, dir),
             (DICTATION, 1) => self.cfg.dictation_mode = cycle(&["segment", "final"], &self.cfg.dictation_mode, dir),
@@ -1769,6 +1779,17 @@ impl Settings {
                 buf.write_str(cx, 16, "apply the next time the provider starts (reload or reattach).", pal_dim(), pal_bg());
                 buf.write_str(cx, 17, "Models are never downloaded without Download models.", pal_dim(), pal_bg());
             }
+            NOTIFICATIONS => {
+                let secs = if self.cfg.notify_secs == 0 { "until clicked".to_string() } else { self.cfg.notify_secs.to_string() };
+                self.row(&mut buf, cx, 3, 0, "Popups", toggle_val(self.cfg.notify_popups));
+                self.row(&mut buf, cx, 4, 1, "Seconds shown", format!("\u{25C2} {secs} \u{25B8}"));
+                self.row(&mut buf, cx, 5, 2, "From other programs", format!("\u{25C2} {} \u{25B8}", self.cfg.notify_dbus));
+                buf.write_str(cx, 7, "A click on a popup goes to its window; x dismisses it. All of", pal_dim(), pal_bg());
+                buf.write_str(cx, 8, "them stay in the bell list in the menubar until opened there.", pal_dim(), pal_bg());
+                buf.write_str(cx, 9, "From other programs: D-Bus (notify-send). auto means not when", pal_dim(), pal_bg());
+                buf.write_str(cx, 10, "tetron-wm runs inside a graphical desktop. Applies on reload.", pal_dim(), pal_bg());
+                buf.write_str(cx, 11, "Try it: tetron-wm notify Hello", pal_dim(), pal_bg());
+            }
             APP_COLLECTIONS => match self.apps_dlg.as_ref() {
                 Some(d) => {
                     // The dialog draws its own title over the section's.
@@ -2174,7 +2195,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_skips_hidden_pages_in_keys_clicks_and_drawing() {
-        let mut s = Settings::new(cfg_hiding(&["Sound", "Display", "Cast", "Dictation"]));
+        let mut s = Settings::new(cfg_hiding(&["Sound", "Display", "Cast", "Dictation", "Notifications"]));
         s.in_sidebar = true;
         s.enter_section(TERMINAL);
         s.move_down();

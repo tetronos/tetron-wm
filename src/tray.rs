@@ -436,13 +436,22 @@ pub struct InfoView {
     pub rows: Vec<InfoRow>,
 }
 
-/// One pending notification: a background app rang the bell.
-#[derive(Clone, Debug, PartialEq)]
+/// One pending notification: a background app rang the bell, or a program sent
+/// a message.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notif {
-    /// Raw window id (`WindowId.0`) — clicking the row focuses this window.
-    pub win: u64,
+    /// Raw window id (`WindowId.0`) it came from, focused by a click on the row.
+    pub win: Option<u64>,
     pub text: String,
     pub time: String,
+    /// Names a message, also on its card; 0 for a bell.
+    pub key: u64,
+    /// Its id on D-Bus, when it came from there.
+    pub dbus: Option<u32>,
+    /// The D-Bus sender wants to hear about a click.
+    pub wants_click: bool,
+    /// Gone from this list when its card goes.
+    pub transient: bool,
 }
 
 /// Keep at most this many notifications (oldest dropped).
@@ -457,7 +466,7 @@ pub struct Tray {
     cal_offset: i32,
     /// The `week_start` setting: the calendar's first column (empty is auto).
     week_start: String,
-    /// Pending bell notifications, newest first.
+    /// Pending notifications, newest first.
     notifs: Vec<Notif>,
     /// `[tray_tools]` overrides for the popovers' Open rows.
     tools: crate::traytools::TrayTools,
@@ -646,8 +655,30 @@ impl Tray {
 
     /// Record a bell notification (newest first, capped).
     pub fn notify(&mut self, win: u64, text: String, time: String) {
-        self.notifs.insert(0, Notif { win, text, time });
-        self.notifs.truncate(MAX_NOTIFS);
+        self.add_notif(Notif { win: Some(win), text, time, ..Default::default() });
+    }
+
+    /// Put `n` on top of the list; returns the old ones that no longer fit.
+    pub fn add_notif(&mut self, n: Notif) -> Vec<Notif> {
+        self.notifs.insert(0, n);
+        self.notifs.split_off(self.notifs.len().min(MAX_NOTIFS))
+    }
+
+    /// Remove and return the notifications `which` picks.
+    pub fn take_notifs(&mut self, which: impl Fn(&Notif) -> bool) -> Vec<Notif> {
+        let (gone, kept) = std::mem::take(&mut self.notifs).into_iter().partition(|n| which(n));
+        self.notifs = kept;
+        gone
+    }
+
+    /// The message named `key` (never a bell).
+    pub fn notif(&self, key: u64) -> Option<&Notif> {
+        self.notifs.iter().find(|n| key != 0 && n.key == key)
+    }
+
+    /// The key of the message with D-Bus id `id`.
+    pub fn notif_key_of_dbus(&self, id: u32) -> Option<u64> {
+        self.notifs.iter().find(|n| n.dbus == Some(id)).map(|n| n.key)
     }
 
     pub fn notif_count(&self) -> usize {
@@ -655,7 +686,7 @@ impl Tray {
     }
 
     pub fn has_notif_for(&self, win: u64) -> bool {
-        self.notifs.iter().any(|n| n.win == win)
+        self.notifs.iter().any(|n| n.win == Some(win))
     }
 
     pub fn clear_notifs(&mut self) {
@@ -664,7 +695,7 @@ impl Tray {
 
     /// Drop the notifications for one window (clicked / focused).
     pub fn clear_notifs_for(&mut self, win: u64) {
-        self.notifs.retain(|n| n.win != win);
+        self.notifs.retain(|n| n.win != Some(win));
     }
 
     /// Handle a click on the menubar row: toggle the popover of the clicked
@@ -1048,11 +1079,12 @@ impl Tray {
         Rendered { layers: vec![layer(origin, buf)], hits, bounds: Some(Rect::new(origin.x, origin.y, box_w, box_h)) }
     }
 
-    /// The bell popover: pending notifications (click → focus that window) plus
+    /// The bell popover: pending notifications (click → go to its window or sender) plus
     /// a clear-all row.
     fn render_bell(&self, w: i32, anchor_x: i32) -> Rendered {
         let t = crate::theme::current();
-        let box_w = 36;
+        // Bells are only a window title; messages need the room.
+        let box_w = if self.notifs.iter().any(|n| n.key != 0) { 56.min(w - 2).max(20) } else { 36 };
         let n = self.notifs.len().min(8);
         let box_h = n.max(1) as i32 + 3; // title + rows + clear + borders
         let origin = self.box_origin(w, anchor_x, box_w);
@@ -1065,14 +1097,14 @@ impl Tray {
         }
         for (i, nf) in self.notifs.iter().take(8).enumerate() {
             let y = 2 + i as i32;
-            let line: String = format!("{} {}", nf.time, nf.text)
-                .chars()
-                .take((box_w - 4) as usize)
-                .collect();
+            let line = crate::notify::fit(&format!("{} {}", nf.time, nf.text), (box_w - 4) as usize);
             buf.write_str(2, y, &line, t.text, t.window_bg);
             hits.push(PopoverHit {
                 rect: Rect::new(origin.x + 1, origin.y + y, box_w - 2, 1),
-                intent: ControlIntent::NotifFocus(nf.win),
+                intent: match nf.win {
+                    Some(win) if nf.key == 0 => ControlIntent::NotifFocus(win),
+                    _ => ControlIntent::NotifOpen(nf.key),
+                },
             });
         }
         let clear_y = box_h - 2;

@@ -3457,6 +3457,7 @@ dependencies = [
  "tetron-proto",
  "toml",
  "toml_edit",
+ "unicode-width",
 ]
 
 [[package]]

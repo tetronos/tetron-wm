@@ -39,6 +39,9 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("dictation_pause", "1.2", "seconds of silence that end a dictated segment"),
     ("dictation_enter_word", "make it so", "trailing spoken phrase that presses Enter; empty disables"),
     ("dictation_threads", "0", "CPU threads for dictation; 0 lets the provider choose"),
+    ("notify_popups", "true", "show notifications as cards at the top right; false = only in the menubar's bell list"),
+    ("notify_secs", "5", "seconds a notification card shows; 0 = until clicked (critical ones always stay)"),
+    ("notify_dbus", "auto", "receive other programs' notifications (notify-send, browsers) over D-Bus: auto (not inside a graphical desktop) | on | off; applies on reload"),
     ("image_viewer", "auto", "image viewer: auto (Kitty graphics if the terminal has them, cells on a bare VT) | graphics | cells"),
     ("icon_style", "auto", "icon glyphs: auto (ascii on a bare console, else unicode) | ascii | unicode | nerd | emoji"),
     ("default_project_dir", "~", "root of the working-directory picker"),
@@ -145,6 +148,10 @@ COMMANDS:\n\
 \x20 screenshot [file.png] save a PNG of the whole screen (needs an attached client)\n\
 \x20 type [--enter] [text]  paste text (or stdin) into the focused app, clipboard untouched;\n\
 \x20                       from the focused window itself it goes to the clipboard (dictation)\n\
+\x20 notify [-u low|normal|critical] [-t SECONDS] [-a APP] TITLE [BODY]   show a desktop\n\
+\x20                       notification; a click on it goes to the window this ran in. -t 0 stays\n\
+\x20                       until clicked. notify-send works too (D-Bus, see notify_dbus), and apps\n\
+\x20                       in windows can print OSC 9, 777 or 99. Settings > Notifications\n\
 \x20 dictation-state STATE [MODE]  the tetron-stt TUI reports its state for the tray mic\n\
 \x20 drives [mount|unmount|eject|unlock DEV]  the drives the Files left pane lists; mount\n\
 \x20                       (under /media/<login>), unmount, eject (unmount, power off), unlock (LUKS,\n\
@@ -162,7 +169,7 @@ COMMANDS:\n\
 \x20                       In the app: Settings > Config Edit (open in editor, create, reset\n\
 \x20                       keeping config.toml.bak, reload)\n\
 \x20 mcp                   MCP server over stdio (desktop tools for an AI agent: windows,\n\
-\x20                       launch, tile, show desktop, theme, screenshot). The agent starts it; with\n\
+\x20                       launch, tile, show desktop, theme, notify, screenshot). The agent starts it; with\n\
 \x20                       assistant_mcp = true the AI agent is told to start it\n\
 \x20                       (Settings > AI > Desktop tools)\n\
 \x20 theme <name>          switch theme\n\

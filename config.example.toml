@@ -150,6 +150,15 @@ dictation_pause = 1.2
 dictation_enter_word = "make it so"
 ## CPU threads for dictation; 0 lets the provider choose.
 dictation_threads = 0
+## Notifications (tetron-wm notify, notify-send, and apps in windows that print OSC 9,
+## 777 or 99) as cards at the top right. false: only in the bell list in the menubar.
+notify_popups = true
+## Seconds a card shows; 0 keeps it until it is clicked. Critical ones always stay.
+notify_secs = 5
+## Receive other programs' notifications over D-Bus, as notify-send and browsers send
+## them: "auto" (not when tetron-wm runs inside a graphical desktop, which shows them
+## itself), "on" or "off". Applies on reload.
+notify_dbus = "auto"
 ## Image viewer: "auto" (Kitty graphics when the terminal has them, never on a
 ## bare console; otherwise colored cells via chafa, or half blocks without it),
 ## "graphics", or "cells". In the viewer, m switches for that window.

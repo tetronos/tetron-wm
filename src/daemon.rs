@@ -109,6 +109,9 @@ pub fn run() -> std::io::Result<()> {
     let _poller = crate::poller::SystemPoller::start(Arc::clone(&status), Arc::clone(&interest));
     core.attach_tray_state(_poller.state());
     core.attach_interest(Arc::clone(&interest));
+    if let Some(path) = cfg.serves_notifications().then(crate::dbus::session_bus).flatten() {
+        core.attach_notify_bus(crate::dbus::Service::start(path));
+    }
     // Rebuild windows for any apps the apphost already owns (reload / crash
     // recovery). Only auto-launch the configured apps on a truly fresh start.
     // Auto-launch the configured apps ONLY on a genuinely fresh apphost. If the

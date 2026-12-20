@@ -94,7 +94,12 @@ pub struct ImgBlob {
 /// v7 — `HostReq::SetCellPx`: the real cell size in pixels for hosted PTYs and
 /// image footprints. Sent only to apphosts reporting proto >= 7; an older one
 /// keeps 8 x 16. Do NOT bump `MIN_COMPAT`.
-pub const PROTO_VERSION: u32 = 7;
+///
+/// v8 — added `notes` to `HostEvt::Frame` (notifications found in the app's
+/// output) and `pid` to `RosterEntry`, so a reloaded frontend still knows which
+/// window a process belongs to. Both `#[serde(default)]`: an older apphost
+/// reports neither. Do NOT bump `MIN_COMPAT`.
+pub const PROTO_VERSION: u32 = 8;
 
 /// v3 — added `clip_reqs` to `HostEvt::Frame`: OSC 52 clipboard READ queries
 /// from the app, so the frontend can answer them. `#[serde(default)]`; an old
@@ -112,6 +117,9 @@ pub const MIN_COMPAT: u32 = 0;
 pub struct RosterEntry {
     pub app: u64,
     pub meta: Vec<u8>,
+    /// The app's OS pid (v8+).
+    #[serde(default)]
+    pub pid: Option<u32>,
 }
 
 /// One row in `HostEvt::AppList` — a snapshot of a hosted app's state. Used by
@@ -153,6 +161,9 @@ pub enum HostEvt {
         /// OSC 52 clipboard read queries from the app (default none).
         #[serde(default)]
         clip_reqs: Vec<ClipReq>,
+        /// v8+: notifications the app sent since the previous frame.
+        #[serde(default)]
+        notes: Vec<crate::notify::Note>,
         /// v5+: the grid in compact form, replacing `grid` (sent empty). Only
         /// sent to a frontend that announced v5 with `HostReq::Hello`.
         #[serde(default)]
@@ -453,6 +464,7 @@ mod tests {
             bells: 2,
             clip: Some("copied".into()),
             clip_reqs: vec![ClipReq { kind: 'c', bel: true }],
+            notes: vec![crate::notify::Note { title: "done".into(), ..Default::default() }],
             packed: None,
         };
         let mut buf: Vec<u8> = Vec::new();
@@ -460,7 +472,8 @@ mod tests {
         let mut r = std::io::BufReader::new(&buf[..]);
         let back: HostEvt = recv(&mut r).unwrap().unwrap();
         match back {
-            HostEvt::Frame { app, grid: g, placements, images, alive, mouse, cursor, bells, clip, clip_reqs, .. } => {
+            HostEvt::Frame { app, grid: g, placements, images, alive, mouse, cursor, bells, clip, clip_reqs, notes, .. } => {
+                assert_eq!(notes[0].title, "done");
                 assert_eq!(app, 5);
                 assert_eq!(g, grid);
                 assert_eq!(placements.len(), 1);
@@ -517,9 +530,9 @@ mod tests {
         // A v4 apphost frame (no `packed`) parses on this frontend.
         let mut buf: Vec<u8> = Vec::new();
         let grid = busy_grid(2);
-        send(&mut buf, &HostEvt::Frame { app: 1, grid: grid.clone(), placements: vec![], images: vec![], alive: true, mouse: Default::default(), cursor: None, bells: 0, clip: None, clip_reqs: vec![], packed: None }).unwrap();
-        let line = String::from_utf8(buf).unwrap().replace(",\"packed\":null", "");
-        assert!(!line.contains("packed"));
+        send(&mut buf, &HostEvt::Frame { app: 1, grid: grid.clone(), placements: vec![], images: vec![], alive: true, mouse: Default::default(), cursor: None, bells: 0, clip: None, clip_reqs: vec![], notes: vec![], packed: None }).unwrap();
+        let line = String::from_utf8(buf).unwrap().replace(",\"packed\":null", "").replace(",\"notes\":[]", "");
+        assert!(!line.contains("packed") && !line.contains("notes"));
         match recv::<HostEvt, _>(&mut std::io::BufReader::new(line.as_bytes())).unwrap().unwrap() {
             HostEvt::Frame { grid: g, packed, .. } => { assert_eq!(g, grid); assert!(packed.is_none()); }
             _ => panic!("wrong variant"),
