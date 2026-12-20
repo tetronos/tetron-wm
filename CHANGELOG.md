@@ -6,6 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.54] — 2026-12-19
+
+### Fixed
+- Linux: on machines with Wi-Fi the kernel no longer warns at the start that tetron-wm "uses wireless extensions which will stop working for Wi-Fi 7 hardware", which VTium showed over the desktop. The signal bars follow NetworkManager, up to a minute late when only the signal changes.
+
 ## [0.15.53] — 2026-12-17
 
 ### Fixed
