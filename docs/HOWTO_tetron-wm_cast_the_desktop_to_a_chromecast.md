@@ -34,6 +34,12 @@ The page mirrors the attached terminal size and scales the grid to the TV. A ter
 
 For other sinks: the program is started as `PROGRAM --cells [-d DEVICE]` (or `--cells --no-cast` for a browser URL) and reads one JSON object per line from stdin. It must print one line on stdout when the cast is up (`casting cells on DEVICE`, or with `--no-cast` the URL) and exit when stdin closes. Events: `{"t":"hello","v":1,"cols":N,"rows":M}`; `{"t":"full","spans":[...]}` and `{"t":"diff","spans":[...]}` where a span is `[x, y, fg, bg, attrs, text]` with colours as `0xRRGGBBAA` and attrs as bits (bold 1, italic 2, underline 4, inverse 8); `{"t":"cursor","x":null,"y":null}` (the cursor is drawn into the cells); `{"t":"status","state":"detached"|"ok"|"stopped"}`. A resize sends a new `hello` and `full`. Unknown events and fields must be ignored.
 
+## Sharing with a program on this computer (`tetron-wm share`)
+
+`tetron-wm share` prints the desktop as the same JSON lines on stdout, for a program on this computer. tetron-ladybird uses it when a page asks for the screen, such as "Present now" in Google Meet, and you choose "tetron-wm only". It needs no casttui and opens no port, and it runs beside a cast, so a video call can be on the TV while the desktop is shared in it. A red `SHARE` stays in the menubar while it runs; a click on it stops the share, and the cast if one runs.
+
+It has the pictures too: `{"t":"image","id":N,"png":BASE64}`, once before its first use, and `{"t":"place","list":[[id, x, y, w, h, [sx, sy, sw, sh] or null, z], ...]}` in cells, which is every picture on screen from then on, lowest first. A picture with a z below 0 (the wallpaper) lies under the cells and shows where a cell's background is `0x030104FF`; the others lie over them. A picture in no list any more can be forgotten. `{"t":"alive"}` comes every few seconds on an idle desktop.
+
 ## Security
 
 Casting is opt in per use: nothing runs until you start it. casttui serves the page only on the LAN address that reaches the Chromecast, under a random 128 bit path, to the Chromecast and this computer, and to at most 4 viewers, and it ends the cast after 2 minutes with nobody watching. tetron-wm itself ends it after 60 seconds with no terminal attached and logs no URL. There is no TLS, so do not cast on a network you do not trust. `--url` prints a secret on purpose and says so.

@@ -26,6 +26,7 @@ pub mod cast;
 pub mod dictation;
 pub mod catalog;
 pub mod settings;
+pub mod share;
 pub mod appsdlg;
 pub mod collections;
 pub mod listpicker;

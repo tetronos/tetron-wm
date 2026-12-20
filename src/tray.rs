@@ -28,7 +28,7 @@ pub enum SegmentKind {
     Wifi,
     Tetron,
     Select,
-    /// A desktop cast is running (`CAST`); a click stops it.
+    /// A desktop cast (`CAST`) or share (`SHARE`) is running; a click stops them.
     Cast,
     /// The dictation mic (`MIC`); a click toggles listening.
     Mic,
@@ -308,8 +308,12 @@ pub fn tray_layout_with_mic(
     }
     // Casting shows the whole desktop to whoever holds the URL: the marker is never
     // shed or moved into the Info menu, so it is always visible while it runs.
-    if crate::cast::active() {
-        texts.push((SegmentKind::Cast, "CAST".to_string()));
+    // The same for a share with a program here, which may show it to a call.
+    match (crate::cast::active(), crate::share::active()) {
+        (true, true) => texts.push((SegmentKind::Cast, "CAST SHARE".to_string())),
+        (true, false) => texts.push((SegmentKind::Cast, "CAST".to_string())),
+        (false, true) => texts.push((SegmentKind::Cast, "SHARE".to_string())),
+        (false, false) => {}
     }
     if let Some((n, paused)) = clip {
         let tail = if paused { crate::glyphs::get(crate::glyphs::Glyph::Paused).to_string() } else { n.to_string() }; // ‖ when paused

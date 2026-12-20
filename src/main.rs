@@ -150,6 +150,7 @@ fn main() -> std::io::Result<()> {
             ctl(&tetron_wm::session::ClientMsg::Screenshot(path.to_string_lossy().into_owned()))
         }
         Some("cast") => cast_cmd(&rest),
+        Some("share") => share_cmd(),
         Some("tile") => ctl(&tetron_wm::session::ClientMsg::TileAll),
         Some("show-desktop") => ctl(&tetron_wm::session::ClientMsg::ShowDesktopToggle),
         Some("type") => type_cmd(&rest),
@@ -823,6 +824,38 @@ fn kill_app(args: &[String]) -> std::io::Result<()> {
         println!("tetron-wm kill-app: sent kill to {} app(s)", to_kill.len());
     }
     Ok(())
+}
+
+/// `tetron-wm share`: the desktop as JSON lines on stdout, for a program on this
+/// computer that shows it (tetron-ladybird, "Present now" in a video call). Ends
+/// when stdout closes, or with a click on the red SHARE marker.
+fn share_cmd() -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let too_old = "no daemon running, or it is too old (run `tetron-wm reload`)";
+    let fail = |e: &str| -> ! {
+        eprintln!("tetron-wm: {e}");
+        std::process::exit(1);
+    };
+    let Ok(mut socket) = std::os::unix::net::UnixStream::connect(tetron_wm::protocol::daemon_ctl_path()) else { fail(too_old) };
+    let mut msg = serde_json::to_vec(&tetron_wm::session::ClientMsg::Share)?;
+    msg.push(b'\n');
+    socket.write_all(&msg)?;
+    // The daemon sends something at least every few seconds.
+    socket.set_read_timeout(Some(std::time::Duration::from_secs(15)))?;
+    let (mut lines, mut line, mut any) = (BufReader::new(socket), Vec::new(), false);
+    let mut out = std::io::stdout().lock();
+    loop {
+        line.clear();
+        match lines.read_until(b'\n', &mut line) {
+            Ok(0) if !any => fail(too_old),
+            Ok(0) => return Ok(()),
+            Ok(_) => any = true,
+            Err(e) => fail(&format!("the desktop stream: {e}")),
+        }
+        if out.write_all(&line).and_then(|()| out.flush()).is_err() {
+            return Ok(()); // nobody reads any more
+        }
+    }
 }
 
 /// `tetron-wm cast [--device NAME] | --url | off | status | --demo`. With no flag the

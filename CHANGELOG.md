@@ -6,6 +6,11 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.55] — 2026-12-20
+
+### Added
+- `tetron-wm share` prints the desktop as JSON lines, cells and pictures (wallpaper, desktop icons, images in windows), for a program on this computer. tetron-ladybird uses it to share the tetron-wm desktop in a video call ("Present now" in Google Meet), also on a console without X11. It needs neither casttui nor the network, and runs beside a Chromecast cast. A red `SHARE` in the menubar shows it; a click stops it (and a cast, if one runs).
+
 ## [0.15.54] — 2026-12-19
 
 ### Fixed
