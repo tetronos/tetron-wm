@@ -537,6 +537,9 @@ pub enum ClientMsg {
     CastTv { device: Option<String>, #[serde(default)] browser: bool },
     /// One line about the cast (answered by the control thread).
     CastStatus,
+    /// `tetron-wm share`: the desktop as JSON lines on this connection until it
+    /// closes (see [`crate::share`]; answered by the control thread).
+    Share,
     /// A raw mouse event destined for the focused app's PTY (passthrough).
     MouseInput(crate::mouse::MouseInput),
     /// Scroll the scrollback of the PTY window under `p` by `lines`
@@ -4318,7 +4321,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::LaunchWarnNo => self.launch_warn.cancel(),
             ClientMsg::Shutdown => self.shutdown = true,
             ClientMsg::Reload => self.reload = true,
-            ClientMsg::Status | ClientMsg::CastTv { .. } | ClientMsg::CastStop | ClientMsg::CastStatus => {} // answered by the daemon's control thread
+            ClientMsg::Status | ClientMsg::CastTv { .. } | ClientMsg::CastStop | ClientMsg::CastStatus | ClientMsg::Share => {} // answered by the daemon's control thread
             ClientMsg::CastToggle => self.cast_toggle(),
             ClientMsg::Dictation(ev) => self.apply_dictation(ev),
             ClientMsg::TypeText { text, enter, pid } => self.type_text(&text, enter, pid),
@@ -6181,7 +6184,9 @@ or a remote-side error — its authorized_keys was left untouched)",
                 return;
             }
             if segs.iter().any(|s| s.kind == crate::tray::SegmentKind::Cast && s.rect.contains(p)) {
-                self.cast_toggle(); // casting: a click stops it
+                // A click stops what runs. Never a toggle: that would start a cast.
+                crate::share::stop();
+                if crate::cast::active() { self.cast_toggle(); }
                 return;
             }
             if segs.iter().any(|s| s.kind == crate::tray::SegmentKind::Clipboard && s.rect.contains(p)) {

@@ -493,7 +493,7 @@ fn serve_client_inner(
         // theme's desktop fill, so when all three match the last composite the
         // screen is unchanged: skip composite, diff and commit.
         let bg = crate::theme::current().desktop_bg;
-        let cast_full = crate::cast::take_want_full();
+        let cast_full = crate::cast::take_want_full() | crate::share::take_want_full();
         let unchanged = !clear_pending
             && !cast_full
             && shot.is_none()
@@ -512,8 +512,10 @@ fn serve_client_inner(
                 }
             }
             if crate::cast::active() { crate::cast::publish_frame(composed); }
+            crate::share::publish_cells(composed);
             comp.diff()
         };
+        crate::share::publish_images(&frame.images, |id| core.image_png(id));
         let had_changes = !changes.is_empty();
         let flags = Flags {
             launcher_open: core.launcher_open(),
@@ -767,6 +769,10 @@ fn serve_control(
                         buf.push(b'\n');
                         let _ = std::io::Write::write_all(r.get_mut(), &buf);
                     }
+                }
+                // `tetron-wm share`: lines until the other side closes, on a thread of its own.
+                Ok(ClientMsg::Share) => {
+                    std::thread::spawn(move || crate::share::serve(r.into_inner(), wake));
                 }
                 // Cast control: one text line back (the URL holds a secret token). The
                 // TV cast can take 20 s, so it runs on its own thread.
