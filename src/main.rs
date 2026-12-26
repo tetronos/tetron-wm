@@ -411,7 +411,7 @@ fn ctl(msg: &tetron_wm::session::ClientMsg) -> std::io::Result<()> {
 /// first when none is running. On a `ClientExit::Reload`, waits for the old
 /// daemon socket to drop, then loops to spawn/connect a fresh daemon.
 /// `how`: whether to take the session over (`attach -d`) or to watch it (`attach -r`).
-fn attach(spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io::Result<()> {
+fn attach(mut spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io::Result<()> {
     use tetron_wm::client::ClientExit;
     loop {
         let path = socket_path();
@@ -468,8 +468,14 @@ fn attach(spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io
                     if UnixStream::connect(socket_path()).is_err() { break; }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                if let Some(view) = &mut how.view {
-                    view.rejoin = true;
+                match &mut how.view {
+                    Some(view) => {
+                        eprintln!("tetron-wm: the session restarts, waiting for its user");
+                        view.rejoin = true;
+                    }
+                    // Nothing else starts the new daemon, also when this client was started
+                    // with `attach`, which starts none for a session that never ran.
+                    None => spawn_if_missing = true,
                 }
                 continue;
             }

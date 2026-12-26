@@ -11,6 +11,7 @@ carry user-visible feature work and the occasional breaking config change.
 - `tetron-wm ls` shows how many guests watch a session, in a new last column.
 
 ### Fixed
+- A terminal opened with `tetron-wm attach` comes back after a reload (also after an update) instead of ending with "no daemon running".
 - A click on an open title bar or menubar menu no longer goes to the app below when that app uses the mouse.
 - A terminal that reads slowly or not at all (a bad ssh connection) no longer stops the whole session. Apps, input from the control socket and the menubar go on, and the terminal skips to the newest screen when it catches up.
 
