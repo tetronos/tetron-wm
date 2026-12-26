@@ -6,7 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Added
+- Watch the desktop of a running session from another terminal, also over ssh: `tetron-wm attach -r [--as NAME]`. A guest sees everything and can change nothing. On a terminal of another size the view follows the pointer and the typing, and moves with the arrow keys, the wheel or by dragging; `q` leaves. Every terminal shows the best pictures it can: real ones with Kitty graphics, else colour blocks. The host sees a red `WATCHING` marker in the menubar; a click on it, or leader `u`, removes guests. At most 8 guests. When the connection of the host drops, they keep the desktop for 60 seconds.
+- `tetron-wm ls` shows how many guests watch a session, in a new last column.
+
 ### Fixed
+- A click on an open title bar or menubar menu no longer goes to the app below when that app uses the mouse.
 - A terminal that reads slowly or not at all (a bad ssh connection) no longer stops the whole session. Apps, input from the control socket and the menubar go on, and the terminal skips to the newest screen when it catches up.
 
 ## [0.15.56] — 2026-12-25

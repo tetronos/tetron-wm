@@ -140,6 +140,10 @@ pub fn ch(g: Glyph) -> char {
     get(g).chars().next().unwrap_or(' ')
 }
 
+/// The upper half of a cell, for pictures made of blocks. A bare kernel console does not have
+/// it: ask for the display first (`imgcells` does).
+pub const UPPER_HALF: char = '▀';
+
 #[cfg(test)]
 mod tests {
     use super::*;

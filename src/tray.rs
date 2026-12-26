@@ -30,6 +30,8 @@ pub enum SegmentKind {
     Select,
     /// A desktop cast (`CAST`) or share (`SHARE`) is running; a click stops them.
     Cast,
+    /// Guests watch the desktop (`ANNA WATCHING`, `2 WATCHING`); a click opens their menu.
+    Guests,
     /// The dictation mic (`MIC`); a click toggles listening.
     Mic,
     Clipboard,
@@ -227,11 +229,11 @@ pub fn tray_layout(
     select_mode: bool,
     placement: &Placement,
 ) -> TrayLayout {
-    tray_layout_with_mic(state, width, reserve, bells, clip, select_mode, placement, None)
+    tray_layout_with_mic(state, width, reserve, bells, clip, select_mode, placement, None, None)
 }
 
 /// [`tray_layout`] plus the dictation mic segment when `mic` is `Some(text)`
-/// (the addon is installed). The mic is never shed or moved into the Info menu.
+/// (the addon is installed), and the marker of the guests who watch. The mic is never shed or moved into the Info menu.
 #[allow(clippy::too_many_arguments)]
 pub fn tray_layout_with_mic(
     state: &SystemState,
@@ -242,6 +244,7 @@ pub fn tray_layout_with_mic(
     select_mode: bool,
     placement: &Placement,
     mic: Option<String>,
+    guests: Option<String>,
 ) -> TrayLayout {
     // Display order, left→right.
     use crate::iconset::{status, Status};
@@ -314,6 +317,10 @@ pub fn tray_layout_with_mic(
         (true, false) => texts.push((SegmentKind::Cast, "CAST".to_string())),
         (false, true) => texts.push((SegmentKind::Cast, "SHARE".to_string())),
         (false, false) => {}
+    }
+    // Somebody sees everything on this desktop: always visible too (WMSHARE-001).
+    if let Some(text) = guests {
+        texts.push((SegmentKind::Guests, text));
     }
     if let Some((n, paused)) = clip {
         let tail = if paused { crate::glyphs::get(crate::glyphs::Glyph::Paused).to_string() } else { n.to_string() }; // ‖ when paused
@@ -759,7 +766,7 @@ impl Tray {
             SegmentKind::Bluetooth => self.render_bluetooth(w, h, anchor_x, state),
             SegmentKind::Tetron => self.render_tetron(w, h, anchor_x, state),
             // The clipboard popover is the session's `ClipMenu` overlay, not a tray popover.
-            SegmentKind::Clipboard | SegmentKind::Select | SegmentKind::Cast | SegmentKind::Mic => Rendered::default(),
+            SegmentKind::Clipboard | SegmentKind::Select | SegmentKind::Cast | SegmentKind::Guests | SegmentKind::Mic => Rendered::default(),
             SegmentKind::Clock => self.render_calendar(w, h, anchor_x, state),
             SegmentKind::Bell => self.render_bell(w, h, anchor_x),
             SegmentKind::Cpu => self.render_lines(w, h, anchor_x, "CPU", SegmentKind::Cpu, &[

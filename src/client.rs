@@ -20,7 +20,7 @@ pub enum ClientExit {
 
 use crate::geometry::{Point, SnapZone};
 use crate::protocol::{Flags, FrameMsg};
-use crate::session::ClientMsg;
+use crate::session::{ClientMsg, Control};
 use crate::terminal::{frame_to_ansi, Terminal};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::io::{BufRead, BufReader, Write};
@@ -54,25 +54,144 @@ pub fn console_size_seq(
     Some(format!("\x1b[8;{rows};0t"))
 }
 
+/// How to attach.
+#[derive(Clone, Debug, Default)]
+pub struct Attach {
+    /// `attach -d`: evict whoever is attached.
+    pub takeover: bool,
+    /// `attach -r`: watch as a guest.
+    pub view: Option<crate::protocol::ViewAs>,
+}
+
+/// The terminal's side of a client: what it can draw and what it shows. The reader thread
+/// draws the frames of the daemon, and for a guest the keys and the mouse draw too.
+struct Screen {
+    caps: crate::terminal::Caps,
+    /// The depth this terminal was detected with; the user's choice
+    /// (Settings / `colors`) arrives in the flags and replaces it.
+    detected: crate::display::ColorDepth,
+    shows: crate::view::Shows,
+    console: Option<crate::terminal::ConsoleGeom>,
+    /// The console text size this client last asked VTium for.
+    text_size: Option<crate::display::ConsoleTextSize>,
+    /// Image ids already transmitted, and the placement geometry currently
+    /// displayed for each (so we only re-place on move/resize).
+    transmitted: std::collections::HashSet<u64>,
+    active: std::collections::HashMap<u32, Placed>,
+    /// Between the daemon's frame and this terminal: always for a guest, and with control
+    /// only while pictures must be drawn as blocks.
+    view: Option<crate::view::View>,
+    guest: bool,
+}
+
+impl Screen {
+    /// Draw one frame of the daemon.
+    fn show(&mut self, mut msg: FrameMsg) {
+        self.caps.depth = msg.flags.colors.unwrap_or(self.detected);
+        // The whole frame goes out in one write.
+        let mut out = String::new();
+        let want = msg.flags.console_text_size;
+        let cur_rows = if self.text_size.is_none() { Terminal::size().map_or(0, |(_, h)| h as u32) } else { 0 };
+        if let Some(seq) = console_size_seq(self.console, self.text_size, want, cur_rows) {
+            crate::dbg_log(&format!("client: console text size {want:?}: {seq:?}"));
+            out.push_str(&seq);
+        }
+        if want.is_some() {
+            self.text_size = want;
+        }
+        if let Some(text) = msg.clipboard.take() {
+            // OSC 52: set the host terminal's clipboard
+            // (Ghostty/Kitty/WezTerm; forwarded over ssh).
+            let b64 = crate::kitty::b64(text.as_bytes());
+            out.push_str(&format!("\x1b]52;c;{b64}\x07"));
+        }
+        // Whether this client in control needs blocks can change only with a full frame,
+        // because it has to know the whole desktop: the daemon sends one then.
+        if msg.clear && !self.guest {
+            let blocks = msg.share.is_some() && self.shows.colour && !(self.shows.kitty && self.shows.layers);
+            self.view = blocks.then(|| crate::view::View::new(self.shows, false, (0, 0)));
+        }
+        if let Some(view) = &mut self.view {
+            msg = view.frame(msg);
+        }
+        self.write(out, msg);
+    }
+
+    fn write(&mut self, mut out: String, mut msg: FrameMsg) {
+        if msg.clear {
+            // Re-baseline (attach / resize): erase every cell and
+            // delete all image placements *and* their data. A cell
+            // repaint alone can never remove an image — terminals
+            // composite graphics over text — and after a resize the
+            // emulator's screen/image state can diverge from our
+            // incremental model, leaving orphaned icons on screen.
+            out.push_str("\x1b[0m\x1b[2J\x1b_Ga=d,d=A\x1b\\");
+            self.transmitted.clear();
+            self.active.clear();
+        }
+        crate::protocol::unpack_spans(&msg.spans, &mut msg.changes);
+        out.push_str(&frame_to_ansi(&msg.changes, &self.caps));
+        if self.caps.kitty_graphics {
+            out.push_str(&reconcile_images(&msg, &mut self.transmitted, &mut self.active));
+        }
+        let mut term = std::io::stdout();
+        let _ = term.write_all(out.as_bytes());
+        let _ = term.flush();
+    }
+
+    /// Let the view handle a key or the mouse. Returns true when the guest wants to leave.
+    fn act(&mut self, f: impl FnOnce(&mut crate::view::View) -> crate::view::ViewAct) -> bool {
+        let Some(view) = &mut self.view else { return false };
+        match f(view) {
+            crate::view::ViewAct::Leave => return true,
+            crate::view::ViewAct::Redraw => {
+                let msg = view.redraw();
+                self.write(String::new(), msg);
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 /// Attach to the daemon over `stream` and run until the user detaches.
-pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
+pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
     let term = Terminal::enter()?;
     let caps = term.caps;
     let console = term.console;
     let (w, h) = Terminal::size()?;
 
     let mut out_stream = stream.try_clone()?;
-    send(&mut out_stream, &ClientMsg::Resize { w, h, takeover })?;
+    send(&mut out_stream, &ClientMsg::Resize { w, h, takeover: how.takeover, view: how.view.clone() })?;
     // Tell the daemon what this display can show, so it adapts the theme and
     // wallpaper (an older daemon ignores the message), and that this client
     // reads packed cells (an older daemon ignores the field and sends `changes`).
     let mut sent_caps = crate::display::ClientCaps { packed_cells: true, console_zoom: console.is_some(), ..caps.client_caps() };
     send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
 
+    let guest = how.view.is_some();
+    let shows = crate::view::Shows {
+        kitty: caps.kitty_graphics,
+        layers: sent_caps.image_layers,
+        vt: caps.vt,
+        colour: caps.depth != crate::display::ColorDepth::Mono,
+    };
+    let screen = Arc::new(Mutex::new(Screen {
+        caps,
+        detected: caps.depth,
+        shows,
+        console,
+        text_size: None,
+        transmitted: Default::default(),
+        active: Default::default(),
+        view: guest.then(|| crate::view::View::new(shows, true, (w, h))),
+        guest,
+    }));
+
     // A per-system theme rides over ssh as TETRON_WM_THEME: apply it to this
     // daemon's config as soon as we attach.
     if let Ok(theme) = std::env::var("TETRON_WM_THEME") {
-        if !theme.is_empty() {
+        if !theme.is_empty() && !guest {
             send(&mut out_stream, &ClientMsg::SetTheme(theme))?;
         }
     }
@@ -112,50 +231,44 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
         let fullscreen = fullscreen.clone();
         let notice = notice.clone();
         let dictate_cmd = dictate_cmd.clone();
+        let screen = screen.clone();
         let reader_stream = stream.try_clone()?;
         std::thread::spawn(move || {
             let mut r = BufReader::new(reader_stream);
             let mut line = String::new();
-            let mut out = std::io::stdout();
-            // Image ids already transmitted, and the placement geometry currently
-            // displayed for each (so we only re-place on move/resize).
-            let mut transmitted: std::collections::HashSet<u64> = std::collections::HashSet::new();
-            let mut active: std::collections::HashMap<u32, Placed> = std::collections::HashMap::new();
-            // The depth this terminal was detected with; the user's choice
-            // (Settings / `colors`) arrives in the flags and replaces it.
-            let detected = caps.depth;
-            let mut caps = caps;
-            // The console text size this client last asked VTium for.
-            let mut text_size: Option<crate::display::ConsoleTextSize> = None;
             loop {
                 line.clear();
                 match r.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) | Err(_) => {
+                        if guest {
+                            notice.lock().unwrap().get_or_insert_with(|| "the connection to the session is closed".into());
+                        }
+                        break;
+                    }
                     Ok(_) => {
                         if let Ok(mut msg) = serde_json::from_str::<FrameMsg>(line.trim()) {
-                            *flags.lock().unwrap() = msg.flags;
-                            caps.depth = msg.flags.colors.unwrap_or(detected);
-                            // The whole frame goes out in one write.
-                            let mut frame = String::new();
-                            if let Some(cmd) = msg.dictate.take() {
-                                *dictate_cmd.lock().unwrap() = Some(cmd);
+                            let f = msg.flags;
+                            *flags.lock().unwrap() = f;
+                            // An older daemon does not know guests and would hand this one the
+                            // whole session.
+                            if guest && !f.detach && f.role != Some(crate::protocol::ClientRole::GuestViewing) {
+                                *notice.lock().unwrap() = Some("the running session is older than this program; its user has to run `tetron-wm reload` first".into());
+                                break;
                             }
                             if let Some(text) = msg.notice.take() {
                                 *notice.lock().unwrap() = Some(text);
                             }
-                            let cur_rows = if text_size.is_none() { Terminal::size().map_or(0, |(_, h)| h as u32) } else { 0 };
-                            if let Some(seq) = console_size_seq(console, text_size, msg.flags.console_text_size, cur_rows) {
-                                crate::dbg_log(&format!("client: console text size {:?}: {seq:?}", msg.flags.console_text_size));
-                                frame.push_str(&seq);
+                            // What the daemon asks a client to do is for the host. The client of
+                            // a guest may run as the host user (a forced ssh command), so it
+                            // ignores this even if it arrives (WMSHARE-002).
+                            if guest {
+                                msg.dictate = None;
+                                msg.clipboard = None;
+                                msg.switch_to = None;
+                                msg.fullscreen = None;
                             }
-                            if msg.flags.console_text_size.is_some() {
-                                text_size = msg.flags.console_text_size;
-                            }
-                            if let Some(text) = msg.clipboard.take() {
-                                // OSC 52: set the host terminal's clipboard
-                                // (Ghostty/Kitty/WezTerm; forwarded over ssh).
-                                let b64 = crate::kitty::b64(text.as_bytes());
-                                frame.push_str(&format!("\x1b]52;c;{b64}\x07"));
+                            if let Some(cmd) = msg.dictate.take() {
+                                *dictate_cmd.lock().unwrap() = Some(cmd);
                             }
                             if let Some(spec) = msg.switch_to.take() {
                                 crate::dbg_log(&format!("client: switch requested → {} ({})", spec.name, spec.host));
@@ -165,29 +278,12 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                                 crate::dbg_log(&format!("client: full screen requested: {argv:?}"));
                                 *fullscreen.lock().unwrap() = Some(argv);
                             }
-                            if msg.clear {
-                                // Re-baseline (attach / resize): erase every cell and
-                                // delete all image placements *and* their data. A cell
-                                // repaint alone can never remove an image — terminals
-                                // composite graphics over text — and after a resize the
-                                // emulator's screen/image state can diverge from our
-                                // incremental model, leaving orphaned icons on screen.
-                                frame.push_str("\x1b[0m\x1b[2J\x1b_Ga=d,d=A\x1b\\");
-                                transmitted.clear();
-                                active.clear();
-                            }
-                            crate::protocol::unpack_spans(&msg.spans, &mut msg.changes);
-                            frame.push_str(&frame_to_ansi(&msg.changes, &caps));
-                            if caps.kitty_graphics {
-                                frame.push_str(&reconcile_images(&msg, &mut transmitted, &mut active));
-                            }
-                            let _ = out.write_all(frame.as_bytes());
-                            let _ = out.flush();
-                            if msg.flags.reload {
+                            screen.lock().unwrap_or_else(|e| e.into_inner()).show(msg);
+                            if f.reload {
                                 reload.store(true, Ordering::SeqCst);
                                 break;
                             }
-                            if msg.flags.detach {
+                            if f.detach {
                                 break;
                             }
                         }
@@ -200,7 +296,22 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
 
     // On a bare Linux console, gpm provides the mouse (the VT emits no xterm
     // mouse sequences). No-op on GUI terminals / non-Linux.
-    crate::gpm::start(flags.clone(), out_stream.try_clone()?);
+    {
+        let mut out = out_stream.try_clone()?;
+        let (flags, screen, detached) = (flags.clone(), screen.clone(), detached.clone());
+        let mut last_click: Option<(Point, std::time::Instant)> = None;
+        let mut grab: Option<Grab> = None;
+        crate::gpm::start(move |ev| {
+            if guest {
+                if screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev)) {
+                    detached.store(true, Ordering::SeqCst);
+                }
+                return Ok(());
+            }
+            let f = *flags.lock().unwrap();
+            route_mouse(&mut out, &f, ev, &mut last_click, &mut grab)
+        });
+    }
 
     let mut leader = false;
     // Set after leader Tab / Shift+Tab: further bare Tab / Shift+Tab keep
@@ -223,6 +334,31 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
         if event::poll(CLIENT_IDLE_POLL)? {
             let f = *flags.lock().unwrap();
             match event::read()? {
+                // A guest: keys and the mouse move the view, nothing goes to the session.
+                Event::Key(k) if guest => {
+                    if k.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    if std::mem::take(&mut leader) {
+                        if keymap.action(k.code) == Some("detach") {
+                            break;
+                        }
+                        continue;
+                    }
+                    if keymap.is_leader(k.code, k.modifiers) {
+                        leader = true;
+                        continue;
+                    }
+                    let ctrl_alt = k.modifiers.contains(KeyModifiers::CONTROL | KeyModifiers::ALT);
+                    // Before the screen is locked: a slow connection may hold it for long, and
+                    // leaving must always work.
+                    if k.code == KeyCode::Char('q') && (k.modifiers.is_empty() || ctrl_alt) {
+                        break;
+                    }
+                    if (k.modifiers - KeyModifiers::SHIFT).is_empty() && screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.key(k.code)) {
+                        break;
+                    }
+                }
                 Event::Key(k) if k.kind != KeyEventKind::Release => {
                     let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
                     let ctrl_alt = ctrl && k.modifiers.contains(KeyModifiers::ALT);
@@ -465,6 +601,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             (Some("brightness"), _) => send(&mut out_stream, &ClientMsg::BrightnessOpen)?,
                             (Some("info"), _) => send(&mut out_stream, &ClientMsg::InfoOpen)?,
                             (Some("notifications"), _) => send(&mut out_stream, &ClientMsg::NotifsOpen)?,
+                            (Some("guests"), _) => send(&mut out_stream, &ClientMsg::GuestMenuOpen)?,
                             (Some("close"), _) => send(&mut out_stream, &ClientMsg::CloseFocused)?,
                             (Some("snap_left"), _) => send(&mut out_stream, &ClientMsg::SnapFocused(SnapZone::Left))?,
                             (Some("snap_right"), _) => send(&mut out_stream, &ClientMsg::SnapFocused(SnapZone::Right))?,
@@ -488,7 +625,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             (Some("dictate_mode"), _) => send(&mut out_stream, &ClientMsg::Dictate("mode".into()))?,
                             (Some("screenshot"), _) => send(&mut out_stream, &ClientMsg::Screenshot(String::new()))?,
                             (Some("auto_tile"), _) => send(&mut out_stream, &ClientMsg::ToggleAutoTile)?,
-                            (Some("detach"), _) => break,                       // detach (apps persist)
+                            (Some("detach"), _) => { send(&mut out_stream, &ClientMsg::Control(Control::Leave))?; break; } // detach (apps persist)
                             (Some("shutdown"), _) => { send(&mut out_stream, &ClientMsg::Shutdown)?; break; }
                             (_, KeyCode::Char(c @ '1'..='9')) => send(&mut out_stream, &ClientMsg::SendToCell(c as u8 - b'0'))?,
                             _ => {}
@@ -687,7 +824,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                         send(&mut out_stream, &ClientMsg::ImageKey(key))?;
                     } else if ctrl_alt {
                         match k.code {
-                            KeyCode::Char('q') => break,
+                            KeyCode::Char('q') => { send(&mut out_stream, &ClientMsg::Control(Control::Leave))?; break; }
                             KeyCode::Up => send(&mut out_stream, &ClientMsg::MaximizeFocused)?,
                             KeyCode::Down => send(&mut out_stream, &ClientMsg::MinimizeFocused)?,
                             KeyCode::Left => send(&mut out_stream, &ClientMsg::SnapFocused(SnapZone::Left))?,
@@ -714,6 +851,12 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                         alt: me.modifiers.contains(KeyModifiers::ALT),
                     };
                     if let Some(ev) = to_mouse_input(&me, p, mods) {
+                        if guest {
+                            if screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev)) {
+                                break;
+                            }
+                            continue;
+                        }
                         route_mouse(&mut out_stream, &f, ev, &mut last_click, &mut grab)?;
                     }
                 }
@@ -727,7 +870,12 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                         sent_caps.cell_px = px;
                         send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
                     }
-                    send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false })?
+                    if guest {
+                        if let Some(v) = &mut screen.lock().unwrap_or_else(|e| e.into_inner()).view {
+                            v.resize(nc as i32, nr as i32);
+                        }
+                    }
+                    send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false, view: None })?
                 }
                 _ => {}
             }
@@ -1140,26 +1288,13 @@ mod tests {
     }
 
     fn frame_with(images: Vec<ImagePlacement>) -> FrameMsg {
-        FrameMsg {
-            changes: Vec::new(),
-            spans: Vec::new(),
-            cursor: None,
-            flags: Flags::default(),
-            images,
-            image_data: Vec::new(),
-            clear: false,
-            switch_to: None,
-            clipboard: None,
-            notice: None,
-            fullscreen: None,
-            dictate: None,
-            frees_images: false,
-        }
+        FrameMsg { images, ..Default::default() }
     }
 
     #[test]
     fn places_visible_placement_with_cup_and_place_ops() {
         let msg = frame_with(vec![ImagePlacement {
+            cells: false,
             z: None,
             id: 7,
             rect: Rect::new(2, 3, 4, 2),
@@ -1179,8 +1314,8 @@ mod tests {
     #[test]
     fn layered_placement_has_its_own_key_and_z() {
         // The picture wallpaper and a desktop icon at the same cell both stay.
-        let wall = ImagePlacement { z: Some(crate::kitty::Z_BELOW_BG), id: 9, rect: Rect::new(0, 0, 80, 24), cols: 80, rows: 24, visible: true, src: None };
-        let icon = ImagePlacement { z: None, id: 7, rect: Rect::new(0, 0, 4, 2), cols: 4, rows: 2, visible: true, src: None };
+        let wall = ImagePlacement { cells: false, z: Some(crate::kitty::Z_BELOW_BG), id: 9, rect: Rect::new(0, 0, 80, 24), cols: 80, rows: 24, visible: true, src: None };
+        let icon = ImagePlacement { cells: false, z: None, id: 7, rect: Rect::new(0, 0, 4, 2), cols: 4, rows: 2, visible: true, src: None };
         let msg = frame_with(vec![wall, icon]);
         let mut transmitted = std::collections::HashSet::new();
         let mut active = std::collections::HashMap::new();
@@ -1196,7 +1331,7 @@ mod tests {
     }
 
     fn at(id: u64, x: i32) -> ImagePlacement {
-        ImagePlacement { z: None, id, rect: Rect::new(x, 1, 4, 2), cols: 4, rows: 2, visible: true, src: None }
+        ImagePlacement { cells: false, z: None, id, rect: Rect::new(x, 1, 4, 2), cols: 4, rows: 2, visible: true, src: None }
     }
 
     #[test]
@@ -1242,6 +1377,7 @@ mod tests {
         // A CUP with a 0/negative parameter aborts the escape and the image
         // would land at the current cursor position — never emit one.
         let msg = frame_with(vec![ImagePlacement {
+            cells: false,
             z: None,
             id: 7,
             rect: Rect::new(-3, 5, 4, 2),

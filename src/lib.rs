@@ -16,6 +16,8 @@ pub mod buffer;
 pub mod wallpaper;
 pub mod compositor;
 pub mod clients;
+pub mod imgcells;
+pub mod view;
 pub mod terminal;
 pub mod ptyhost;
 pub mod apphost;

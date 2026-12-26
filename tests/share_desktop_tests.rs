@@ -131,3 +131,269 @@ fn the_last_message_reaches_a_client_that_is_behind() {
     assert!(last.notice.is_some_and(|n| n.contains("another client")));
     env.kill("b");
 }
+
+/// Join as a guest. The daemon's desktop has the size of the host's terminal, 80x24.
+fn watch(sock: &std::path::Path, name: &str, rejoin: bool) -> BufReader<UnixStream> {
+    let mut s = UnixStream::connect(sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    writeln!(s, r#"{{"Resize":{{"w":60,"h":20,"view":{{"name":"{name}","from":"192.0.2.7","rejoin":{rejoin}}}}}}}"#).unwrap();
+    BufReader::new(s)
+}
+
+fn say(r: &BufReader<UnixStream>, msg: &str) {
+    writeln!(r.get_ref().try_clone().unwrap(), "{msg}").unwrap();
+}
+
+/// The next frame for which `f` gives something.
+fn frame_with<T>(r: &mut BufReader<UnixStream>, what: &str, f: impl Fn(&FrameMsg) -> Option<T>) -> T {
+    let t = Instant::now();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match r.read_line(&mut line) {
+            Ok(n) if n > 0 => {}
+            other => panic!("no {what}: {other:?}"),
+        }
+        if let Some(v) = f(&serde_json::from_str(line.trim()).expect("a frame")) {
+            return v;
+        }
+        assert!(t.elapsed() < Duration::from_secs(40), "no {what}");
+    }
+}
+
+fn notice(r: &mut BufReader<UnixStream>) -> String {
+    frame_with(r, "notice", |f| f.notice.clone())
+}
+
+fn guests_seen(r: &mut BufReader<UnixStream>, n: usize) {
+    frame_with(r, "guest count", |f| f.share.as_ref().filter(|s| s.guests == n).map(|_| ()));
+}
+
+/// Read and drop everything, as a client does that is not looked at.
+fn keep_reading(mut r: BufReader<UnixStream>) {
+    r.get_ref().set_read_timeout(None).unwrap();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while matches!(r.read_line(&mut line), Ok(n) if n > 0) {
+            line.clear();
+        }
+    });
+}
+
+/// WMSHARE-001, WMSHARE-002: a guest sees the desktop, and nothing it sends changes it.
+#[test]
+fn a_guest_sees_the_desktop_and_can_not_touch_it() {
+    let env = Env::new("guest");
+    env.start("g");
+    let sock = env.sock("g");
+    let mut host = attach(&sock, false);
+    let mut screen = Screen::default();
+    screen.read_frame(&mut host);
+    assert!(env.cmd("g").args(["launch", "sh", "-c", "echo READY; exec cat"]).output().unwrap().status.success());
+    screen.read_until(&mut host, "READY");
+
+    let mut guest = watch(&sock, "Anna", false);
+    let mut seen = Screen::default();
+    seen.read_until(&mut guest, "READY");
+    assert_eq!(seen.desktop(), screen.desktop(), "the whole desktop, whatever the size of the guest");
+    let role = |f: &FrameMsg| f.flags.role;
+    // Everything here would change the session if it came from the host.
+    for msg in [r#"{"Key":[122,122,122]}"#, r#"{"TypeText":{"text":"zzz"}}"#, r#""ToggleMenu""#, r#""CloseFocused""#, r#"{"SetTheme":"nord"}"#, r#"{"Resize":{"w":50,"h":10}}"#, r#""Reload""#, r#""Shutdown""#, r#"{"Control":"End"}"#, r#"{"Control":{"Remove":1}}"#] {
+        say(&guest, msg);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    say(&host, r#"{"Key":[104,101,121,13]}"#);
+    screen.read_until(&mut host, "hey");
+    seen.read_until(&mut guest, "hey");
+    assert!(!screen.desktop().contains("zzz"), "{}", screen.desktop());
+    assert_eq!(seen.desktop(), screen.desktop());
+    // The marker, and who is who.
+    let marker = |s: &Screen| s.row(0).contains("ANNA WATCHING") || s.row(0).contains("1 WATCHING");
+    assert!(marker(&screen), "{}", screen.row(0));
+    say(&host, r#"{"MouseMove":{"x":5,"y":5}}"#);
+    assert_eq!(frame_with(&mut host, "role", role), tetron_wm::protocol::ClientRole::Controller);
+    assert_eq!(frame_with(&mut guest, "role", role), tetron_wm::protocol::ClientRole::GuestViewing);
+    let ls = env.ls();
+    assert!(ls.lines().any(|l| l.split_whitespace().collect::<Vec<_>>() == ["g", "attached", "1", "1"]), "{ls}");
+    let log = std::fs::read_to_string(env.root.join("log/debug.log")).unwrap();
+    assert!(log.contains("share: Anna joined from 192.0.2.7"), "{log}");
+    env.kill("g");
+    assert!(notice(&mut guest).contains("shut down"));
+}
+
+/// The clipboard, a system switch and dictation never go to a guest.
+#[test]
+fn a_copy_of_the_host_does_not_reach_a_guest() {
+    let env = Env::new("clip");
+    env.start("c");
+    let sock = env.sock("c");
+    let mut host = attach(&sock, false);
+    Screen::default().read_frame(&mut host);
+    let mut guest = watch(&sock, "", false);
+    guests_seen(&mut guest, 1);
+    // An app stores to the clipboard, then prints.
+    assert!(env.cmd("c").args(["launch", "sh", "-c", r"printf '\033]52;c;c2VjcmV0\007'; echo COPIED; exec cat"]).output().unwrap().status.success());
+    assert_eq!(frame_with(&mut host, "clipboard", |f| f.clipboard.clone()), "secret");
+    let mut seen = Screen::default();
+    let mut line = String::new();
+    while !seen.desktop().contains("COPIED") {
+        line.clear();
+        assert!(guest.read_line(&mut line).expect("a frame") > 0);
+        let f: FrameMsg = serde_json::from_str(line.trim()).unwrap();
+        assert!(f.clipboard.is_none());
+        seen.apply(f);
+    }
+    env.kill("c");
+}
+
+/// Who may join: only with a host, at most eight, and the host can end a visit.
+#[test]
+fn guests_need_a_host_and_the_host_can_remove_them() {
+    let env = Env::new("limit");
+    env.start("l");
+    let sock = env.sock("l");
+    assert!(notice(&mut watch(&sock, "early", false)).contains("nobody uses this session"));
+    let mut host = attach(&sock, false);
+    Screen::default().read_frame(&mut host); // the host is in before the guests knock
+    let mut guests: Vec<_> = (0..8).map(|i| watch(&sock, &format!("g{i}"), false)).collect();
+    guests_seen(&mut host, 8);
+    assert!(notice(&mut watch(&sock, "ninth", false)).contains("as many guests"));
+
+    // Not over the control socket, where any program in a window could send it.
+    assert!(env.cmd("l").args(["msg", r#"{"Control":"End"}"#]).output().unwrap().status.success());
+    say(&host, r#"{"Control":{"Remove":3}}"#);
+    guests_seen(&mut host, 7);
+    // The host is client 1, so 3 is the second guest that joined; they join in any order.
+    let ended = guests.iter_mut().map(|g| {
+        g.get_ref().set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut line = String::new();
+        let mut ended = false;
+        while matches!({ line.clear(); g.read_line(&mut line) }, Ok(n) if n > 0) {
+            ended |= line.contains("the host ended your visit");
+        }
+        ended
+    });
+    assert_eq!(ended.filter(|e| *e).count(), 1);
+    say(&host, r#"{"Control":"End"}"#);
+    frame_with(&mut host, "end of sharing", |f| f.share.is_none().then_some(()));
+    env.kill("l");
+}
+
+/// WMSHARE-006: a lost host connection, a new host, `attach -d`, and a host that detaches.
+#[test]
+fn guests_stay_when_the_host_drops_and_go_when_it_detaches() {
+    let env = Env::new("grace");
+    env.start("r");
+    let sock = env.sock("r");
+    let mut host = attach(&sock, false);
+    Screen::default().read_frame(&mut host);
+    let mut guest = watch(&sock, "Ben", false);
+    guests_seen(&mut host, 1);
+
+    drop(host); // no Leave: the connection is lost
+    let left = frame_with(&mut guest, "time left", |f| f.share.as_ref().and_then(|s| s.host_away));
+    assert!((50..=60).contains(&left), "{left}");
+    assert!(notice(&mut watch(&sock, "late", false)).contains("away"));
+
+    // A plain attach is the host again, the guest sees it.
+    let mut host = attach(&sock, false);
+    guests_seen(&mut host, 1);
+    frame_with(&mut guest, "host is back", |f| f.share.as_ref().filter(|s| s.host_away.is_none()).map(|_| ()));
+
+    // Takeover: the guest stays.
+    let mut second = attach(&sock, true);
+    assert!(notice(&mut host).contains("another client"));
+    guests_seen(&mut second, 1);
+    say(&second, r#"{"Resize":{"w":90,"h":30}}"#);
+    frame_with(&mut guest, "the new size", |f| f.share.as_ref().filter(|s| (s.w, s.h) == (90, 30)).map(|_| ()));
+
+    say(&second, r#"{"Control":"Leave"}"#);
+    assert!(notice(&mut guest).contains("host left"));
+    env.kill("r");
+}
+
+/// After a reload the guest may be back before the host.
+#[test]
+fn a_guest_comes_back_after_a_reload_and_waits_for_the_host() {
+    let env = Env::new("reload");
+    env.start("v");
+    let sock = env.sock("v");
+    let mut host = attach(&sock, false);
+    Screen::default().read_frame(&mut host);
+    let mut guest = watch(&sock, "Cleo", false);
+    guests_seen(&mut host, 1);
+    assert!(env.cmd("v").arg("reload").output().unwrap().status.success());
+    for r in [&mut host, &mut guest] {
+        frame_with(r, "reload flag", |f| f.flags.reload.then_some(()));
+    }
+    let t = Instant::now();
+    while UnixStream::connect(&sock).is_ok() {
+        assert!(t.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    env.start("v");
+    let mut guest = watch(&sock, "Cleo", true);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut host = attach(&sock, false);
+    guests_seen(&mut host, 1);
+    guests_seen(&mut guest, 1);
+    env.kill("v");
+}
+
+/// WMSHARE-005 with guests: one that does not read delays neither the host nor other guests.
+#[test]
+fn a_guest_that_does_not_read_delays_nobody() {
+    let env = Env::new("lazy");
+    env.start("z");
+    let sock = env.sock("z");
+    let mut host = attach(&sock, false);
+    Screen::default().read_frame(&mut host);
+    let mut lazy = watch(&sock, "lazy", false);
+    let mut good = watch(&sock, "good", false);
+    guests_seen(&mut host, 2);
+    let script = "i=0; while [ $i -lt 200 ]; do seq -f \"$i-%.0f-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" 20; i=$((i+1)); sleep 0.01; done; echo ALL-DONE; exec sleep 600";
+    assert!(env.cmd("z").args(["launch", "sh", "-c", script]).output().unwrap().status.success());
+    keep_reading(host);
+    let (mut a, mut b) = (Screen::default(), Screen::default());
+    a.read_until(&mut good, "ALL-DONE");
+    b.read_until(&mut lazy, "ALL-DONE");
+    assert_eq!(a.desktop(), b.desktop());
+    env.kill("z");
+}
+
+/// WMSHARE-003: the wallpaper becomes a real picture when a terminal that can show it joins.
+/// Each client gets the picture once, and the host, who has no graphics, a full frame to draw
+/// it as blocks. When that guest leaves, everything is as before.
+#[test]
+fn a_guest_with_graphics_brings_pictures_to_everyone() {
+    let env = Env::new("pics");
+    env.start("p");
+    let sock = env.sock("p");
+    let mut host = attach(&sock, false);
+    say(&host, r#"{"Caps":{"packed_cells":true}}"#);
+    let mut screen = Screen::default();
+    screen.read_frame(&mut host);
+    let mut plain = watch(&sock, "plain", false);
+    say(&plain, r#"{"Caps":{"packed_cells":true}}"#);
+    guests_seen(&mut plain, 1);
+
+    let mut kitty = watch(&sock, "kitty", false);
+    say(&kitty, r#"{"Caps":{"packed_cells":true,"kitty_graphics":true,"image_layers":true,"cell_px":[8,16]}}"#);
+    // A debug build takes seconds to scale the picture.
+    for r in [&host, &plain, &kitty] {
+        r.get_ref().set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    }
+    let wall = |f: &FrameMsg| f.images.iter().find(|p| p.z.is_some()).map(|p| p.id);
+    for (who, r) in [("kitty", &mut kitty), ("host", &mut host), ("plain", &mut plain)] {
+        let (clear, data) = frame_with(r, who, |f| wall(f).map(|id| (f.clear, f.image_data.iter().filter(|b| b.id == id).count())));
+        assert_eq!(data, 1, "{who}: the bytes come with the placement");
+        assert!(clear || who == "kitty", "{who}: starts over to draw blocks");
+    }
+    say(&host, r#"{"MouseMove":{"x":9,"y":9}}"#);
+    let again = frame_with(&mut kitty, "next frame", |f| f.cursor.filter(|p| p.x == 9).map(|_| f.image_data.len()));
+    assert_eq!(again, 0);
+
+    drop(kitty);
+    frame_with(&mut host, "cells again", |f| (f.clear && wall(f).is_none()).then_some(()));
+    env.kill("p");
+}

@@ -75,23 +75,50 @@ fn main() -> std::io::Result<()> {
         Some("kill-app") => kill_app(&rest),
         Some("ps") => ps(),
         Some("attach") => {
-            let mut takeover = false;
+            let mut how = tetron_wm::client::Attach::default();
+            let mut name = None;
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
-                    "-d" | "--detach" => takeover = true,
+                    "-d" | "--detach" => how.takeover = true,
+                    // Watch the desktop of whoever is attached (WMSHARE-001).
+                    "-r" | "--view" => {
+                        // The first word of SSH_CONNECTION is the address of the other side.
+                        let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
+                        let from = ssh.split_whitespace().next().unwrap_or_default().to_string();
+                        how.view = Some(tetron_wm::protocol::ViewAs { from, ..Default::default() });
+                    }
+                    "--as" => match it.next() {
+                        Some(n) => name = Some(n.clone()),
+                        None => {
+                            eprintln!("tetron-wm attach: --as needs a name");
+                            std::process::exit(2);
+                        }
+                    },
                     "-s" | "--session" => {
                         if let Some(name) = parse_session_arg(it.next().cloned()) {
                             tetron_wm::protocol::set_session(&name);
                         }
                     }
                     other => {
-                        eprintln!("tetron-wm attach: unknown option '{other}' (try: -d, -s NAME)");
+                        eprintln!("tetron-wm attach: unknown option '{other}' (try: -d, -r, --as NAME, -s NAME)");
                         std::process::exit(2);
                     }
                 }
             }
-            attach(false, takeover)
+            match (&mut how.view, name) {
+                (Some(_), _) if how.takeover => {
+                    eprintln!("tetron-wm attach: -r watches and -d takes the session over; use one of them");
+                    std::process::exit(2);
+                }
+                (Some(view), name) => view.name = name.unwrap_or_default(),
+                (None, Some(_)) => {
+                    eprintln!("tetron-wm attach: --as NAME goes with -r");
+                    std::process::exit(2);
+                }
+                (None, None) => {}
+            }
+            attach(false, how)
         }
         Some("ls") => ls(),
         Some("config") => match rest.first().map(String::as_str) {
@@ -203,7 +230,7 @@ fn main() -> std::io::Result<()> {
             );
             Ok(())
         }
-        None => attach(true, false),
+        None => attach(true, Default::default()),
     }
 }
 
@@ -383,10 +410,19 @@ fn ctl(msg: &tetron_wm::session::ClientMsg) -> std::io::Result<()> {
 /// Connect to the daemon and run a client. If `spawn_if_missing`, start a daemon
 /// first when none is running. On a `ClientExit::Reload`, waits for the old
 /// daemon socket to drop, then loops to spawn/connect a fresh daemon.
-/// `takeover` (`attach -d`) evicts any client already attached to the session.
-fn attach(spawn_if_missing: bool, takeover: bool) -> std::io::Result<()> {
+/// `how`: whether to take the session over (`attach -d`) or to watch it (`attach -r`).
+fn attach(spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io::Result<()> {
+    use tetron_wm::client::ClientExit;
     loop {
         let path = socket_path();
+        // After a reload the host's client starts the new daemon. A guest only waits for it:
+        // a daemon started from here would run in the environment of the guest's ssh login.
+        if how.view.as_ref().is_some_and(|v| v.rejoin) {
+            for _ in 0..100 {
+                if UnixStream::connect(&path).is_ok() { break; }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         if UnixStream::connect(&path).is_err() {
             if !spawn_if_missing {
                 eprintln!(
@@ -407,7 +443,9 @@ fn attach(spawn_if_missing: bool, takeover: bool) -> std::io::Result<()> {
             }
         }
         let stream = UnixStream::connect(&path)?;
-        match tetron_wm::client::run(stream, takeover)? {
+        match tetron_wm::client::run(stream, &how)? {
+            // The client of a guest never asks for these (WMSHARE-002).
+            ClientExit::Switch(_) | ClientExit::Fullscreen(_) if how.view.is_some() => return Ok(()),
             tetron_wm::client::ClientExit::Detached => return Ok(()),
             tetron_wm::client::ClientExit::Switch(spec) => {
                 // Run ssh (and any first-time setup) in the real terminal; when
@@ -429,6 +467,9 @@ fn attach(spawn_if_missing: bool, takeover: bool) -> std::io::Result<()> {
                 for _ in 0..100 {
                     if UnixStream::connect(socket_path()).is_err() { break; }
                     std::thread::sleep(Duration::from_millis(20));
+                }
+                if let Some(view) = &mut how.view {
+                    view.rejoin = true;
                 }
                 continue;
             }
@@ -597,15 +638,15 @@ fn ls() -> std::io::Result<()> {
         println!("(no sessions)");
         return Ok(());
     }
-    println!("{:<32}  {:<11}  WINDOWS", "SESSION", "STATE");
+    println!("{:<32}  {:<11}  WINDOWS  GUESTS", "SESSION", "STATE");
     for name in sessions {
-        let (state, windows) = match probe_session(&name) {
-            SessionState::Running(Some(st)) => (if st.attached { "attached" } else { "detached" }, st.windows.to_string()),
-            SessionState::Running(None) => ("running", "-".into()),
-            SessionState::Recoverable => ("recoverable", "-".into()),
-            SessionState::Stale => ("stale", "-".into()),
+        let (state, windows, guests) = match probe_session(&name) {
+            SessionState::Running(Some(st)) => (if st.attached { "attached" } else { "detached" }, st.windows.to_string(), st.guests.to_string()),
+            SessionState::Running(None) => ("running", "-".into(), "-".into()),
+            SessionState::Recoverable => ("recoverable", "-".into(), "-".into()),
+            SessionState::Stale => ("stale", "-".into(), "-".into()),
         };
-        println!("{name:<32}  {state:<11}  {windows}");
+        println!("{name:<32}  {state:<11}  {windows:<7}  {guests}");
     }
     Ok(())
 }

@@ -267,7 +267,14 @@ pub enum ClientMsg {
         h: i32,
         #[serde(default)]
         takeover: bool,
+        /// `attach -r`: the client wants to watch the desktop of whoever is attached.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<crate::protocol::ViewAs>,
     },
+    /// Who takes part in a shared desktop (WMSHARE-001). Handled by the daemon.
+    Control(Control),
+    /// Leader u: the menu of the guests who watch, also when nobody does.
+    GuestMenuOpen,
     /// Toggle maximize / restore on the focused window (keyboard command).
     MaximizeFocused,
     /// Minimize the focused window to the dock (keyboard command).
@@ -595,6 +602,18 @@ pub enum ClientMsg {
     ContextMenuOpen,
 }
 
+/// One step in the life of a shared desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Control {
+    /// A client goes on purpose. Without this message a closed connection counts as lost,
+    /// and the guests would wait for the host.
+    Leave,
+    /// The host sends this guest away.
+    Remove(u32),
+    /// The host sends all guests away.
+    End,
+}
+
 // ── Output frame type ─────────────────────────────────────────────────────────
 
 /// One rendered desktop frame, ready for the compositor.
@@ -696,6 +715,12 @@ pub struct SessionCore {
     /// The menubar's own right-click menus (the tray mic, the Show Desktop
     /// button): one at a time, anchored under the bar.
     bar_menu: Option<crate::contextmenu::ContextMenu>,
+    /// Who watches this session (`attach -r`), as the daemon says.
+    guests: Vec<crate::clients::Guest>,
+    /// The last one who joined, whose name the marker shows for a moment.
+    guest_new: Option<(String, std::time::Instant)>,
+    /// What the guest menu asked for, for the daemon.
+    controls: Vec<Control>,
     /// The windows the Show Desktop button last minimized, bottom to top, so a
     /// second click brings back exactly these. Emptied as soon as any window is
     /// visible again (opened, restored, focused) and lost on a daemon reload,
@@ -885,6 +910,9 @@ impl SessionCore {
             dock_ctx: None,
             win_menu: None,
             bar_menu: None,
+            guests: Vec::new(),
+            guest_new: None,
+            controls: Vec::new(),
             desktop_hidden: Vec::new(),
             stt_checked: std::time::Instant::now(),
             host_label: Self::host_short_label(),
@@ -2209,6 +2237,7 @@ impl SessionCore {
             Some([0, top, part(iw, cols, pl.cols), part(ih, rows, full)])
         };
         Some(crate::protocol::ImagePlacement {
+            cells: false,
             z: None,
             id: img,
             rect: crate::geometry::Rect::new(x, y, cols as i32, rows as i32),
@@ -2434,7 +2463,82 @@ impl SessionCore {
         let st = self.tray_state.read().unwrap();
         let placement = crate::tray::Placement::from_config(&self.cfg.tray_placement);
         let mic = self.dictation_available().then(|| self.dictation.tray_text());
-        crate::tray::tray_layout_with_mic(&st, self.w, 0, self.tray.notif_count(), self.clip_badge(), self.select_mode, &placement, mic)
+        crate::tray::tray_layout_with_mic(&st, self.w, 0, self.tray.notif_count(), self.clip_badge(), self.select_mode, &placement, mic, self.guest_marker())
+    }
+
+    /// What the terminals of the clients can show, as last applied.
+    pub fn client_caps(&self) -> crate::display::ClientCaps {
+        self.client_caps
+    }
+
+    pub fn guests(&self) -> &[crate::clients::Guest] {
+        &self.guests
+    }
+
+    /// The daemon says who watches now.
+    pub fn set_guests(&mut self, guests: Vec<crate::clients::Guest>) {
+        if let Some(new) = guests.iter().rev().find(|g| !self.guests.iter().any(|old| old.id == g.id)) {
+            self.guest_new = Some((new.name.clone(), std::time::Instant::now()));
+        }
+        self.guests = guests;
+        // An open menu would name guests who are gone, or miss a new one.
+        if self.bar_menu.as_ref().is_some_and(|m| m.items.iter().any(|a| a.is_guest_action())) {
+            self.bar_menu = None;
+        }
+    }
+
+    /// What the host chose in the guest menu since the last call.
+    pub fn take_controls(&mut self) -> Vec<Control> {
+        std::mem::take(&mut self.controls)
+    }
+
+    /// The marker in the menubar while somebody watches: who came, then how many there are.
+    fn guest_marker(&self) -> Option<String> {
+        const NEW: std::time::Duration = std::time::Duration::from_secs(5);
+        // The bar is small and the menu has the full name.
+        const LEN: usize = 12;
+        match (&self.guest_new, self.guests.len()) {
+            (_, 0) => None,
+            (Some((name, t)), _) if t.elapsed() < NEW => {
+                Some(format!("{} WATCHING", name.to_uppercase().chars().take(LEN).collect::<String>().trim_end()))
+            }
+            (_, n) => Some(format!("{n} WATCHING")),
+        }
+    }
+
+    /// Open the guest menu below its marker, or say how others can join.
+    fn open_guest_menu(&mut self) {
+        let marker = self.tray_segments_now().iter().find(|s| s.kind == crate::tray::SegmentKind::Guests).map(|s| s.rect.x);
+        match marker {
+            Some(x) => self.bar_menu = Some(crate::contextmenu::ContextMenu::new(Point::new(x, 1), crate::contextmenu::guest_actions(&self.guests))),
+            None => {
+                let session = crate::protocol::session_name();
+                let named = if session == crate::protocol::DEFAULT_SESSION { String::new() } else { format!(" -s {session}") };
+                let note = crate::notify::Note {
+                    app: String::new(),
+                    title: "Nobody is watching this desktop".into(),
+                    body: format!("On another terminal of this computer, also over ssh: tetron-wm attach -r{named}"),
+                    urgency: Default::default(),
+                    secs: None,
+                };
+                self.post_note(note, Default::default());
+            }
+        }
+    }
+
+    /// Where the text caret of the focused app is on the desktop, so that a guest's view can
+    /// follow the typing. `None` when no app has it, or when it is scrolled out.
+    pub fn caret(&self) -> Option<Point> {
+        let id = self.wm.focused()?;
+        let Some(WinContent::App(app)) = self.contents.get(&id) else { return None };
+        let area = if self.simple {
+            self.simple_content_rect()
+        } else {
+            self.wm.get(id).filter(|w| !w.minimized)?.content_rect()
+        };
+        let (x, y) = self.apphost.cursor(*app)?;
+        let p = Point::new(area.x + x as i32, area.y + y as i32);
+        area.contains(p).then_some(p)
     }
 
     /// The current tray segments, laid out from the live snapshot.
@@ -3027,6 +3131,8 @@ impl SessionCore {
             A::TileAll => self.apply_msg(ClientMsg::TileAll),
             A::CloseAll => self.close_all(),
             A::NewShell => self.open_shell(),
+            A::GuestRemove(id, _) => self.controls.push(Control::Remove(id)),
+            A::GuestRemoveAll => self.controls.push(Control::End),
             A::DictationShow => match self.stt_window() {
                 Some(id) => {
                     self.wm.unminimize(id);
@@ -4411,6 +4517,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::BrightnessOpen => self.brightness_open(),
             ClientMsg::InfoOpen => self.info_open(),
             ClientMsg::NotifsOpen => self.notifs_open(),
+            ClientMsg::GuestMenuOpen => self.open_guest_menu(),
             ClientMsg::TrayKey(key) if self.notifs_popover_open() => {
                 if let Some(row) = self.tray.info_key(key, self.tray.notif_count() + 1) {
                     self.apply_intent(self.tray.notif_intent(row));
@@ -4512,7 +4619,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::LaunchWarnNo => self.launch_warn.cancel(),
             ClientMsg::Shutdown => self.shutdown = true,
             ClientMsg::Reload => self.reload = true,
-            ClientMsg::Status | ClientMsg::CastTv { .. } | ClientMsg::CastStop | ClientMsg::CastStatus | ClientMsg::Share => {} // answered by the daemon's control thread
+            ClientMsg::Status | ClientMsg::CastTv { .. } | ClientMsg::CastStop | ClientMsg::CastStatus | ClientMsg::Share | ClientMsg::Control(_) => {} // answered by the daemon
             ClientMsg::CastToggle => self.cast_toggle(),
             ClientMsg::Dictation(ev) => self.apply_dictation(ev),
             ClientMsg::TypeText { text, enter, pid } => self.type_text(&text, enter, pid),
@@ -6378,6 +6485,10 @@ or a remote-side error — its authorized_keys was left untouched)",
                 self.dictate("toggle");
                 return;
             }
+            if segs.iter().any(|s| s.kind == crate::tray::SegmentKind::Guests && s.rect.contains(p)) {
+                self.open_guest_menu();
+                return;
+            }
             if segs.iter().any(|s| s.kind == crate::tray::SegmentKind::Cast && s.rect.contains(p)) {
                 // A click stops what runs. Never a toggle: that would start a cast.
                 crate::share::stop();
@@ -6631,7 +6742,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 }
             }
             A::Minimize | A::Maximize | A::MoveWindow | A::RenameWindow | A::CloseWindow
-            | A::WindowList | A::RestoreAll | A::MinimizeAll | A::TileAll | A::CloseAll | A::NewShell
+            | A::WindowList | A::RestoreAll | A::MinimizeAll | A::TileAll | A::CloseAll | A::NewShell | A::GuestRemove(..) | A::GuestRemoveAll
             | A::DictationShow | A::DictationToggle | A::DictationMode | A::DictationSettings
             | A::DriveMountOpen | A::DriveMount | A::DriveUnlockOpen | A::DriveUnmount | A::DriveEject | A::DriveProperties | A::NetBrowse | A::NetMountOpen => self.desktop.cancel_overlay(),
         }
@@ -7241,6 +7352,7 @@ or a remote-side error — its authorized_keys was left untouched)",
             };
             if let Some((id, rect, src)) = place {
                 images.push(crate::protocol::ImagePlacement {
+                    cells: false,
                     z: None,
                     id,
                     rect,
@@ -7321,6 +7433,7 @@ or a remote-side error — its authorized_keys was left untouched)",
         // the overlay pass above.
         if let Some(id) = self.pixel_wall {
             images.push(crate::protocol::ImagePlacement {
+                cells: false,
                 id,
                 rect: Rect::new(0, 0, self.w, self.h),
                 cols: self.w.max(1) as u16,
@@ -7419,6 +7532,7 @@ or a remote-side error — its authorized_keys was left untouched)",
                 Some(WinContent::ImageView(v)) => {
                     if let Some((id, rect, src)) = v.placement(wa) {
                         images.push(crate::protocol::ImagePlacement {
+                            cells: false,
                             z: None,
                             id,
                             rect,
@@ -7522,6 +7636,8 @@ or a remote-side error — its authorized_keys was left untouched)",
             || self.tray.open().is_some()
             || self.desktop.overlay_rect().is_some()
             || self.dock_popup.is_some()
+            || self.bar_menu.is_some()
+            || self.win_menu.is_some()
         {
             return None;
         }
@@ -8096,7 +8212,7 @@ mod tests {
             core.apply(ClientMsg::InfoOpen);
             core.apply(ClientMsg::InfoOpen);
             if i % 60 == 0 {
-                core.apply(ClientMsg::Resize { w: 120, h: 30, takeover: false });
+                core.apply(ClientMsg::Resize { w: 120, h: 30, takeover: false, view: None });
             }
             core.reload_desktop();
         }
@@ -8484,6 +8600,7 @@ mod tests {
 
     fn placement(x: i32, y: i32) -> crate::protocol::ImagePlacement {
         crate::protocol::ImagePlacement {
+            cells: false,
             z: None,
             id: 1,
             rect: Rect::new(x, y, 4, 3),

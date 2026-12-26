@@ -49,7 +49,7 @@ const MAX_BODY: usize = 1000;
 
 /// `s` without control characters and the invisible ones that reorder text, at
 /// most `max` characters. Line breaks survive only with `lines`.
-fn clean(s: &str, max: usize, lines: bool) -> String {
+pub(crate) fn clean(s: &str, max: usize, lines: bool) -> String {
     let t: String = s
         .chars()
         .filter(|c| !matches!(*c as u32, 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff | 0x0d))

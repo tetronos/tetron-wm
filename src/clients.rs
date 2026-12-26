@@ -10,17 +10,22 @@
 //! client has, and [`Client::cells_to_send`] gives the difference to the newest screen
 //! when the client is ready again. Memory stays bounded: one message and one screen.
 //!
+//! [`Clients`] knows who is connected: the host, whose input and size count, and the guests
+//! who watch (WMSHARE-001).
+//!
 //! No session state here, so all of it is tested without a terminal or an app server.
 
 use crate::buffer::CellBuffer;
 use crate::compositor::{CellChange, Compositor};
+use crate::display::{ClientCaps, ColorDepth};
+use crate::protocol::ViewAs;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Write;
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A serialized message. Shared and not copied: the writer thread and
 /// [`Client::last_idle`] hold the same bytes.
@@ -91,6 +96,13 @@ impl Slot {
         s.last = Some(bytes);
         s.finishing = true;
         self.shared.1.notify_all();
+        drop(s);
+        self.wait_closed(limit);
+    }
+
+    /// Wait, at most `limit`, until the last message is out. Before this process exits.
+    pub fn wait_closed(&self, limit: Duration) {
+        let s = lock(&self.shared.0);
         let _ = self.shared.1.wait_timeout_while(s, limit, |s| !s.closed);
     }
 
@@ -159,6 +171,10 @@ fn write_loop(shared: &(Mutex<SlotState>, Condvar), mut out: UnixStream, wake: f
 pub struct Client {
     pub id: u32,
     pub slot: Slot,
+    /// Who this guest is; `None` for the host.
+    pub guest: Option<Guest>,
+    /// What its terminal can show, once it said so.
+    pub caps: Option<ClientCaps>,
     /// It reads packed `spans` (it said so in its `Caps`).
     pub packed: bool,
     /// Ask it to wipe the terminal (cells and images) before the next frame. Set on attach
@@ -176,7 +192,7 @@ pub struct Client {
 impl Client {
     /// A client that has just connected: it has nothing yet, so its first frame is a full one.
     pub fn new(id: u32, slot: Slot) -> Client {
-        Client { id, slot, packed: false, clear: true, shown: None, sent_images: HashSet::new(), last_idle: None }
+        Client { id, slot, guest: None, caps: None, packed: false, clear: true, shown: None, sent_images: HashSet::new(), last_idle: None }
     }
 
     /// Start over with a full frame. The wipe also frees the client's image data.
@@ -195,6 +211,11 @@ impl Client {
         }
     }
 
+    /// Whether the difference of one frame is all this client needs.
+    pub fn in_step(&self) -> bool {
+        !self.clear && self.shown.is_none()
+    }
+
     /// The cells that bring this client to the committed screen, after which it is in step.
     /// `changes` are those of the frame just committed, which is all that a client in step
     /// needs. Clears `clear`: the caller passes it on in the same message.
@@ -210,13 +231,145 @@ impl Client {
     }
 }
 
+/// A guest as the host sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guest {
+    pub id: u32,
+    pub name: String,
+    /// The address of its ssh connection, or empty.
+    pub from: String,
+}
+
+/// Most guests at a time. Each one costs a thread, a copy of the screen when it is slow, and
+/// its frames; the limit keeps a mistake (a loop that attaches) from growing without end.
+pub const MAX_GUESTS: usize = 8;
+/// How long guests keep the desktop after the connection of the host is gone (WMSHARE-006).
+pub const HOST_GRACE: Duration = Duration::from_secs(60);
+/// Longest guest name, so that the marker and the menu stay small.
+const NAME_LEN: usize = 24;
+
+/// Everyone connected to the session.
+#[derive(Default)]
+pub struct Clients {
+    pub list: Vec<Client>,
+    last_id: u32,
+    /// The client whose input and size count. `None` while its connection is gone.
+    pub host: Option<u32>,
+    /// Since when the host is gone.
+    pub host_gone: Option<Instant>,
+    /// What the host's terminal can show. Kept while it is gone, so that the look of the
+    /// desktop does not change for that time.
+    host_caps: ClientCaps,
+}
+
+impl Clients {
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Client> {
+        self.list.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn guests(&self) -> impl Iterator<Item = &Guest> {
+        self.list.iter().filter_map(|c| c.guest.as_ref())
+    }
+
+    fn add(&mut self, slot: Slot) -> &mut Client {
+        self.last_id += 1;
+        self.list.push(Client::new(self.last_id, slot));
+        self.list.last_mut().expect("just added")
+    }
+
+    /// Make a new client the host. A former one has to be removed before.
+    pub fn add_host(&mut self, slot: Slot) -> u32 {
+        let id = self.add(slot).id;
+        self.host = Some(id);
+        self.host_gone = None;
+        // An older client that does not report its display gets the full colour default,
+        // not what the client before it had.
+        self.host_caps = ClientCaps::default();
+        id
+    }
+
+    /// Whether another guest may join; if not, what to tell it.
+    pub fn may_join(&self) -> Result<(), &'static str> {
+        if self.host.is_none() {
+            return Err("the host of this session is away; try again later");
+        }
+        if self.guests().count() >= MAX_GUESTS {
+            return Err("this session has as many guests as it can take");
+        }
+        Ok(())
+    }
+
+    /// Add a guest. Its name and address come from outside: they are made safe and short,
+    /// and a name that is taken gets a number.
+    pub fn add_guest(&mut self, slot: Slot, view: &ViewAs) -> Guest {
+        let clean = |s: &str| crate::notify::clean(s, NAME_LEN, false);
+        let wanted = Some(clean(&view.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "guest".into());
+        let taken = |n: &str| self.guests().any(|g| g.name == n);
+        let name = std::iter::once(wanted.clone())
+            .chain((2..).map(|i| format!("{wanted} {i}")))
+            .find(|n| !taken(n))
+            .expect("one of endless names is free");
+        let from = clean(&view.from);
+        let client = self.add(slot);
+        let guest = Guest { id: client.id, name, from };
+        client.guest = Some(guest.clone());
+        guest
+    }
+
+    /// Take a client out of the list. A host that goes this way starts the grace time.
+    pub fn remove(&mut self, id: u32, now: Instant) -> Option<Client> {
+        let i = self.list.iter().position(|c| c.id == id)?;
+        if self.host == Some(id) {
+            self.host = None;
+            self.host_gone = Some(now);
+        }
+        Some(self.list.remove(i))
+    }
+
+    /// The part of the grace time that is left; `None` with a host.
+    pub fn grace_left(&self, now: Instant) -> Option<Duration> {
+        self.host_gone.map(|t| HOST_GRACE.saturating_sub(now.duration_since(t)))
+    }
+
+    /// Note what a client's terminal can show.
+    pub fn set_caps(&mut self, id: u32, caps: ClientCaps) {
+        if self.host == Some(id) {
+            self.host_caps = caps;
+        }
+        if let Some(c) = self.get_mut(id) {
+            c.caps = Some(caps);
+        }
+    }
+
+    /// What the session draws for: pictures as soon as one terminal can show them, since the
+    /// others turn them into blocks (WMSHARE-003). Everything about the console and full
+    /// screen programs is the host's, because those run in its terminal.
+    pub fn caps(&self) -> ClientCaps {
+        let mut all = self.host_caps;
+        for c in self.list.iter().filter(|c| c.guest.is_some()).filter_map(|c| c.caps) {
+            // The theme is adapted to a terminal with few colours, and the host has to be
+            // able to read it. Between the rich depths the better one wins: a terminal
+            // reduces those without a loss that matters.
+            if all.colors >= ColorDepth::Ansi256 {
+                all.colors = all.colors.max(c.colors);
+            }
+            // Pictures are sized in pixels: take the cell of a terminal that shows them.
+            if c.kitty_graphics && (!all.kitty_graphics || all.cell_px == (0, 0)) && c.cell_px != (0, 0) {
+                all.cell_px = c.cell_px;
+            }
+            all.kitty_graphics |= c.kitty_graphics;
+            all.image_layers |= c.image_layers;
+        }
+        all
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compositor::Layer;
     use crate::geometry::Point;
     use std::io::Read;
-    use std::time::Instant;
 
     fn no_wake() {}
 
@@ -317,6 +470,69 @@ mod tests {
         drop(slot);
         until("writer thread still there", || shared.strong_count() == 0);
         drop(client);
+    }
+
+    fn joined(clients: &mut Clients, name: &str) -> Guest {
+        let (slot, _) = pair();
+        clients.add_guest(slot, &ViewAs { name: name.into(), ..Default::default() })
+    }
+
+    #[test]
+    fn guests_need_a_host_and_are_limited() {
+        let mut c = Clients::default();
+        assert!(c.may_join().is_err(), "nobody is there");
+        let host = c.add_host(pair().0);
+        for _ in 0..MAX_GUESTS {
+            c.may_join().unwrap();
+            joined(&mut c, "x");
+        }
+        assert!(c.may_join().unwrap_err().contains("guests"));
+        let now = Instant::now();
+        let first = c.guests().next().unwrap().id;
+        c.remove(first, now);
+        assert!(c.may_join().is_ok() && c.host_gone.is_none(), "a guest that leaves starts nothing");
+        // The host's connection drops: 60 seconds, and nobody joins meanwhile.
+        c.remove(host, now);
+        assert!(c.may_join().unwrap_err().contains("away"));
+        assert_eq!(c.grace_left(now), Some(HOST_GRACE));
+        assert_eq!(c.grace_left(now + Duration::from_secs(50)), Some(Duration::from_secs(10)));
+        assert_eq!(c.grace_left(now + Duration::from_secs(90)), Some(Duration::ZERO));
+        c.add_host(pair().0);
+        assert_eq!(c.grace_left(now), None);
+    }
+
+    #[test]
+    fn guest_names_are_safe_short_and_different() {
+        let mut c = Clients::default();
+        assert_eq!(joined(&mut c, " Anna\x1b[2J ").name, "Anna [2J");
+        assert_eq!(joined(&mut c, "").name, "guest");
+        assert_eq!(joined(&mut c, "\u{202e}").name, "guest 2");
+        assert_eq!(joined(&mut c, "guest").name, "guest 3");
+        assert_eq!(joined(&mut c, &"n".repeat(500)).name.len(), NAME_LEN);
+    }
+
+    #[test]
+    fn pictures_come_with_the_first_terminal_that_shows_them() {
+        let mut c = Clients::default();
+        let host = c.add_host(pair().0);
+        let text = ClientCaps { colors: ColorDepth::Ansi256, vt_console: true, cell_px: (7, 14), ..Default::default() };
+        c.set_caps(host, text);
+        assert_eq!(c.caps(), text, "one client: as it says");
+        let kitty = ClientCaps { colors: ColorDepth::TrueColor, kitty_graphics: true, image_layers: true, cell_px: (10, 20), fb_device: true, ..Default::default() };
+        let guest = joined(&mut c, "a").id;
+        c.set_caps(guest, kitty);
+        let all = c.caps();
+        assert!(all.kitty_graphics && all.image_layers && all.colors == ColorDepth::TrueColor && all.cell_px == (10, 20));
+        assert!(all.vt_console && !all.fb_device, "the console is the host's");
+        // A host with few colours keeps a theme it can read.
+        c.set_caps(host, ClientCaps { colors: ColorDepth::Ansi16, ..text });
+        assert_eq!(c.caps().colors, ColorDepth::Ansi16);
+        // A host with graphics keeps its own cell size, and its caps while it is gone.
+        c.set_caps(host, ClientCaps { cell_px: (8, 16), ..kitty });
+        c.remove(guest, Instant::now());
+        let before = c.caps();
+        c.remove(host, Instant::now());
+        assert_eq!((c.caps(), c.caps().cell_px), (before, (8, 16)));
     }
 
     /// The point of it all: whatever frames a client misses, it ends with the right screen.

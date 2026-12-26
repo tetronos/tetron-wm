@@ -105,9 +105,18 @@ pub enum MenuAction {
     /// Close every window (app windows after one confirmation).
     CloseAll,
     NewShell,
+    /// Guest menu: send this guest (id and name) away.
+    GuestRemove(u32, String),
+    /// Guest menu: send all guests away.
+    GuestRemoveAll,
 }
 
 impl MenuAction {
+    /// Whether this belongs to the guest menu, which is out of date when a guest comes or goes.
+    pub fn is_guest_action(&self) -> bool {
+        matches!(self, MenuAction::GuestRemove(..) | MenuAction::GuestRemoveAll)
+    }
+
     pub fn label(&self) -> String {
         match self {
             MenuAction::DictationShow => "Show tetron-stt".into(),
@@ -164,6 +173,8 @@ impl MenuAction {
             MenuAction::TileAll => "Tile all".into(),
             MenuAction::CloseAll => "Close all\u{2026}".into(),
             MenuAction::NewShell => "New shell".into(),
+            MenuAction::GuestRemove(_, name) => format!("Remove {name}"),
+            MenuAction::GuestRemoveAll => "Remove all, stop sharing".into(),
         }
     }
 }
@@ -278,6 +289,17 @@ pub fn actions_for(surface: Surface, target: Target, can: Abilities) -> Vec<Menu
 pub fn mic_actions() -> Vec<MenuAction> {
     use MenuAction as A;
     vec![A::DictationShow, A::DictationToggle, A::DictationMode, A::DictationSettings]
+}
+
+/// The menu of the guests who watch the desktop. The address stands with the name, because
+/// the guest chose the name.
+pub fn guest_actions(guests: &[crate::clients::Guest]) -> Vec<MenuAction> {
+    let who = |g: &crate::clients::Guest| if g.from.is_empty() { g.name.clone() } else { format!("{} ({})", g.name, g.from) };
+    let mut out: Vec<MenuAction> = guests.iter().map(|g| MenuAction::GuestRemove(g.id, who(g))).collect();
+    if out.len() > 1 {
+        out.push(MenuAction::GuestRemoveAll);
+    }
+    out
 }
 
 /// The menubar Show Desktop button's right-click menu: actions on all windows.

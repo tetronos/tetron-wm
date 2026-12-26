@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// Daemon → client frame: changed cells, cursor position, routing flags, and the
 /// image layer (placements + any first-time image data).
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 pub struct FrameMsg {
     /// Changed cells, one JSON object each. Empty when the client asked for
     /// `spans` (`ClientCaps::packed_cells`); older clients only read this.
@@ -66,6 +66,48 @@ pub struct FrameMsg {
     /// an older daemon, which sends each image once, so the client keeps all.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub frees_images: bool,
+    /// Several terminals show this session (WMSHARE-001). `None` with one client,
+    /// and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<ShareInfo>,
+}
+
+/// What a client may do in a session with several terminals.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientRole {
+    /// Its input and its size count.
+    Controller,
+    /// The host while a guest has control.
+    HostViewing,
+    GuestViewing,
+}
+
+/// The shared desktop as a viewer needs to know it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct ShareInfo {
+    /// Size of the desktop in cells; the viewer's terminal may have another.
+    pub w: i32,
+    pub h: i32,
+    /// How many guests are connected.
+    pub guests: usize,
+    /// The text caret of the focused app, so that a view can follow the typing.
+    /// (`FrameMsg::cursor` is the mouse pointer.)
+    pub caret: Option<Point>,
+    /// The connection of the host is gone: seconds until the visit ends.
+    pub host_away: Option<u64>,
+}
+
+/// How a client joins as a viewer (`attach -r`), part of its first message.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct ViewAs {
+    /// `--as NAME`, for the host's marker and menu.
+    pub name: String,
+    /// The address the guest's ssh connection comes from, if any.
+    pub from: String,
+    /// Back after a reload: the host may need a moment longer.
+    pub rejoin: bool,
 }
 
 /// A run of changed cells on one row, left to right from `x`, that share
@@ -133,6 +175,10 @@ pub struct ImagePlacement {
     /// [`crate::kitty::Z_BELOW_BG`]. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<i32>,
+    /// The cells under this picture show the same thing (the glyph of an icon), so
+    /// a terminal without Kitty graphics keeps them instead of drawing blocks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cells: bool,
 }
 
 /// PNG bytes for image `id`, base64-encoded, sent once per attach.
@@ -248,6 +294,10 @@ pub struct Flags {
     /// The activity monitor is showing a kill-confirm overlay; the client
     /// forwards Enter / y to confirm and Esc / n to cancel.
     pub activity_confirming: bool,
+    /// What this client may do. `None` from a daemon that serves one client only.
+    /// In the flags, because every input path reads them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<ClientRole>,
 }
 
 /// Daemon answer to [`crate::session::ClientMsg::Status`] on the control socket
@@ -261,6 +311,8 @@ pub struct StatusReply {
     pub windows: usize,
     /// Window titles, front-to-back order as the taskbar lists them.
     pub titles: Vec<String>,
+    /// Guests who watch the session (`attach -r`).
+    pub guests: usize,
 }
 
 /// Live status published by the render loop for the control thread to read (the
@@ -269,6 +321,7 @@ pub struct StatusReply {
 pub struct DaemonStatus {
     pub attached: std::sync::atomic::AtomicBool,
     pub windows: std::sync::atomic::AtomicUsize,
+    pub guests: std::sync::atomic::AtomicUsize,
     /// Window titles as of the last publish (`tetron-wm mcp` lists them).
     pub titles: std::sync::Mutex<Vec<String>>,
     /// Bumped on every attach, so background pollers that were paused while
@@ -280,7 +333,7 @@ impl DaemonStatus {
     pub fn snapshot(&self) -> StatusReply {
         use std::sync::atomic::Ordering::Relaxed;
         let titles = self.titles.lock().map(|t| t.clone()).unwrap_or_default();
-        StatusReply { attached: self.attached.load(Relaxed), windows: self.windows.load(Relaxed), titles }
+        StatusReply { attached: self.attached.load(Relaxed), windows: self.windows.load(Relaxed), titles, guests: self.guests.load(Relaxed) }
     }
 
     /// Publish the window count and titles (the titles only when they changed).
