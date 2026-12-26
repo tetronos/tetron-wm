@@ -79,7 +79,7 @@ fn main() -> std::io::Result<()> {
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
-                    // Take the session over and detach the others, as in tmux.
+                    // Take the session over and detach everybody else, as in tmux.
                     "-d" | "--detach" => how.takeover = true,
                     // Take control, the other terminal watches (WMSHARE-004).
                     "-c" | "--control" => how.control = true,
@@ -104,7 +104,7 @@ fn main() -> std::io::Result<()> {
                 }
             }
             if how.takeover as u8 + how.control as u8 + how.view.is_some() as u8 > 1 {
-                eprintln!("tetron-wm attach: use only one of -d (take over, detach the other terminal), -c (take control, the other one watches) and -r (watch)");
+                eprintln!("tetron-wm attach: use only one of -d (take over, detach all others), -c (take control, the others watch) and -r (watch)");
                 std::process::exit(2);
             }
             if let Some(view) = &mut how.view {

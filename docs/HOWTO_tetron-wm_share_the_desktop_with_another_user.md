@@ -23,10 +23,10 @@ ssh -t user@host tetron-wm attach -r --as Anna
 | --- | --- |
 | `tetron-wm` or `tetron-wm attach` | control the desktop; refused while another terminal has control |
 | `tetron-wm attach -c` (`--control`) | take control; the terminal that had it stays connected and watches |
-| `tetron-wm attach -d` (`--detach`) | take the session over; terminals that have or had control are detached |
+| `tetron-wm attach -d` (`--detach`) | take the session over; everybody else is detached, guests too |
 | `tetron-wm attach -r` (`--view`) | watch only; this terminal can never get control |
 
-Use `-c` to work together, and `-d` when you move to another computer yourself, so that the old screen does not keep showing your work. Guests who watch with `-r` stay in both cases.
+Use `-c` to work together, and `-d` when you move to another computer yourself, so that no other screen keeps showing your work. With `-c` everybody stays.
 
 `--as NAME` sets the name the others see, and `-s SESSION` picks a named session. `tetron-wm ls` shows in the column GUESTS how many terminals watch.
 

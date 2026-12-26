@@ -774,7 +774,10 @@ fn taker_name(by: &Taker) -> String {
 }
 
 /// What a client that is detached by a takeover prints.
-fn taken_over(by: &Taker) -> String {
+fn taken_over(by: &Taker, may_control: bool) -> String {
+    if !may_control {
+        return format!("{} took this session over, which ended your visit", taker_name(by));
+    }
     let session = crate::protocol::session_name();
     let named = if session == crate::protocol::DEFAULT_SESSION { String::new() } else { format!(" -s {session}") };
     format!("detached: {} took this session over. Your apps keep running. To take control back and let the other terminal watch: tetron-wm attach -c{named}", taker_name(by))
@@ -800,12 +803,12 @@ fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, 
                 crate::dbg_log(&format!("daemon: {} takes control (attach {})", taker_name(&by), if by.keep { "-c" } else { "-d" }));
                 // Before anybody goes, so that the windows are laid out also when nobody stays.
                 core.control_moves();
-                // Guests stay either way. With -c only a client that can not watch goes: an
-                // older one would draw the frames of a desktop of another size.
-                let goes = |c: &Client| c.may_control && (!by.keep || (Some(c.id) == host && c.who.is_none()));
+                // With -d everybody goes, guests too. With -c only a client that can not watch:
+                // an older one would draw the frames of a desktop of another size.
+                let goes = |c: &Client| !by.keep || (Some(c.id) == host && c.who.is_none());
                 let ids: Vec<u32> = clients.list.iter().filter(|c| goes(c)).map(|c| c.id).collect();
                 for old in ids.into_iter().filter_map(|id| clients.remove(id, Instant::now())) {
-                    old.slot.finish(Arc::new(notice_frame(&taken_over(&by))), Duration::ZERO);
+                    old.slot.finish(Arc::new(notice_frame(&taken_over(&by, old.may_control))), Duration::ZERO);
                 }
             }
         }

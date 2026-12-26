@@ -122,7 +122,7 @@ pub struct ViewAs {
 #[serde(default)]
 pub struct Taker {
     /// `attach -c`: the client that had control stays and watches. False for `attach -d`,
-    /// which detaches it.
+    /// which detaches everybody else.
     pub keep: bool,
     /// `--as NAME` and the address of its ssh connection, for the message to the others.
     pub name: String,

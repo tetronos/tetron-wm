@@ -44,12 +44,12 @@ class PicturesForEveryTerminal(Requirement):
 class ControlMoves(Requirement):
     """REQUIREMENT-ID: WMSHARE-004
 
-    `tetron-wm attach -d` (`--detach`) takes the session over: the client in
-    control and those that had control before are detached, with a message that
-    says who took over and how to come back. Guests stay.
+    `tetron-wm attach -d` (`--detach`) takes the session over: every
+    other client is detached, guests too, with a message that says who took
+    over. One that may have control also learns how to come back.
 
     `tetron-wm attach -c` (`--control`) takes control, and the client that had
-    it stays connected and watches, sees who has control, and takes it back with
+    it stays connected and watches, like the guests, sees who has control, and takes it back with
     the key t or a click. The daemon accepts that only from a client that had
     control; a guest (`attach -r`) never gets it. When the host detaches,
     control returns to the client that had it last. What the old host had begun

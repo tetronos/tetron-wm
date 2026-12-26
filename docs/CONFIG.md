@@ -198,7 +198,7 @@ tetron-wm
 tetron-wm ls
 ## Attach to a detached session (never starts one).
 tetron-wm attach example-session-name
-## Take over a session another terminal or ssh login is attached to; that one is detached.
+## Take over a session another terminal or ssh login is attached to; everybody else is detached.
 tetron-wm attach -d
 ## Take control, and the other terminal stays and watches (t there takes it back).
 tetron-wm attach -c

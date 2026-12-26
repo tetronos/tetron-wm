@@ -131,8 +131,8 @@ COMMANDS:\n\
 \x20 (none)                start the session's daemon if needed, then attach\n\
 \x20 attach [-d|-c|-r] [--as NAME] [-s NAME]   attach to a RUNNING session (never starts\n\
 \x20                       one). One terminal has control: attach is refused while another has it\n\
-\x20    -d, --detach       take the session over; the other terminal is detached (as in tmux)\n\
-\x20    -c, --control      take control; the other terminal stays and watches (t takes it back)\n\
+\x20    -d, --detach       take the session over; all others are detached, guests too (as in tmux)\n\
+\x20    -c, --control      take control; the others stay and watch (t takes it back)\n\
 \x20    -r, --view         only watch. For -c and -r see SHARING\n\
 \x20    --as NAME          the name the others see\n\
 \x20 ls                    list sessions and windows: attached | detached | recoverable | stale\n\
@@ -202,7 +202,7 @@ SESSIONS:\n\
 \x20 Apps run in a background daemon, so you can detach and come back to the same windows:\n\
 \x20   detach     leader q, or launcher > Detach (apps keep running, nothing closes)\n\
 \x20   come back  run tetron-wm (or tetron-wm attach); see what is waiting with tetron-wm ls\n\
-\x20   take over  tetron-wm attach -d, from another terminal or over ssh (detaches the old one)\n\
+\x20   take over  tetron-wm attach -d, from another terminal or over ssh (detaches all others)\n\
 \x20   stop       launcher > Quit, leader Q, or tetron-wm kill (closes every app)\n\
 \x20 Name a session to keep separate workspaces side by side:\n\
 \x20   tetron-wm -s work              start or attach the session \"work\"\n\
@@ -222,7 +222,7 @@ SHARING (several terminals on one desktop):\n\
 \x20 tetron-wm attach -c takes control. The terminal that had it watches and shows who has it;\n\
 \x20 t there takes it back. When the one in control detaches, control returns to the last one\n\
 \x20 that had it. If its connection drops, the others keep the desktop for 60 seconds.\n\
-\x20 attach -d detaches the terminals that have or had control instead; guests stay.\n\
+\x20 attach -d instead detaches everybody else, guests too.\n\
 \x20 A guest with attach -r never gets control. Anyone with a normal ssh key can use -c and -d;\n\
 \x20 for a key that can only watch, put this before it in ~/.ssh/authorized_keys:\n\
 \x20   restrict,pty,command=\"/usr/local/bin/tetron-wm attach -r --as Anna\"\n\

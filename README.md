@@ -95,7 +95,7 @@ tetron-wm
 ```sh
 tetron-wm ls                    # list sessions: attached | detached | recoverable | stale
 tetron-wm attach                # come back to a running session
-tetron-wm attach -d             # take over a session another terminal or ssh login holds (detaches it)
+tetron-wm attach -d             # take over a session another terminal or ssh login holds (detaches all others)
 tetron-wm attach -c             # take control; the other terminal stays and watches
 tetron-wm attach -r             # only watch, also over ssh
 tetron-wm -s work               # a separate workspace called "work", side by side with the default
