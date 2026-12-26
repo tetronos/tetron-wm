@@ -9,7 +9,7 @@ fn client_msg_roundtrips_json() {
     for msg in [
         ClientMsg::MouseDown(Point::new(3, 4)),
         ClientMsg::Key(vec![1, 2, 3]),
-        ClientMsg::Resize { w: 80, h: 24, takeover: false, view: None },
+        ClientMsg::Resize { w: 80, h: 24, takeover: false, taker: None, view: None },
         ClientMsg::OpenStore,
         ClientMsg::Shutdown,
     ] {
@@ -90,7 +90,7 @@ fn launcher_left_right_roundtrip() {
 fn old_resize_without_takeover_still_parses() {
     // A pre-`attach -d` client sends Resize with no `takeover` field.
     let msg: ClientMsg = serde_json::from_str(r#"{"Resize":{"w":80,"h":24}}"#).unwrap();
-    assert!(matches!(msg, ClientMsg::Resize { w: 80, h: 24, takeover: false, view: None }));
+    assert!(matches!(msg, ClientMsg::Resize { w: 80, h: 24, takeover: false, taker: None, view: None }));
 }
 
 #[test]

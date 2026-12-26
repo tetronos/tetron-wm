@@ -260,13 +260,16 @@ pub enum ClientMsg {
     /// Raw input bytes to forward to the focused app.
     Key(Vec<u8>),
     /// Terminal was resized to `w` × `h` cells. Also the first message a client
-    /// sends on attach, where `takeover` asks the daemon to evict any client
-    /// already attached (`attach -d`) instead of being refused.
+    /// sends on attach, where `takeover` asks for control although another client has it
+    /// (`attach -d` and `-c`) instead of being refused.
     Resize {
         w: i32,
         h: i32,
         #[serde(default)]
         takeover: bool,
+        /// With `takeover`: who it is, and whether the other client stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taker: Option<crate::protocol::Taker>,
         /// `attach -r`: the client wants to watch the desktop of whoever is attached.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<crate::protocol::ViewAs>,
@@ -612,7 +615,7 @@ pub enum Control {
     Remove(u32),
     /// The host sends all guests away.
     End,
-    /// Who this client is, sent right after attaching normally or with `attach -d`. It also
+    /// Who this client is, sent right after attaching, except by a guest. It also
     /// says that the client can watch after it loses control; one that never says so is
     /// detached then, as it was before this message existed.
     Here { name: String, from: String },
@@ -8285,7 +8288,7 @@ mod tests {
             core.apply(ClientMsg::InfoOpen);
             core.apply(ClientMsg::InfoOpen);
             if i % 60 == 0 {
-                core.apply(ClientMsg::Resize { w: 120, h: 30, takeover: false, view: None });
+                core.apply(ClientMsg::Resize { w: 120, h: 30, takeover: false, taker: None, view: None });
             }
             core.reload_desktop();
         }

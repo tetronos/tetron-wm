@@ -128,7 +128,7 @@ fn the_last_message_reaches_a_client_that_is_behind() {
         last = std::mem::take(&mut line);
     }
     let last: FrameMsg = serde_json::from_str(last.trim()).unwrap();
-    assert!(last.notice.is_some_and(|n| n.contains("another client")));
+    assert!(last.notice.is_some_and(|n| n.contains("took this session over")));
     env.kill("b");
 }
 
@@ -302,7 +302,7 @@ fn guests_stay_when_the_host_drops_and_go_when_it_detaches() {
 
     // Takeover: the guest stays.
     let mut second = attach(&sock, true);
-    assert!(notice(&mut host).contains("another client"));
+    assert!(notice(&mut host).contains("took this session over"));
     guests_seen(&mut second, 1);
     say(&second, r#"{"Resize":{"w":90,"h":30}}"#);
     frame_with(&mut guest, "the new size", |f| f.share.as_ref().filter(|s| (s.w, s.h) == (90, 30)).map(|_| ()));
@@ -398,12 +398,14 @@ fn a_guest_with_graphics_brings_pictures_to_everyone() {
     env.kill("p");
 }
 
-/// Attach like the real client, which says who it is and can watch later.
-fn attach_as(sock: &std::path::Path, name: &str, size: (i32, i32), takeover: bool) -> BufReader<UnixStream> {
+/// Attach like the real client, which says who it is and can watch later. `how`: "", "-d"
+/// or "-c".
+fn attach_as(sock: &std::path::Path, name: &str, size: (i32, i32), how: &str) -> BufReader<UnixStream> {
     let mut s = UnixStream::connect(sock).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let (w, h) = size;
-    writeln!(s, r#"{{"Resize":{{"w":{w},"h":{h},"takeover":{takeover}}}}}"#).unwrap();
+    let (takeover, keep) = (!how.is_empty(), how == "-c");
+    writeln!(s, r#"{{"Resize":{{"w":{w},"h":{h},"takeover":{takeover},"taker":{{"keep":{keep},"name":"{name}"}}}}}}"#).unwrap();
     let r = BufReader::new(s);
     say(&r, &format!(r#"{{"Control":{{"Here":{{"name":"{name}","from":""}}}}}}"#));
     r
@@ -418,14 +420,14 @@ fn becomes(r: &mut BufReader<UnixStream>, role: tetron_wm::protocol::ClientRole,
     });
 }
 
-/// WMSHARE-004: `attach -d` leaves the old terminal watching, which can take control back.
+/// WMSHARE-004: `attach -c` leaves the old terminal watching, which can take control back.
 #[test]
-fn control_moves_with_attach_d_and_back() {
+fn control_moves_with_attach_c_and_back() {
     use tetron_wm::protocol::ClientRole::{Controller, GuestViewing, HostViewing};
     let env = Env::new("move");
     env.start("m");
     let sock = env.sock("m");
-    let mut anna = attach_as(&sock, "Anna", (80, 24), false);
+    let mut anna = attach_as(&sock, "Anna", (80, 24), "");
     let mut screen = Screen::default();
     screen.read_frame(&mut anna);
     let mut guest = watch(&sock, "Gus", false);
@@ -435,7 +437,7 @@ fn control_moves_with_attach_d_and_back() {
     assert!(env.cmd("m").args(["launch", "sh", "-c", &script]).output().unwrap().status.success());
     screen.read_until(&mut anna, "READY");
 
-    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    let mut ben = attach_as(&sock, "Ben", (100, 30), "-c");
     becomes(&mut ben, Controller, (100, 30));
     becomes(&mut anna, HostViewing, (100, 30));
     becomes(&mut guest, GuestViewing, (100, 30));
@@ -485,9 +487,9 @@ fn a_client_that_had_control_takes_over_from_a_lost_one() {
     let env = Env::new("lost");
     env.start("l");
     let sock = env.sock("l");
-    let mut anna = attach_as(&sock, "Anna", (80, 24), false);
+    let mut anna = attach_as(&sock, "Anna", (80, 24), "");
     Screen::default().read_frame(&mut anna);
-    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    let mut ben = attach_as(&sock, "Ben", (100, 30), "-c");
     becomes(&mut anna, HostViewing, (100, 30));
     becomes(&mut ben, Controller, (100, 30));
     drop(ben);
@@ -497,7 +499,7 @@ fn a_client_that_had_control_takes_over_from_a_lost_one() {
     frame_with(&mut anna, "control", |f| (f.flags.role == Some(Controller) && f.clear).then_some(()));
 
     // The menubar's Exit detaches the one in control only.
-    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    let mut ben = attach_as(&sock, "Ben", (100, 30), "-c");
     becomes(&mut anna, HostViewing, (100, 30));
     say(&ben, r#"{"Launch":{"name":"Detach","command":"@exit","args":[]}}"#);
     say(&ben, r#""PowerKeyConfirm""#);
@@ -522,7 +524,7 @@ fn after_a_reload_the_one_who_watched_watches_again() {
     };
     let mut anna = back(true);
     std::thread::sleep(Duration::from_millis(300));
-    let mut ben = attach_as(&sock, "Ben", (100, 30), false);
+    let mut ben = attach_as(&sock, "Ben", (100, 30), "");
     becomes(&mut ben, Controller, (100, 30));
     becomes(&mut anna, HostViewing, (100, 30));
     say(&anna, r#"{"Control":"Leave"}"#);
@@ -540,4 +542,36 @@ fn after_a_reload_the_one_who_watched_watches_again() {
     frame_with(&mut back(false), "control at once", role);
     assert!(t.elapsed() < Duration::from_secs(3));
     env.kill("a");
+}
+
+/// WMSHARE-004: `attach -d` detaches the terminal in control and those that had it, says who
+/// took over, and leaves guests alone.
+#[test]
+fn attach_d_closes_the_old_terminals_and_keeps_guests() {
+    use tetron_wm::protocol::ClientRole::{Controller, HostViewing};
+    let env = Env::new("close");
+    env.start("c");
+    let sock = env.sock("c");
+    let mut anna = attach_as(&sock, "Anna", (80, 24), "");
+    Screen::default().read_frame(&mut anna);
+    let mut guest = watch(&sock, "Gus", false);
+    guests_seen(&mut anna, 1);
+    let mut ben = attach_as(&sock, "Ben", (90, 28), "-c");
+    becomes(&mut anna, HostViewing, (90, 28));
+    becomes(&mut ben, Controller, (90, 28));
+
+    let mut cleo = attach_as(&sock, "Cleo", (100, 30), "-d");
+    for (who, r) in [("Anna", &mut anna), ("Ben", &mut ben)] {
+        let text = notice(r);
+        assert!(text.contains("Cleo took this session over") && text.contains("attach -c -s c"), "{who}: {text}");
+        let mut rest = String::new();
+        while r.read_line(&mut rest).expect("the connection closes") > 0 {}
+    }
+    becomes(&mut cleo, Controller, (100, 30));
+    guests_seen(&mut cleo, 1);
+    becomes(&mut guest, tetron_wm::protocol::ClientRole::GuestViewing, (100, 30));
+    // Nobody is left who had control, so the visit ends with her.
+    say(&cleo, r#"{"Control":"Leave"}"#);
+    assert!(notice(&mut guest).contains("host left"));
+    env.kill("c");
 }

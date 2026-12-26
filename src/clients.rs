@@ -174,7 +174,7 @@ pub struct Client {
     /// Who this is. `None` for a client in control that has not said so, which is an older
     /// one: it can not watch.
     pub who: Option<Guest>,
-    /// It attached normally or with `attach -d`, so it may have control. Never true for a
+    /// It attached normally or with `attach -d` or `-c`, so it may have control. Never true for a
     /// guest (`attach -r`).
     pub may_control: bool,
     /// The size of its terminal.

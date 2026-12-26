@@ -59,7 +59,7 @@ fn second_attach_refused_and_dash_d_takes_over() {
     // attach -d: A is evicted with a notice, C is served.
     let mut c = attach(&sock, true);
     let n = read_notice(&mut a).expect("eviction notice");
-    assert!(n.contains("another client"), "{n}");
+    assert!(n.contains("another terminal took this session over") && n.contains("attach -c"), "{n}");
     expect_frame(&mut c);
 
     env.kill("t1");

@@ -116,6 +116,19 @@ pub struct ViewAs {
     pub had_control: bool,
 }
 
+/// Who asks for control of a session that another client has, part of its first message
+/// (WMSHARE-004).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Taker {
+    /// `attach -c`: the client that had control stays and watches. False for `attach -d`,
+    /// which detaches it.
+    pub keep: bool,
+    /// `--as NAME` and the address of its ssh connection, for the message to the others.
+    pub name: String,
+    pub from: String,
+}
+
 /// A run of changed cells on one row, left to right from `x`, that share
 /// colours and attributes: `[x, y, fg, bg, attrs, text]` on the wire, with
 /// colours as `0xRRGGBBAA` and attrs as bits (bold 1, italic 2, underline 4,

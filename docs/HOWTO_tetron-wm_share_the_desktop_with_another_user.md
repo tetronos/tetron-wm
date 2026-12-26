@@ -22,12 +22,15 @@ ssh -t user@host tetron-wm attach -r --as Anna
 | Command | What it does |
 | --- | --- |
 | `tetron-wm` or `tetron-wm attach` | control the desktop; refused while another terminal has control |
-| `tetron-wm attach -d` | take control; the terminal that had it stays connected and watches |
-| `tetron-wm attach -r` | watch only; this terminal can never get control |
+| `tetron-wm attach -c` (`--control`) | take control; the terminal that had it stays connected and watches |
+| `tetron-wm attach -d` (`--detach`) | take the session over; terminals that have or had control are detached |
+| `tetron-wm attach -r` (`--view`) | watch only; this terminal can never get control |
+
+Use `-c` to work together, and `-d` when you move to another computer yourself, so that the old screen does not keep showing your work. Guests who watch with `-r` stay in both cases.
 
 `--as NAME` sets the name the others see, and `-s SESSION` picks a named session. `tetron-wm ls` shows in the column GUESTS how many terminals watch.
 
-There is no question to the host before somebody takes control. Anyone who can log in to the account can run `attach -d`, so the ssh key is the permission. To let somebody only watch, give them a limited key (below).
+There is no question to the host before somebody takes control. Anyone who can log in to the account can run `attach -c` or `-d`, so the ssh key is the permission. To let somebody only watch, give them a limited key (below).
 
 ## While you watch
 
@@ -45,13 +48,15 @@ Every terminal shows the best pictures it can: real ones with Kitty graphics, el
 
 ## Move control
 
-1. Somebody runs `tetron-wm attach -d`. The windows are laid out for that terminal. A floating window that does not fit is made smaller or moved inside, and returns to its place later.
+1. Somebody runs `tetron-wm attach -c`. The windows are laid out for that terminal. A floating window that does not fit is made smaller or moved inside, and returns to its place later.
 2. The terminal that had control shows `NAME HAS CONTROL`. `t` takes control back.
 3. When the terminal in control detaches (leader `q`), control returns to the one that had it last. If there is none, the visit of everyone else ends.
 
 After you lose control, your keys do nothing until you pause for two seconds. This way the rest of a word you were typing does not press `t` or `q`.
 
-Somebody who watches with `attach -r` and has a normal key presses `q` and runs `tetron-wm attach -d`.
+Somebody who watches with `attach -r` and has a normal key presses `q` and runs `tetron-wm attach -c`.
+
+A terminal that was detached by `attach -d` prints who took over. `tetron-wm attach -c` there takes control back and lets the other one watch.
 
 ## See and remove who watches
 
@@ -92,4 +97,4 @@ Delete the line to end the access. That does not end a visit that is going on; r
 
 - **"nobody uses this session at the moment"**: guests need a host. Start `tetron-wm` first.
 - **"the running session is older than this program"**: run `tetron-wm reload` on the host.
-- **The other terminal ends on `attach -d` instead of watching**: it was opened before the update to this version. Detach and start `tetron-wm` there once.
+- **The other terminal ends instead of watching**: `attach -d` does that, use `attach -c`. If it ends with `-c` too, it was opened with a version before 0.15.57: start `tetron-wm` there again.
