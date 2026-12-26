@@ -466,6 +466,8 @@ pub enum ClientMsg {
     WindowPickerEsc,
     /// Open the Info menu from the keyboard (leader `i`).
     InfoOpen,
+    /// Open (or close) the list of notifications from the keyboard (leader b).
+    NotifsOpen,
     /// Open (or close) the menubar volume popover from the keyboard (leader =).
     VolumeOpen,
     /// Open (or close) the menubar brightness popover from the keyboard
@@ -1389,8 +1391,16 @@ impl SessionCore {
                     self.post_note(note, crate::tray::Notif { win, dbus: Some(id), wants_click, transient, ..Default::default() });
                 }
                 crate::dbus::Event::Close(id) => {
-                    let gone = self.tray.take_notifs(|n| n.dbus == Some(id));
+                    let gone = self.tray.take_notifs(|n| n.dbus == Some(id) && n.transient);
                     self.notes_gone(gone, crate::dbus::Closed::ByCall);
+                    // Web pages withdraw a message after a few seconds; the
+                    // user may not have seen it yet.
+                    if let Some(key) = self.tray.withdraw_notif(id) {
+                        self.cards.remove(key);
+                        if let Some(bus) = &self.notify_bus {
+                            bus.closed(id, crate::dbus::Closed::ByCall);
+                        }
+                    }
                 }
             }
         }
@@ -3348,6 +3358,27 @@ or a remote-side error — its authorized_keys was left untouched)",
         self.tray.open_at(crate::tray::SegmentKind::Info, x);
     }
 
+    /// Leader `b`: open or close the list of notifications.
+    fn notifs_open(&mut self) {
+        if self.notifs_popover_open() {
+            self.tray.close();
+            return;
+        }
+        self.launcher.close();
+        self.power_menu.close();
+        let segments = self.tray_segments_now();
+        let x = [crate::tray::SegmentKind::Bell, crate::tray::SegmentKind::Info]
+            .iter()
+            .find_map(|k| segments.iter().find(|s| s.kind == *k))
+            .map_or(self.w, |s| s.rect.x);
+        self.tray.open_at(crate::tray::SegmentKind::Bell, x);
+    }
+
+    /// Whether the list of notifications is open.
+    pub fn notifs_popover_open(&self) -> bool {
+        self.tray.open() == Some(crate::tray::SegmentKind::Bell)
+    }
+
     /// Whether the Info menu is open (the client routes arrows to it).
     pub fn info_popover_open(&self) -> bool {
         self.tray.open() == Some(crate::tray::SegmentKind::Info)
@@ -4379,6 +4410,12 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::VolumeOpen => self.volume_open(),
             ClientMsg::BrightnessOpen => self.brightness_open(),
             ClientMsg::InfoOpen => self.info_open(),
+            ClientMsg::NotifsOpen => self.notifs_open(),
+            ClientMsg::TrayKey(key) if self.notifs_popover_open() => {
+                if let Some(row) = self.tray.info_key(key, self.tray.notif_count() + 1) {
+                    self.apply_intent(self.tray.notif_intent(row));
+                }
+            }
             ClientMsg::TrayKey(key) if self.info_popover_open() => {
                 // Enter applies the selected row's action, exactly what a click does.
                 let rendered = self.tray_render_now();

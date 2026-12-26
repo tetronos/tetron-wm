@@ -128,7 +128,7 @@ pub fn status_for(s: Status, style: IconStyle) -> char {
             VolHigh => '\u{266B}',         // ♫
             Bluetooth => 'B',
             Net => '\u{21C4}',             // ⇄
-            Bell => '\u{2022}',            // •
+            Bell => '!',
             Clipboard => '\u{00A7}',       // §
             Brightness => '\u{00A4}',      // ¤ (a small sun)
         },
@@ -143,7 +143,7 @@ pub fn status_for(s: Status, style: IconStyle) -> char {
             VolHigh => '\u{25B6}',         // ▶
             Bluetooth => 'B',
             Net => '\u{2193}',             // ↓
-            Bell => '\u{2022}',            // •
+            Bell => '!',
             Clipboard => '\u{00A7}',       // §
             Brightness => '\u{00A4}',      // ¤ (a small sun)
         },

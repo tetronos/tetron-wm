@@ -25,7 +25,9 @@ class NotificationCards(Requirement):
     three cards show, newest on top, and one that waits does not age. A card
     takes no keyboard input, and a press on it never reaches the window below.
     Each message is also a row in the tray list until it is opened or
-    dismissed (a transient D-Bus one goes with its card).
+    dismissed (a transient D-Bus one goes with its card). A message its sender
+    withdraws loses the card and keeps the row. The list opens from the
+    menubar, from the Info menu and with leader b, also when it is empty.
     """
 
 

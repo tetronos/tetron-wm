@@ -25,6 +25,7 @@ The leader key exists so tetron-wm shortcuts never collide with your terminal, t
 | `=` | `volume` | Open the menubar volume popover (leader `=` again closes it). Left / Right (or `-` / `=` / `+`) change the volume in 5% steps, `m` or Space mutes, Down then Enter opens the mixer program, Esc closes. The same keys work when the popover was opened with a click. It changes the volume of the machine tetron-wm runs on (over ssh, the remote one) |
 | `-` | `brightness` | Open the menubar brightness popover (leader `-` again closes it). Left / Right (or `-` / `=` / `+`) change the screen brightness in 5% steps, Enter or Esc closes. Only on a machine with a backlight (a laptop panel); elsewhere there is no brightness segment and the key does nothing. Settings > Display has the same control |
 | `i` | `info` | Info menu: session, version, tray details; arrows and Enter open Sessions, Screensaver, Logs, Shortcuts, Settings; Esc closes |
+| `b` | `notifications` | List of notifications: arrows and Enter open one, the last row clears all; Esc closes |
 | `esc` | `close` | Close the focused window (app windows ask for confirmation first; built-in panels close at once) |
 | `[`, `left` | `snap_left` | Snap the focused window to the left half of the screen |
 | `]`, `right` | `snap_right` | Snap the focused window to the right half of the screen |
@@ -63,7 +64,7 @@ These keys are unused after the leader and safe to bind in `[keys]` or to claim 
 
 | Type | Free |
 | --- | --- |
-| lowercase | `a b e g j k u` |
+| lowercase | `a e g j k u` |
 | uppercase | `B E F G I J K L O P U V W X Y Z` |
 | digit | `0` |
 | symbols | `` ` ; ' / \ ! @ # $ % ^ & * ( ) _ + { } | : " < > ~ `` |

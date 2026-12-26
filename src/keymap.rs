@@ -39,6 +39,7 @@ pub const DEFAULTS: &[(&str, &[&str], &str)] = &[
     ("volume", &["="], "volume popover: Left/Right level, m mute, Down + Enter opens the mixer"),
     ("brightness", &["-"], "screen brightness popover: Left/Right level (laptops with a backlight)"),
     ("info", &["i"], "Info menu: session, version, tray details; arrows and Enter open Sessions, Logs, Settings, ..."),
+    ("notifications", &["b"], "list of notifications: arrows and Enter open one, the last row clears all"),
     ("close", &["esc"], "close focused window (asks first for app windows)"),
     ("snap_left", &["[", "left"], "snap left half"),
     ("snap_right", &["]", "right"], "snap right half"),

@@ -361,7 +361,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             send(&mut out_stream, &msg)?;
                         }
                     } else if f.tray_info {
-                        // Info menu (click or leader i): arrows / Tab move, Enter
+                        // Info menu (leader i) or notifications (leader b): arrows / Tab move, Enter
                         // opens the row, Esc or the leader closes.
                         leader = false;
                         use crate::tray::TrayKey as T;
@@ -464,6 +464,7 @@ pub fn run(stream: UnixStream, takeover: bool) -> std::io::Result<ClientExit> {
                             (Some("volume"), _) => send(&mut out_stream, &ClientMsg::VolumeOpen)?,
                             (Some("brightness"), _) => send(&mut out_stream, &ClientMsg::BrightnessOpen)?,
                             (Some("info"), _) => send(&mut out_stream, &ClientMsg::InfoOpen)?,
+                            (Some("notifications"), _) => send(&mut out_stream, &ClientMsg::NotifsOpen)?,
                             (Some("close"), _) => send(&mut out_stream, &ClientMsg::CloseFocused)?,
                             (Some("snap_left"), _) => send(&mut out_stream, &ClientMsg::SnapFocused(SnapZone::Left))?,
                             (Some("snap_right"), _) => send(&mut out_stream, &ClientMsg::SnapFocused(SnapZone::Right))?,
