@@ -232,7 +232,7 @@ fn run(state: Arc<RwLock<SystemState>>, gate: Gate) {
             s.cpu_pct = cpu_pct;
             s.mem.used = used;
             s.mem.total = total;
-            s.battery = battery.clone();
+            s.battery = battery;
             s.brightness = brightness;
             // Capabilities are cheap; always set so segments that depend on them
             // (Bluetooth) exist even when their data is not being read. Read each

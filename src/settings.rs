@@ -2179,9 +2179,7 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     fn cfg_hiding(names: &[&str]) -> Config {
-        let mut c = Config::default();
-        c.settings_hidden = names.iter().map(|s| s.to_string()).collect();
-        c
+        Config { settings_hidden: names.iter().map(|s| s.to_string()).collect(), ..Default::default() }
     }
 
     #[test]
