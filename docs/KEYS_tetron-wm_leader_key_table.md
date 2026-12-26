@@ -46,6 +46,7 @@ The leader key exists so tetron-wm shortcuts never collide with your terminal, t
 | `z` | `screensaver` | Start the screensaver (any key or mouse wakes it; effect from `screensaver` in the config) |
 | `d` | `dictate` | Dictation: start or stop listening. Needs the optional tetron-stt addon; the live text shows on the bottom line and the finished text is typed into the focused window |
 | `D` | `dictate_mode` | Dictation: switch between live segments and one final pass |
+| `u` | `guests` | Who watches this desktop (`tetron-wm attach -r`): a menu to remove a guest or all. The red `WATCHING` marker in the menubar opens it too |
 | `o` | `cast` | Cast the desktop to the Chromecast (`cast_device`, through casttui or catt); casting already: stop it. The red `CAST n` marker in the menubar is clickable and stops it too |
 | `s` | `screenshot` | Save a PNG screenshot of the whole composited screen to `screenshot_dir` (default `~/Pictures`, else `$HOME`) |
 | `?`, `h` | `help` | Show the shortcut help screen |
@@ -64,7 +65,7 @@ These keys are unused after the leader and safe to bind in `[keys]` or to claim 
 
 | Type | Free |
 | --- | --- |
-| lowercase | `a e g j k u` |
+| lowercase | `a e g j k` |
 | uppercase | `B E F G I J K L O P U V W X Y Z` |
 | digit | `0` |
 | symbols | `` ` ; ' / \ ! @ # $ % ^ & * ( ) _ + { } | : " < > ~ `` |

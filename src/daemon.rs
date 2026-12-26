@@ -1,12 +1,13 @@
 //! The tetron-wm daemon: owns the [`SessionCore`] (windows + PTYs) and serves frames
-//! to one attached client at a time over a Unix socket. Apps keep running while
-//! detached, so reattaching restores the live session.
+//! to the attached client over a Unix socket, and to the guests who watch it
+//! (`attach -r`). Apps keep running while detached, so reattaching restores the
+//! live session.
 
-use crate::clients::{Client, Slot};
+use crate::clients::{Bytes, Client, Clients, Slot};
 use crate::compositor::{CellChange, Compositor, Layer};
 use crate::config::Config;
-use crate::protocol::{daemon_ctl_path, socket_path, DaemonStatus, Flags, FrameMsg};
-use crate::session::{ClientMsg, SessionCore};
+use crate::protocol::{daemon_ctl_path, socket_path, ClientRole, DaemonStatus, Flags, FrameMsg, ShareInfo, ViewAs};
+use crate::session::{ClientMsg, Control, SessionCore};
 use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -15,7 +16,7 @@ use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Out-of-band control messages (`tetron-wm launch/tile/theme/msg`) queued by the
 /// control-socket thread and drained into the session by the render loop.
@@ -157,21 +158,40 @@ pub fn run() -> std::io::Result<()> {
     // `Conn::Poke` so the control flag is re-checked either way.
     let conns = spawn_acceptor(listener);
     let mut reloading = false;
-    let mut pending: Option<Conn> = None;
+    // Guests who came back after a reload before the host did, with the time until which
+    // they wait for it (WMSHARE-006).
+    let mut waiting: Vec<(ClientConn, Instant)> = Vec::new();
     loop {
-        let conn = match pending.take() {
-            Some(c) => c,
-            None => match conns.recv() {
-                Ok(c) => c,
-                Err(_) => break,
-            },
+        let conn = match waiting.iter().map(|w| w.1).min() {
+            None => conns.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            Some(until) => conns.recv_timeout(until.saturating_duration_since(Instant::now())),
+        };
+        let conn = match conn {
+            Ok(c) => c,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let now = Instant::now();
+                waiting.retain_mut(|(guest, until)| {
+                    let stays = *until > now;
+                    if !stays {
+                        guest.refuse("the host did not come back");
+                    }
+                    stays
+                });
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         if apply_ctl(&ctl, &ctl_queue, &mut core) {
             // A control message arrived while unattached; this connection is the
             // wake poke. Don't serve it as a client.
-        } else if let Conn::Client(client) = conn {
-            if let Some(next) = serve_client(&mut core, &mut comp, client, &ctl, &ctl_queue, &conns, &status) {
-                pending = Some(Conn::Client(next));
+        } else if let Conn::Client(mut client) = conn {
+            match client.view() {
+                None => {
+                    let guests = std::mem::take(&mut waiting).into_iter().map(|w| w.0).collect();
+                    serve_session(&mut core, &mut comp, client, guests, &Shared { ctl: &ctl, ctl_queue: &ctl_queue, conns: &conns, status: &status });
+                }
+                Some(v) if v.rejoin => waiting.push((client, Instant::now() + REJOIN_WAIT)),
+                Some(_) => client.refuse("nobody uses this session at the moment, so there is nothing to watch"),
             }
         }
         core.clear_quit();
@@ -216,6 +236,32 @@ impl ClientConn {
     fn wants_takeover(&self) -> bool {
         matches!(self.first, ClientMsg::Resize { takeover: true, .. })
     }
+
+    /// `attach -r`: the client wants to watch.
+    fn view(&self) -> Option<&ViewAs> {
+        match &self.first {
+            ClientMsg::Resize { view, .. } => view.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Tell the client why it can not attach. The connection is new, so this small message
+    /// fits into the socket and does not block.
+    fn refuse(&mut self, why: &str) {
+        crate::log_warn(&format!("daemon: attach refused: {why}"));
+        let _ = self.writer.write_all(&notice_frame(why));
+    }
+}
+
+/// How long a guest who is back after a reload waits for the host.
+const REJOIN_WAIT: Duration = Duration::from_secs(10);
+
+/// What the render loop shares with the other threads of the daemon.
+struct Shared<'a> {
+    ctl: &'a Arc<AtomicU8>,
+    ctl_queue: &'a CtlQueue,
+    conns: &'a mpsc::Receiver<Conn>,
+    status: &'a DaemonStatus,
 }
 
 /// Accept connections for the daemon's lifetime; each gets a short handshake
@@ -255,19 +301,10 @@ fn handshake(stream: UnixStream) -> Conn {
 /// A final frame that tells a client to exit and print `notice`.
 fn notice_frame(notice: &str) -> Vec<u8> {
     let mut buf = serde_json::to_vec(&FrameMsg {
-        changes: Vec::new(),
-        spans: Vec::new(),
-        cursor: None,
         flags: Flags { detach: true, ..Default::default() },
-        images: Vec::new(),
-        image_data: Vec::new(),
-        clear: false,
-        switch_to: None,
-        clipboard: None,
         notice: Some(notice.to_string()),
-        fullscreen: None,
-        dictate: None,
         frees_images: true,
+        ..Default::default()
     })
     .unwrap_or_default();
     buf.push(b'\n');
@@ -327,62 +364,29 @@ fn wait_for_socket(path: &std::path::Path) -> bool {
     false
 }
 
-/// Serve one attached client, publishing attached/window-count for `tetron-wm ls`.
-/// Returns the next client when this one was evicted by `attach -d`.
-fn serve_client(
-    core: &mut SessionCore,
-    comp: &mut Compositor,
-    client: ClientConn,
-    ctl: &Arc<AtomicU8>,
-    ctl_queue: &CtlQueue,
-    conns: &mpsc::Receiver<Conn>,
-    status: &DaemonStatus,
-) -> Option<ClientConn> {
+/// Serve the session to `host` and its guests until the host leaves, publishing the state
+/// for `tetron-wm ls`. `guests`: those who waited for the host after a reload.
+fn serve_session(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn, guests: Vec<ClientConn>, sh: &Shared) {
     use std::sync::atomic::Ordering::Relaxed;
-    // A client attaching always ends the screensaver, so a reattach never shows
-    // a black screen with no way to tell why.
-    core.screensaver_off();
-    // Forget the previous client's display: a client that reports none (an
-    // older build) gets the full-colour default, not a stale mono/16 palette.
-    core.apply(ClientMsg::Caps(crate::display::ClientCaps::default()));
-    status.attach_gen.fetch_add(1, Relaxed);
-    status.attached.store(true, Relaxed);
-    crate::poller::wake();
+    sh.status.attached.store(true, Relaxed);
     crate::cast::set_detached(false);
-    let next = serve_client_inner(core, comp, client, ctl, ctl_queue, conns, status);
-    // On takeover the next client re-sets this at once.
-    status.attached.store(false, Relaxed);
+    serve_clients(core, comp, host, guests, sh);
+    core.set_guests(Vec::new());
+    sh.status.guests.store(0, Relaxed);
+    sh.status.attached.store(false, Relaxed);
     crate::cast::set_detached(true);
-    status.publish(core.window_count(), || core.window_titles());
-    next
+    sh.status.publish(core.window_count(), || core.window_titles());
 }
 
-/// Serve one attached client until it detaches (socket closes) or asks to detach.
-fn serve_client_inner(
-    core: &mut SessionCore,
-    comp: &mut Compositor,
-    client: ClientConn,
-    ctl: &Arc<AtomicU8>,
-    ctl_queue: &CtlQueue,
-    conns: &mpsc::Receiver<Conn>,
-    status: &DaemonStatus,
-) -> Option<ClientConn> {
-    let ClientConn { reader, writer, first } = client;
-    let slot = match Slot::new(writer, wake) {
-        Ok(slot) => slot,
-        Err(e) => {
-            crate::log_error(&format!("daemon: can not serve a client: {e}"));
-            return None;
-        }
-    };
-    let mut client = Client::new(0, slot);
-
-    // Client messages are read on a thread; the loop below drains them and ticks.
-    // The handshake already consumed the first one (a `Resize`): replay it so it
-    // takes the normal path.
+/// The render loop: take input, draw the desktop, send everyone what changed.
+fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn, guests: Vec<ClientConn>, sh: &Shared) {
+    let mut clients = Clients::default();
+    // Client messages are read on a thread per client; the loop below drains them and ticks.
     let (tx, rx) = mpsc::channel();
-    let _ = tx.send((client.id, Event::Msg(first)));
-    spawn_reader(client.id, reader, tx);
+    add_host(core, &mut clients, host, &tx, sh.status);
+    for guest in guests {
+        add_guest(core, &mut clients, guest, &tx);
+    }
 
     // The last composited frame's inputs, so an unchanged frame skips
     // composite/diff/commit. None forces a composite.
@@ -390,27 +394,62 @@ fn serve_client_inner(
     let mut idle_ticks = 0u32;
 
     loop {
-        if let Some(next) = admit(&client, conns) {
-            return Some(next);
+        admit(core, &mut clients, &tx, sh);
+        let input = take_input(core, comp, &mut clients, &rx);
+        for control in core.take_controls().into_iter().chain(input.controls) {
+            match control {
+                Control::Remove(id) => dismiss(&mut clients, |g| g.id == id, "the host ended your visit"),
+                Control::End => dismiss(&mut clients, |_| true, "the host stopped sharing the desktop"),
+                // Only as a message of a client, see `take_input`.
+                Control::Leave => {}
+            }
         }
-        let input = take_input(core, comp, &mut client, &rx);
-        if input.gone || client.slot.closed() {
-            return None;
+        let gone: Vec<u32> = clients.list.iter().filter(|c| c.slot.closed()).map(|c| c.id).chain(input.gone).collect();
+        for id in gone {
+            if let Some(c) = clients.remove(id, Instant::now()) {
+                crate::dbg_log(&match &c.guest {
+                    Some(g) => format!("share: {} left", g.name),
+                    None => "daemon: the client is gone".to_string(),
+                });
+            }
         }
+        if input.host_left {
+            dismiss(&mut clients, |_| true, "the host left the session");
+            return;
+        }
+        // The host's connection is gone. Guests keep the desktop for a while.
+        let left = clients.grace_left(Instant::now());
+        if left.is_some() && clients.list.is_empty() {
+            return;
+        }
+        if left.is_some_and(|l| l.is_zero()) {
+            crate::dbg_log("share: the host did not come back");
+            dismiss(&mut clients, |_| true, "the host did not come back");
+            return;
+        }
+        guests_changed(core, &clients, sh.status);
+        apply_caps(core, &mut clients);
         if input.active {
             // Input usually changes the screen a moment later (the app's echo), so
             // leave the idle backoff at once.
             idle_ticks = 0;
         }
         // Out-of-band `tetron-wm kill` / `tetron-wm reload` (control socket) — honored even
-        // though this client is attached.
-        apply_ctl(ctl, ctl_queue, core);
+        // though a client is attached.
+        apply_ctl(sh.ctl, sh.ctl_queue, core);
         if core.shutdown_requested() {
-            return None;
+            // This process exits now, which would cut the message off.
+            let mut guests = std::mem::take(&mut clients.list);
+            guests.retain(|c| c.guest.is_some());
+            for c in &guests {
+                c.slot.finish(Arc::new(notice_frame("the session was shut down")), Duration::ZERO);
+            }
+            wait_closed(&guests, SHUTDOWN_LIMIT);
+            return;
         }
 
         core.reap_dead();
-        status.publish(core.window_count(), || core.window_titles());
+        sh.status.publish(core.window_count(), || core.window_titles());
         core.pump_app_events();
         core.refresh_app_graphics();
         core.sync_app_meta();
@@ -432,7 +471,7 @@ fn serve_client_inner(
         // A colour-depth change re-quantizes every cell, not just the ones the
         // diff sees: start over like an attach.
         if core.take_repaint() {
-            client.restart();
+            clients.list.iter_mut().for_each(Client::restart);
             redraw = true;
         }
         let frame = core.build_frame();
@@ -464,12 +503,18 @@ fn serve_client_inner(
             comp.diff()
         };
         crate::share::publish_images(&frame.images, |id| core.image_png(id));
-        let flags = flags_for(core);
         // The flags of a detach or reload have to arrive, also when the client is behind.
-        let leaving = core.quit_requested() || core.reload_requested();
-        let ready = client.slot.free() || leaving;
-        if !ready && !changes.is_empty() {
-            client.miss(comp.front());
+        let reloading = core.reload_requested();
+        let quitting = core.quit_requested();
+        let host = clients.host;
+        let leaves = |c: &Client| reloading || (quitting && Some(c.id) == host);
+        let mut ready = Vec::new();
+        for c in &mut clients.list {
+            if c.slot.free() || leaves(c) {
+                ready.push(c.id);
+            } else if !changes.is_empty() {
+                c.miss(comp.front());
+            }
         }
         let cursor = frame.cursor;
         if unchanged {
@@ -479,28 +524,51 @@ fn serve_client_inner(
             prev = Some((frame.layers, cursor, bg));
             idle_ticks = 0;
         }
-        if ready {
-            let msg = frame_message(core, comp, &mut client, &changes, cursor, &frame.images, flags);
-            if leaving {
-                // After a reload this process exits, which would cut the message off. In
-                // all other cases the writer thread can finish it alone.
-                let limit = if core.reload_requested() { FINISH_LIMIT } else { Duration::ZERO };
-                if let Some(bytes) = msg {
-                    client.slot.finish(bytes, limit);
-                }
-            } else if let Some(bytes) = msg {
-                client.slot.send(bytes);
+        let guests = clients.guests().count();
+        let share = (guests > 0).then(|| ShareInfo {
+            w: comp.width(),
+            h: comp.height(),
+            guests,
+            caret: core.caret(),
+            host_away: left.map(|l| l.as_secs()),
+        });
+        let news = News { changes: &changes, cursor, images: &frame.images, share };
+        // Guests in step all get the same bytes, made once.
+        let mut same: Option<Bytes> = None;
+        for c in clients.list.iter_mut().filter(|c| ready.contains(&c.id)) {
+            let flags = match c.guest {
+                Some(_) => Flags { role: Some(ClientRole::GuestViewing), reload: reloading, ..Default::default() },
+                None => flags_for(core),
+            };
+            let msg = frame_message(core, comp, c, &news, flags, &mut same);
+            match msg {
+                Some(bytes) if leaves(c) => c.slot.finish(bytes, Duration::ZERO),
+                Some(bytes) => c.slot.send(bytes),
+                None => {}
             }
         }
 
-        if core.quit_requested() {
+        if reloading {
+            // This process exits now, which would cut the messages off.
+            wait_closed(&clients.list, FINISH_LIMIT);
+            return; // the daemon will restart, apphost untouched
+        }
+        if quitting {
+            // Its flags are on their way; the writer thread finishes them alone.
+            let away = core.switch_spec().is_some() || core.fullscreen_spec().is_some();
             if let Some(spec) = core.switch_spec() {
                 crate::dbg_log(&format!("daemon: switch frame handed over (→ {} {})", spec.name, spec.host));
             }
-            return None; // detach (flag already on its way)
-        }
-        if core.reload_requested() {
-            return None; // reload flag delivered; daemon will restart, apphost untouched
+            if let Some(id) = host {
+                clients.remove(id, Instant::now());
+            }
+            if !away || clients.list.is_empty() {
+                dismiss(&mut clients, |_| true, "the host left the session");
+                return;
+            }
+            // For a system switch or a full screen program the host's terminal is busy
+            // elsewhere, and it attaches again after that: the same as a lost connection.
+            core.clear_quit();
         }
         // After IDLE_AFTER unchanged frames, tick slower but wake at once on
         // client input, a control message or app server output (see [`wake`]).
@@ -516,9 +584,20 @@ fn serve_client_inner(
     }
 }
 
-/// How long a reload waits for its flag to reach the client before this process exits.
+/// How long a reload waits for its flag to reach the clients before this process exits.
 /// Long enough for a slow ssh connection; one that is dead can not hold up the reload.
 const FINISH_LIMIT: Duration = Duration::from_secs(5);
+
+/// The same for `tetron-wm kill`, where the message is only a courtesy to the guests.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(1);
+
+/// Wait until the last message of every client is out, all together at most `limit`.
+fn wait_closed(clients: &[Client], limit: Duration) {
+    let until = Instant::now() + limit;
+    for c in clients {
+        c.slot.wait_closed(until.saturating_duration_since(Instant::now()));
+    }
+}
 
 /// What the last composite was made from: layers, pointer and the theme's desktop fill.
 type Composited = (Vec<Layer>, Option<crate::geometry::Point>, crate::cell::Rgba);
@@ -558,60 +637,168 @@ fn spawn_reader(id: u32, mut r: BufReader<UnixStream>, tx: mpsc::Sender<(u32, Ev
     });
 }
 
-/// Handle connections made while `client` is attached. `attach -d` evicts it: returns the
-/// connection to serve next. A plain attach is refused with a message.
-fn admit(client: &Client, conns: &mpsc::Receiver<Conn>) -> Option<ClientConn> {
-    while let Ok(conn) = conns.try_recv() {
-        let Conn::Client(mut other) = conn else { continue };
-        if other.wants_takeover() {
-            crate::dbg_log("daemon: attach -d — evicting the attached client");
-            client.slot.finish(Arc::new(notice_frame("detached by another client (attach -d)")), Duration::ZERO);
-            return Some(other);
+/// Give a connection its writer and reader thread. The first message, already read by the
+/// handshake, is replayed so that it takes the normal path.
+fn start(conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>, add: impl FnOnce(Slot) -> u32) {
+    let ClientConn { reader, writer, first } = conn;
+    match Slot::new(writer, wake) {
+        Ok(slot) => {
+            let id = add(slot);
+            let _ = tx.send((id, Event::Msg(first)));
+            spawn_reader(id, reader, tx.clone());
         }
-        crate::log_warn("daemon: attach refused — a client is already attached");
-        let _ = other.writer.write_all(&notice_frame(
-            "session already attached from another terminal; use `tetron-wm attach -d` to take it over",
-        ));
+        Err(e) => crate::log_error(&format!("daemon: can not serve a client: {e}")),
     }
-    None
+}
+
+/// A client attached: its input and its size count from now on.
+fn add_host(core: &mut SessionCore, clients: &mut Clients, conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>, status: &DaemonStatus) {
+    // A client attaching always ends the screensaver, so a reattach never shows
+    // a black screen with no way to tell why.
+    core.screensaver_off();
+    // Set before anything else can fail: without a host the loop ends the session.
+    clients.host_gone = Some(Instant::now());
+    start(conn, tx, |slot| clients.add_host(slot));
+    core.apply(ClientMsg::Caps(clients.caps()));
+    status.attach_gen.fetch_add(1, Ordering::Relaxed);
+    crate::poller::wake();
+}
+
+/// A guest joins (`attach -r`), or is told why not.
+fn add_guest(core: &mut SessionCore, clients: &mut Clients, mut conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>) {
+    if let Err(why) = clients.may_join() {
+        return conn.refuse(why);
+    }
+    // A guest who sees a black screen would think that it does not work.
+    core.screensaver_off();
+    let view = conn.view().cloned().unwrap_or_default();
+    start(conn, tx, |slot| {
+        let guest = clients.add_guest(slot, &view);
+        crate::dbg_log(&format!("share: {} joined{}", guest.name, if guest.from.is_empty() { String::new() } else { format!(" from {}", guest.from) }));
+        guest.id
+    });
+}
+
+/// Send the guests that `which` picks away, with a message.
+fn dismiss(clients: &mut Clients, which: impl Fn(&crate::clients::Guest) -> bool, why: &str) {
+    clients.list.retain(|c| match &c.guest {
+        Some(g) if which(g) => {
+            crate::dbg_log(&format!("share: {} dismissed: {why}", g.name));
+            c.slot.finish(Arc::new(notice_frame(why)), Duration::ZERO);
+            false
+        }
+        _ => true,
+    });
+}
+
+/// Handle connections made while the session is served: guests join, `attach -d` evicts the
+/// host, and a plain attach is refused with a message unless the host is away.
+fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, Event)>, sh: &Shared) {
+    while let Ok(conn) = sh.conns.try_recv() {
+        let Conn::Client(mut other) = conn else { continue };
+        if other.view().is_some() {
+            add_guest(core, clients, other, tx);
+            continue;
+        }
+        if let Some(host) = clients.host {
+            if !other.wants_takeover() {
+                other.refuse("session already attached from another terminal; use `tetron-wm attach -d` to take it over");
+                continue;
+            }
+            crate::dbg_log("daemon: attach -d — evicting the attached client");
+            if let Some(old) = clients.remove(host, Instant::now()) {
+                old.slot.finish(Arc::new(notice_frame("detached by another client (attach -d)")), Duration::ZERO);
+            }
+        }
+        add_host(core, clients, other, tx, sh.status);
+    }
+}
+
+/// Tell the session and `tetron-wm ls` who watches, when that changed.
+fn guests_changed(core: &mut SessionCore, clients: &Clients, status: &DaemonStatus) {
+    if !core.guests().iter().eq(clients.guests()) {
+        status.guests.store(clients.guests().count(), Ordering::Relaxed);
+        core.set_guests(clients.guests().cloned().collect());
+    }
+}
+
+/// Tell the session what the terminals can show together, when that changed. A client that
+/// has to draw pictures as blocks starts over then: it needs the whole desktop for that.
+fn apply_caps(core: &mut SessionCore, clients: &mut Clients) {
+    let (old, new) = (core.client_caps(), clients.caps());
+    if old == new {
+        return;
+    }
+    core.apply(ClientMsg::Caps(new));
+    let graphics = |c: &crate::display::ClientCaps| (c.kitty_graphics, c.image_layers);
+    if graphics(&old) != graphics(&new) {
+        for c in clients.list.iter_mut().filter(|c| c.caps.is_some_and(|own| graphics(&own) != (true, true))) {
+            c.restart();
+        }
+    }
 }
 
 /// What [`take_input`] found.
 #[derive(Default)]
 struct Input {
-    /// The client closed its connection.
-    gone: bool,
+    /// Clients whose connection closed.
+    gone: Vec<u32>,
+    /// The host detached on purpose, which ends the visit of the guests.
+    host_left: bool,
     /// The desktop has another size and must be composited again.
     resized: bool,
-    /// There was input other than a resize.
+    /// The host did something other than a resize.
     active: bool,
+    controls: Vec<Control>,
 }
 
-/// Apply everything the client sent since the last tick.
-fn take_input(core: &mut SessionCore, comp: &mut Compositor, client: &mut Client, rx: &mpsc::Receiver<(u32, Event)>) -> Input {
+/// Apply everything the clients sent since the last tick.
+///
+/// This is where WMSHARE-002 is kept: of a guest only the messages named here are used. An
+/// allow list, so that a message added later is dropped until somebody decides otherwise.
+fn take_input(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clients, rx: &mpsc::Receiver<(u32, Event)>) -> Input {
     let mut input = Input::default();
-    while let Ok((_, event)) = rx.try_recv() {
-        match event {
+    while let Ok((id, event)) = rx.try_recv() {
+        let host = clients.host == Some(id);
+        // A client that was sent away; the rest of its messages means nothing.
+        let Some(client) = clients.get_mut(id) else { continue };
+        let msg = match event {
             Event::Gone => {
-                input.gone = true;
-                break;
+                input.gone.push(id);
+                continue;
             }
-            Event::Msg(ClientMsg::Resize { w, h, .. }) => {
+            Event::Msg(msg) => msg,
+        };
+        match msg {
+            ClientMsg::Resize { w, h, .. } if host => {
                 comp.resize(w, h);
-                core.apply(ClientMsg::Resize { w, h, takeover: false });
-                client.restart();
+                core.apply(ClientMsg::Resize { w, h, takeover: false, view: None });
+                clients.list.iter_mut().for_each(Client::restart);
                 input.resized = true;
             }
-            Event::Msg(mut msg) => {
-                input.active = true;
+            // The size of a guest is its own affair. Its terminal may have dropped cells and
+            // pictures when it changed, so it starts over.
+            ClientMsg::Resize { .. } => client.restart(),
+            ClientMsg::Caps(mut caps) => {
                 // A wire fact for this connection; the session never sees it.
-                if let ClientMsg::Caps(c) = &mut msg {
-                    client.packed = std::mem::take(&mut c.packed_cells);
+                client.packed = std::mem::take(&mut caps.packed_cells);
+                clients.set_caps(id, caps);
+                if host {
+                    // At once, because the next message may depend on it (a theme).
+                    apply_caps(core, clients);
+                    input.active = true;
                 }
+            }
+            ClientMsg::Control(Control::Leave) if host => input.host_left = true,
+            ClientMsg::Control(Control::Leave) => input.gone.push(id),
+            ClientMsg::Control(control) if host => input.controls.push(control),
+            msg if host => {
+                input.active = true;
                 if let Some(msg) = wake_or_pass(core, msg) {
                     core.apply(msg);
                 }
             }
+            _ => {}
         }
     }
     input
@@ -655,27 +842,32 @@ fn flags_for(core: &SessionCore) -> Flags {
         reload: core.reload_requested(),
         app_area: core.app_mouse_area(),
         app_cursor: core.app_cursor_keys(),
+        role: Some(ClientRole::Controller),
     }
+}
+
+/// What one frame brings, the same for every client.
+struct News<'a> {
+    changes: &'a [CellChange],
+    cursor: Option<crate::geometry::Point>,
+    images: &'a [crate::protocol::ImagePlacement],
+    /// With guests only.
+    share: Option<ShareInfo>,
 }
 
 /// The message that brings `client` to the committed screen, or None when it would repeat
 /// the last one. Call only when the message will be sent: it takes the data that is sent
-/// once and marks the client as up to date.
-fn frame_message(
-    core: &mut SessionCore,
-    comp: &Compositor,
-    client: &mut Client,
-    changes: &[CellChange],
-    cursor: Option<crate::geometry::Point>,
-    images: &[crate::protocol::ImagePlacement],
-    flags: Flags,
-) -> Option<crate::clients::Bytes> {
+/// once and marks the client as up to date. `same` keeps the message that fits every guest
+/// in step.
+fn frame_message(core: &mut SessionCore, comp: &Compositor, client: &mut Client, news: &News, flags: Flags, same: &mut Option<Bytes>) -> Option<Bytes> {
     let clear = client.clear;
-    let cells = client.cells_to_send(comp, changes);
+    let host = client.guest.is_none();
+    let in_step = client.in_step();
+    let cells = client.cells_to_send(comp, news.changes);
     // Send PNG bytes once per image id (base64); later frames carry only the
     // small placement list.
     let mut image_data = Vec::new();
-    for p in images {
+    for p in news.images {
         if p.visible && client.sent_images.insert(p.id) {
             if let Some(png) = core.image_png(p.id) {
                 image_data.push(crate::protocol::ImageBlob {
@@ -687,38 +879,52 @@ fn frame_message(
     }
     // An image no visible placement shows is forgotten (the client frees
     // it, see FrameMsg::frees_images); its data goes again if it returns.
-    client.sent_images.retain(|id| images.iter().any(|p| p.visible && p.id == *id));
-    let clipboard = core.take_clipboard();
+    client.sent_images.retain(|id| news.images.iter().any(|p| p.visible && p.id == *id));
+    // The clipboard, a switch, a full screen program and dictation are the host's alone.
+    let clipboard = if host { core.take_clipboard() } else { None };
     // A message carrying nothing one-shot (cells, wipe, image bytes, clipboard)
     // is fully described by its bytes; one identical to the last such is not
     // re-sent, so an idle desktop sends nothing.
     let idle_msg = cells.is_empty() && !clear && image_data.is_empty() && clipboard.is_none();
-    let (changes, spans) = if client.packed {
-        (Vec::new(), crate::protocol::pack_changes(&cells))
-    } else {
-        (cells.into_owned(), Vec::new())
+    let common = !host && in_step && client.packed && image_data.is_empty();
+    let bytes = match same {
+        Some(bytes) if common => Arc::clone(bytes),
+        _ => {
+            let (changes, spans) = if client.packed {
+                (Vec::new(), crate::protocol::pack_changes(&cells))
+            } else {
+                (cells.into_owned(), Vec::new())
+            };
+            // Only guests follow the caret.
+            let share = news.share.clone().map(|s| ShareInfo { caret: s.caret.filter(|_| !host), ..s });
+            let mut buf = serde_json::to_vec(&FrameMsg {
+                changes,
+                spans,
+                cursor: news.cursor,
+                flags,
+                images: news.images.to_vec(),
+                image_data,
+                clear,
+                switch_to: core.switch_spec().filter(|_| host),
+                clipboard,
+                notice: None,
+                fullscreen: core.fullscreen_spec().filter(|_| host),
+                dictate: if host { core.take_dictate_request() } else { None },
+                frees_images: true,
+                share,
+            })
+            .unwrap_or_default();
+            buf.push(b'\n');
+            let bytes = Arc::new(buf);
+            if common {
+                *same = Some(Arc::clone(&bytes));
+            }
+            bytes
+        }
     };
-    let mut buf = serde_json::to_vec(&FrameMsg {
-        changes,
-        spans,
-        cursor,
-        flags,
-        images: images.to_vec(),
-        image_data,
-        clear,
-        switch_to: core.switch_spec(),
-        clipboard,
-        notice: None,
-        fullscreen: core.fullscreen_spec(),
-        dictate: core.take_dictate_request(),
-        frees_images: true,
-    })
-    .unwrap_or_default();
-    buf.push(b'\n');
-    if idle_msg && client.last_idle.as_deref() == Some(&buf) {
+    if idle_msg && client.last_idle.as_ref() == Some(&bytes) {
         return None;
     }
-    let bytes = Arc::new(buf);
     client.last_idle = idle_msg.then(|| Arc::clone(&bytes));
     Some(bytes)
 }
@@ -894,6 +1100,8 @@ fn serve_control(
                         let _ = std::io::Write::write_all(r.get_mut(), &buf);
                     }
                 }
+                // Who controls a shared desktop is up to the host's own connection.
+                Ok(ClientMsg::Control(c)) => crate::log_warn(&format!("ctl: ignored {c:?}")),
                 // Any other message (e.g. `tetron-wm launch/tile/theme/msg` from the
                 // CLI or the desktop assistant) queues for the render loop.
                 Ok(msg) => {
@@ -973,7 +1181,7 @@ mod tests {
     fn a_resize_is_not_input_and_keeps_it_running() {
         let mut c = core();
         c.screensaver_on(None);
-        let passed = wake_or_pass(&mut c, ClientMsg::Resize { w: 100, h: 30, takeover: false });
+        let passed = wake_or_pass(&mut c, ClientMsg::Resize { w: 100, h: 30, takeover: false, view: None });
         assert!(matches!(passed, Some(ClientMsg::Resize { .. })));
         assert!(c.screensaver_active(), "resizing the terminal must not end it");
         c.shutdown();

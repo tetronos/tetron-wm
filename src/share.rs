@@ -207,7 +207,7 @@ mod tests {
     use crate::geometry::Rect;
 
     fn place(id: u64, x: i32, z: Option<i32>) -> ImagePlacement {
-        ImagePlacement { id, rect: Rect::new(x, 0, 2, 1), cols: 2, rows: 1, visible: true, src: None, z }
+        ImagePlacement { id, rect: Rect::new(x, 0, 2, 1), cols: 2, rows: 1, visible: true, src: None, z, cells: false }
     }
 
     fn screen(gen: u64, buf: &CellBuffer, images: Vec<ImagePlacement>) -> Screen {

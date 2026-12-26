@@ -9,7 +9,7 @@ fn client_msg_roundtrips_json() {
     for msg in [
         ClientMsg::MouseDown(Point::new(3, 4)),
         ClientMsg::Key(vec![1, 2, 3]),
-        ClientMsg::Resize { w: 80, h: 24, takeover: false },
+        ClientMsg::Resize { w: 80, h: 24, takeover: false, view: None },
         ClientMsg::OpenStore,
         ClientMsg::Shutdown,
     ] {
@@ -33,6 +33,7 @@ fn frame_msg_roundtrips_json() {
         fullscreen: None,
         dictate: None,
         frees_images: false,
+        share: None,
         switch_to: Some(tetron_wm::systems::SwitchSpec {
             name: "pi".into(),
             host: "pi@10.0.0.2".into(),
@@ -89,7 +90,7 @@ fn launcher_left_right_roundtrip() {
 fn old_resize_without_takeover_still_parses() {
     // A pre-`attach -d` client sends Resize with no `takeover` field.
     let msg: ClientMsg = serde_json::from_str(r#"{"Resize":{"w":80,"h":24}}"#).unwrap();
-    assert!(matches!(msg, ClientMsg::Resize { w: 80, h: 24, takeover: false }));
+    assert!(matches!(msg, ClientMsg::Resize { w: 80, h: 24, takeover: false, view: None }));
 }
 
 #[test]
@@ -182,6 +183,7 @@ fn packed_frame_to_new_client_and_plain_frame_to_old_client() {
     let frame = |changes, spans| FrameMsg {
         changes, spans, cursor: None, flags: Flags::default(), images: Vec::new(),
         image_data: Vec::new(), clear: false, switch_to: None, clipboard: None, notice: None, fullscreen: None, dictate: None, frees_images: false,
+        share: None,
     };
     // Unpacked (the client did not ask): the old format, no `spans` key.
     let plain = serde_json::to_string(&frame(changes.clone(), Vec::new())).unwrap();
