@@ -200,3 +200,73 @@ fn a_session_with_the_longest_name_starts_lists_and_stops() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// Input that arrives while the daemon leaves for a reload must not end the client: it starts
+/// the new daemon and goes on.
+#[test]
+fn a_client_with_input_under_way_survives_a_reload() {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let env = Env::new("input");
+    env.start("i");
+    let pty = portable_pty::native_pty_system()
+        .openpty(portable_pty::PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+        .unwrap();
+    let plain = env.cmd("i");
+    let mut cmd = portable_pty::CommandBuilder::new(plain.get_program());
+    cmd.args(plain.get_args());
+    for (k, v) in plain.get_envs() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        }
+    }
+    cmd.env("TERM", "xterm-256color");
+    let mut client = pty.slave.spawn_command(cmd).unwrap();
+    drop(pty.slave);
+    // The terminal shows what the client draws; nobody may block on it.
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let (mut out, copy) = (pty.master.try_clone_reader().unwrap(), shown.clone());
+    std::thread::spawn(move || {
+        let mut b = [0u8; 65536];
+        while let Ok(n) = out.read(&mut b) {
+            if n == 0 {
+                break;
+            }
+            copy.lock().unwrap().extend_from_slice(&b[..n]);
+        }
+    });
+    let attached = |client: &mut Box<dyn portable_pty::Child + Send + Sync>| {
+        let t = Instant::now();
+        while state_of(&env.ls(), "i") != "attached" {
+            let ended = client.try_wait().unwrap();
+            let text = String::from_utf8_lossy(&shown.lock().unwrap()).into_owned();
+            let tail: String = text.chars().skip(text.chars().count().saturating_sub(200)).collect();
+            assert!(ended.is_none(), "the client ended: {tail:?}");
+            assert!(t.elapsed() < Duration::from_secs(20), "the client did not come back: {tail:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    attached(&mut client);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let (mut keys, done) = (pty.master.take_writer().unwrap(), stop.clone());
+    let typist = std::thread::spawn(move || {
+        while !done.load(Ordering::SeqCst) {
+            let _ = keys.write_all(b"x");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        keys
+    });
+    for _ in 0..3 {
+        assert!(env.cmd("i").arg("reload").output().unwrap().status.success());
+        // Until the old daemon has left, `ls` still shows the old state.
+        std::thread::sleep(Duration::from_millis(300));
+        attached(&mut client);
+    }
+    stop.store(true, Ordering::SeqCst);
+    let _keys = typist.join().unwrap();
+    env.kill("i");
+    let _ = client.wait();
+}

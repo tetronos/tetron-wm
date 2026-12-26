@@ -25,7 +25,7 @@ use crate::session::{ClientMsg, Control};
 use crate::view::ViewAct;
 use crate::terminal::{frame_to_ansi, Terminal};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,9 @@ use std::time::Duration;
 
 /// The longest the client waits for input before it looks at what the daemon asked for.
 const CLIENT_IDLE_POLL: Duration = Duration::from_millis(250);
+
+/// How long a client whose daemon has left waits for its reader thread to get the last message.
+const LAST_MESSAGE_WAIT: Duration = Duration::from_secs(2);
 
 /// The sequence that asks VTium for the console text size `want`, when it
 /// differs from what this client asked for last (`applied`). VTium meets
@@ -387,7 +390,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
     // after it lost control (see TYPING_PAUSE), and after it asked for it.
     let mut watching = true;
     let mut typing: Option<std::time::Instant> = None;
-    loop {
+    let mut route_input = || -> std::io::Result<()> { loop {
         if detached.load(Ordering::SeqCst) {
             break;
         }
@@ -968,6 +971,18 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                 _ => {}
             }
         }
+    }
+    Ok(()) };
+    match route_input() {
+        // The daemon left (reload, detach, takeover) while input was on its way to it. The
+        // reader thread has its last message, which says why, and is about to finish.
+        Err(e) if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) => {
+            let t = std::time::Instant::now();
+            while !detached.load(Ordering::SeqCst) && t.elapsed() < LAST_MESSAGE_WAIT {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        other => other?,
     }
 
     // Detach: dropping `term` restores the screen; dropping the socket signals
