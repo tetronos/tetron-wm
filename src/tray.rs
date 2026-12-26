@@ -664,6 +664,24 @@ impl Tray {
         self.notifs.split_off(self.notifs.len().min(MAX_NOTIFS))
     }
 
+    /// The sender withdrew message `id`: the row stays, so it can still be
+    /// read, but there is nobody to tell about it any more. Returns its key.
+    pub fn withdraw_notif(&mut self, id: u32) -> Option<u64> {
+        let n = self.notifs.iter_mut().find(|n| n.dbus == Some(id))?;
+        n.dbus = None;
+        n.wants_click = false;
+        Some(n.key)
+    }
+
+    /// What Enter does on row `sel` of the list: its message, or clear all.
+    pub fn notif_intent(&self, sel: usize) -> ControlIntent {
+        match self.notifs.get(sel) {
+            Some(Notif { win: Some(win), key: 0, .. }) => ControlIntent::NotifFocus(*win),
+            Some(n) => ControlIntent::NotifOpen(n.key),
+            None => ControlIntent::NotifClear,
+        }
+    }
+
     /// Remove and return the notifications `which` picks.
     pub fn take_notifs(&mut self, which: impl Fn(&Notif) -> bool) -> Vec<Notif> {
         let (gone, kept) = std::mem::take(&mut self.notifs).into_iter().partition(|n| which(n));
@@ -743,7 +761,7 @@ impl Tray {
             // The clipboard popover is the session's `ClipMenu` overlay, not a tray popover.
             SegmentKind::Clipboard | SegmentKind::Select | SegmentKind::Cast | SegmentKind::Mic => Rendered::default(),
             SegmentKind::Clock => self.render_calendar(w, h, anchor_x, state),
-            SegmentKind::Bell => self.render_bell(w, anchor_x),
+            SegmentKind::Bell => self.render_bell(w, h, anchor_x),
             SegmentKind::Cpu => self.render_lines(w, h, anchor_x, "CPU", SegmentKind::Cpu, &[
                 format!("{:.0}% load", state.cpu_pct),
             ]),
@@ -770,7 +788,8 @@ impl Tray {
         let box_w = 38;
         // Interior rows: title, 3 facts, [blank, segment rows], blank, links;
         // plus the top and bottom border.
-        let links: [(&str, ControlIntent); 5] = [
+        let links: [(&str, ControlIntent); 6] = [
+            ("Notifications", ControlIntent::OpenSegment("bell".into())),
             ("Sessions", ControlIntent::OpenSessions),
             ("Screensaver", ControlIntent::StartScreensaver),
             ("Logs", ControlIntent::OpenLogs),
@@ -1080,25 +1099,36 @@ impl Tray {
     }
 
     /// The bell popover: pending notifications (click → go to its window or sender) plus
-    /// a clear-all row.
-    fn render_bell(&self, w: i32, anchor_x: i32) -> Rendered {
+    /// a clear-all row. The selected row is always in view, so the keyboard
+    /// reaches the ones that do not fit.
+    fn render_bell(&self, w: i32, h: i32, anchor_x: i32) -> Rendered {
         let t = crate::theme::current();
         // Bells are only a window title; messages need the room.
-        let box_w = if self.notifs.iter().any(|n| n.key != 0) { 56.min(w - 2).max(20) } else { 36 };
-        let n = self.notifs.len().min(8);
-        let box_h = n.max(1) as i32 + 3; // title + rows + clear + borders
+        let box_w = if self.notifs.iter().any(|n| n.key != 0) { 72.min(w - 2).max(20) } else { 36 };
+        let n = self.notifs.len().min((h - 6).max(1) as usize);
+        let first = (self.info_sel + 1).min(self.notifs.len()).saturating_sub(n);
+        let box_h = n.max(1) as i32 + 4; // title + rows + clear + 2 borders
         let origin = self.box_origin(w, anchor_x, box_w);
         let mut buf = CellBuffer::new(box_w, box_h);
         fill_box(&mut buf, box_w, box_h);
-        buf.write_str(2, 1, "Notifications", t.accent, t.window_bg);
+        let more = self.notifs.len() - n;
+        let title = if more > 0 { format!("Notifications (Down: {more} more)") } else { "Notifications".into() };
+        buf.write_str(2, 1, &title, t.accent, t.window_bg);
         let mut hits = Vec::new();
+        let select = |buf: &mut CellBuffer, y: i32, on: bool| {
+            for x in (1..box_w - 1).filter(|_| on) {
+                buf.set(x, y, crate::cell::Cell { ch: ' ', fg: t.text, bg: t.active_bg, attrs: Default::default() });
+            }
+            if on { t.active_bg } else { t.window_bg }
+        };
         if self.notifs.is_empty() {
             buf.write_str(2, 2, "(none)", t.dim, t.window_bg);
         }
-        for (i, nf) in self.notifs.iter().take(8).enumerate() {
+        for (i, nf) in self.notifs.iter().skip(first).take(n).enumerate() {
             let y = 2 + i as i32;
             let line = crate::notify::fit(&format!("{} {}", nf.time, nf.text), (box_w - 4) as usize);
-            buf.write_str(2, y, &line, t.text, t.window_bg);
+            let bg = select(&mut buf, y, first + i == self.info_sel);
+            buf.write_str(2, y, &line, t.text, bg);
             hits.push(PopoverHit {
                 rect: Rect::new(origin.x + 1, origin.y + y, box_w - 2, 1),
                 intent: match nf.win {
@@ -1108,7 +1138,8 @@ impl Tray {
             });
         }
         let clear_y = box_h - 2;
-        buf.write_str(2, clear_y, "clear all", t.accent, t.window_bg);
+        let bg = select(&mut buf, clear_y, self.info_sel >= self.notifs.len());
+        buf.write_str(2, clear_y, "clear all", t.accent, bg);
         hits.push(PopoverHit {
             rect: Rect::new(origin.x + 1, origin.y + clear_y, 11, 1),
             intent: ControlIntent::NotifClear,

@@ -38,6 +38,7 @@ pub fn help_sections() -> &'static [HelpSection] {
                 ("T", "toggle auto-tile mode"),
                 (".", "right-click menu (Files, desktop)"),
                 ("i", "Info menu (version, Logs, Settings)"),
+                ("b", "Notifications (the list)"),
                 ("s", "save a screenshot (PNG)"),
                 ("o", "cast the desktop to a Chromecast (needs casttui); again stops it"),
                 ("1–9", "send window to cell N"),

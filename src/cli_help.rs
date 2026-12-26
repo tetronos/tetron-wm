@@ -39,7 +39,7 @@ pub const CONFIG_KEYS: &[(&str, &str, &str)] = &[
     ("dictation_pause", "1.2", "seconds of silence that end a dictated segment"),
     ("dictation_enter_word", "make it so", "trailing spoken phrase that presses Enter; empty disables"),
     ("dictation_threads", "0", "CPU threads for dictation; 0 lets the provider choose"),
-    ("notify_popups", "true", "show notifications as cards at the top right; false = only in the menubar's bell list"),
+    ("notify_popups", "true", "show notifications as cards at the top right; false = only in the list (leader b, or ! in the menubar)"),
     ("notify_secs", "5", "seconds a notification card shows; 0 = until clicked (critical ones always stay)"),
     ("notify_dbus", "auto", "receive other programs' notifications (notify-send, browsers) over D-Bus: auto (not inside a graphical desktop) | on | off; applies on reload"),
     ("image_viewer", "auto", "image viewer: auto (Kitty graphics if the terminal has them, cells on a bare VT) | graphics | cells"),

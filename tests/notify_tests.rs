@@ -199,7 +199,7 @@ fn notify_send_reaches_a_card_and_hears_the_click() {
 }
 
 #[test]
-fn a_replaced_message_keeps_one_card_and_close_removes_it() {
+fn a_replaced_message_keeps_one_card_and_a_withdrawn_one_stays_in_the_list() {
     let Some(bus) = Bus::start("replace") else { return eprintln!("skipped: no dbus-daemon") };
     if std::process::Command::new("gdbus").arg("help").output().is_err() {
         return eprintln!("skipped: no gdbus");
@@ -227,4 +227,34 @@ fn a_replaced_message_keeps_one_card_and_close_removes_it() {
     assert!(find(&c, "Copy 10%").is_none());
     call("CloseNotification", &["1"]).unwrap();
     assert!(until(&mut c, |c| find(c, "Copy 90%").is_none()));
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(find(&c, "Copy 90%").is_some(), "the row stays");
+    c.apply(ClientMsg::TrayKey(tetron_wm::tray::TrayKey::Enter));
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(find(&c, "Copy 90%").is_none(), "opened, so it is gone");
+    assert!(find(&c, "(none)").is_some());
+}
+
+#[test]
+fn the_list_opens_from_the_keyboard_and_shows_every_message() {
+    let mut c = core(Config { notify_popups: false, ..Config::default() });
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(find(&c, "(none)").is_some(), "it opens when it is empty too");
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(!c.notifs_popover_open());
+
+    for i in 0..40 {
+        send(&mut c, &format!("message {i:02}"), "");
+    }
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(find(&c, "message 39").is_some() && find(&c, "message 00").is_none() && find(&c, "clear all").is_some());
+    // Down reaches the oldest, and Enter on the row after it clears the list.
+    for _ in 0..39 {
+        c.apply(ClientMsg::TrayKey(tetron_wm::tray::TrayKey::Down));
+    }
+    assert!(find(&c, "message 00").is_some() && find(&c, "clear all").is_some());
+    c.apply(ClientMsg::TrayKey(tetron_wm::tray::TrayKey::Down));
+    c.apply(ClientMsg::TrayKey(tetron_wm::tray::TrayKey::Enter));
+    c.apply(ClientMsg::NotifsOpen);
+    assert!(find(&c, "(none)").is_some());
 }

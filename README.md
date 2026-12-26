@@ -131,7 +131,7 @@ Common first changes:
 | No Power menu on a server                | `power_menu = false`, or Settings > Launcher > Power menu                                                                                                       |
 | Less memory per window                   | `scrollback = 2000` (lines kept per window; default 10000)                                                                 |
 | Mono (no color), or fewer colors       | Settings → Appearance → Colors, or `colors = "mono"` (also `"16"`, `"256"`, `"truecolor"`)                                  |
-| No notification popups                   | Settings → Notifications → Popups, or `notify_popups = false` (they stay in the bell list in the menubar)                  |
+| No notification popups                   | Settings → Notifications → Popups, or `notify_popups = false` (they stay in the list: leader `b`, or `!` in the menubar)                  |
 | Images always drawn as characters        | `image_viewer = "cells"` (default `"auto"` uses Kitty graphics where the terminal has them)                                 |
 | Desktop icons as text glyphs, not pictures | Settings → Appearance → Desktop icons → cells, or `desktop_icons = "cells"` (the glyphs follow `icon_style`)              |
 | No files on the desktop                  | Settings → Appearance → Desktop show files, or `desktop_enabled = false`                                                   |

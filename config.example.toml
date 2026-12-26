@@ -151,7 +151,7 @@ dictation_enter_word = "make it so"
 ## CPU threads for dictation; 0 lets the provider choose.
 dictation_threads = 0
 ## Notifications (tetron-wm notify, notify-send, and apps in windows that print OSC 9,
-## 777 or 99) as cards at the top right. false: only in the bell list in the menubar.
+## 777 or 99) as cards at the top right. false: only in the list (leader b, or ! in the menubar).
 notify_popups = true
 ## Seconds a card shows; 0 keeps it until it is clicked. Critical ones always stay.
 notify_secs = 5
