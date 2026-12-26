@@ -79,7 +79,10 @@ fn main() -> std::io::Result<()> {
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
+                    // Take the session over and detach the others, as in tmux.
                     "-d" | "--detach" => how.takeover = true,
+                    // Take control, the other terminal watches (WMSHARE-004).
+                    "-c" | "--control" => how.control = true,
                     // Watch the desktop of whoever is attached (WMSHARE-001).
                     "-r" | "--view" => how.view = Some(Default::default()),
                     "--as" => match it.next() {
@@ -95,16 +98,16 @@ fn main() -> std::io::Result<()> {
                         }
                     }
                     other => {
-                        eprintln!("tetron-wm attach: unknown option '{other}' (try: -d, -r, --as NAME, -s NAME)");
+                        eprintln!("tetron-wm attach: unknown option '{other}' (try: -d, -c, -r, --as NAME, -s NAME)");
                         std::process::exit(2);
                     }
                 }
             }
+            if how.takeover as u8 + how.control as u8 + how.view.is_some() as u8 > 1 {
+                eprintln!("tetron-wm attach: use only one of -d (take over, detach the other terminal), -c (take control, the other one watches) and -r (watch)");
+                std::process::exit(2);
+            }
             if let Some(view) = &mut how.view {
-                if how.takeover {
-                    eprintln!("tetron-wm attach: -r watches and -d takes control; use one of them");
-                    std::process::exit(2);
-                }
                 (view.name, view.from) = (how.name.clone(), how.from.clone());
             }
             attach(false, how)
@@ -399,7 +402,7 @@ fn ctl(msg: &tetron_wm::session::ClientMsg) -> std::io::Result<()> {
 /// Connect to the daemon and run a client. If `spawn_if_missing`, start a daemon
 /// first when none is running. On a `ClientExit::Reload`, waits for the old
 /// daemon socket to drop, then loops to spawn/connect a fresh daemon.
-/// `how`: whether to take control (`attach -d`) or to watch (`attach -r`).
+/// `how`: whether to take the session over (`attach -d`), to take control (`-c`) or to watch (`-r`).
 fn attach(mut spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io::Result<()> {
     use tetron_wm::client::ClientExit;
     loop {

@@ -20,7 +20,7 @@ pub enum ClientExit {
 }
 
 use crate::geometry::{Point, SnapZone};
-use crate::protocol::{ClientRole, Flags, FrameMsg, ViewAs};
+use crate::protocol::{ClientRole, Flags, FrameMsg, Taker, ViewAs};
 use crate::session::{ClientMsg, Control};
 use crate::view::ViewAct;
 use crate::terminal::{frame_to_ansi, Terminal};
@@ -59,8 +59,10 @@ pub fn console_size_seq(
 /// How to attach.
 #[derive(Clone, Debug, Default)]
 pub struct Attach {
-    /// `attach -d`: take control from whoever is attached.
+    /// `attach -d`: take the session over and detach whoever has it.
     pub takeover: bool,
+    /// `attach -c`: take control, and the other terminal stays and watches.
+    pub control: bool,
     /// `attach -r`: watch as a guest. Also a client that had control and comes back.
     pub view: Option<ViewAs>,
     /// `--as NAME`, for the others on this session.
@@ -83,7 +85,7 @@ impl Attach {
 
     /// Come back after this client had control: watch if somebody else has it now.
     pub fn come_back(&mut self, rejoin: bool) {
-        self.takeover = false;
+        (self.takeover, self.control) = (false, false);
         self.view = Some(ViewAs { name: self.name.clone(), from: self.from.clone(), rejoin, had_control: true });
     }
 }
@@ -215,7 +217,8 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
     let (w, h) = Terminal::size()?;
 
     let mut out_stream = stream.try_clone()?;
-    send(&mut out_stream, &ClientMsg::Resize { w, h, takeover: how.takeover, view: how.view.clone() })?;
+    let taker = (how.takeover || how.control).then(|| Taker { keep: how.control, name: how.name.clone(), from: how.from.clone() });
+    send(&mut out_stream, &ClientMsg::Resize { w, h, takeover: taker.is_some(), taker, view: how.view.clone() })?;
     // Tell the daemon what this display can show, so it adapts the theme and
     // wallpaper (an older daemon ignores the message), and that this client
     // reads packed cells (an older daemon ignores the field and sends `changes`).
@@ -224,7 +227,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
 
     let guest = how.is_guest();
     if !guest {
-        // Also says that this client can watch, so that `attach -d` elsewhere does not end it.
+        // Also says that this client can watch, so that `attach -c` elsewhere does not end it.
         send(&mut out_stream, &ClientMsg::Control(Control::Here { name: how.name.clone(), from: how.from.clone() }))?;
     }
     let shows = crate::view::Shows {
@@ -960,7 +963,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                     if let Some(v) = screen.lock().unwrap_or_else(|e| e.into_inner()).view.as_mut().filter(|v| v.watching()) {
                         v.resize(nc as i32, nr as i32);
                     }
-                    send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false, view: None })?
+                    send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false, taker: None, view: None })?
                 }
                 _ => {}
             }

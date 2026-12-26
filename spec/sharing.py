@@ -7,7 +7,7 @@ class SharedDesktop(Requirement):
     """REQUIREMENT-ID: WMSHARE-001
 
     One session shows on several terminals at once. The client in control is the
-    host: the last one that attached normally or with `attach -d`, or that took
+    host: the last one that attached normally or with `attach -d` or `-c`, or that took
     control back (WMSHARE-004). `tetron-wm attach -r` joins as a guest who sees
     the desktop. A guest needs a host: without one it is refused
     with a message. At most eight guests join. A guest terminal of another size
@@ -44,8 +44,12 @@ class PicturesForEveryTerminal(Requirement):
 class ControlMoves(Requirement):
     """REQUIREMENT-ID: WMSHARE-004
 
-    `tetron-wm attach -d` takes control of the session. The client that had it
-    stays connected and watches, sees who has control, and takes it back with
+    `tetron-wm attach -d` (`--detach`) takes the session over: the client in
+    control and those that had control before are detached, with a message that
+    says who took over and how to come back. Guests stay.
+
+    `tetron-wm attach -c` (`--control`) takes control, and the client that had
+    it stays connected and watches, sees who has control, and takes it back with
     the key t or a click. The daemon accepts that only from a client that had
     control; a guest (`attach -r`) never gets it. When the host detaches,
     control returns to the client that had it last. What the old host had begun

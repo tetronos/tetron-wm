@@ -95,14 +95,15 @@ tetron-wm
 ```sh
 tetron-wm ls                    # list sessions: attached | detached | recoverable | stale
 tetron-wm attach                # come back to a running session
-tetron-wm attach -d             # take control; the other terminal stays and watches
+tetron-wm attach -d             # take over a session another terminal or ssh login holds (detaches it)
+tetron-wm attach -c             # take control; the other terminal stays and watches
 tetron-wm attach -r             # only watch, also over ssh
 tetron-wm -s work               # a separate workspace called "work", side by side with the default
 tetron-wm reload                # restart only the UI; apps keep running
 tetron-wm kill                  # stop everything and close all apps
 ```
 
-**Share the desktop.** `ssh -t user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -d` moves control to another terminal and back. A key that can only watch, and the rest, is in [docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md](docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md).
+**Share the desktop.** `ssh -t user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -c` moves control to another terminal and back. A key that can only watch, and the rest, is in [docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md](docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md).
 
 Any command can target a session with `-s NAME`. More examples are in the Recipes section of [docs/CONFIG.md](docs/CONFIG.md), and `tetron-wm --help` lists every command.
 

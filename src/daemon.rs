@@ -6,7 +6,7 @@
 use crate::clients::{Bytes, Client, Clients, Slot};
 use crate::compositor::{CellChange, Compositor, Layer};
 use crate::config::Config;
-use crate::protocol::{daemon_ctl_path, socket_path, ClientRole, DaemonStatus, Flags, FrameMsg, ShareInfo, ViewAs};
+use crate::protocol::{daemon_ctl_path, socket_path, ClientRole, DaemonStatus, Flags, FrameMsg, ShareInfo, ViewAs, Taker};
 use crate::session::{ClientMsg, Control, SessionCore};
 use std::fs::Permissions;
 use std::io::{BufRead, BufReader, Write};
@@ -153,7 +153,7 @@ pub fn run() -> std::io::Result<()> {
 
     // Connections are accepted on a thread and handed over as events, so a new
     // `attach` is seen even while a client is being served (refused, or it takes
-    // over with `attach -d`). While unattached the loop blocks on the channel;
+    // over with `attach -d` or `-c`). While unattached the loop blocks on the channel;
     // `tetron-wm kill`/`reload` also poke the main socket, which arrives here as
     // `Conn::Poke` so the control flag is re-checked either way.
     let conns = spawn_acceptor(listener);
@@ -248,9 +248,13 @@ impl ClientConn {
         self.view().is_some_and(|v| v.had_control)
     }
 
-    /// `attach -d`: the client asks for control, whoever has it.
-    fn wants_takeover(&self) -> bool {
-        matches!(self.first, ClientMsg::Resize { takeover: true, .. })
+    /// `attach -d` or `-c`: the client asks for control, whoever has it. A client that does
+    /// not say more is an older one, which means `-d`.
+    fn takes_over(&self) -> Option<Taker> {
+        match &self.first {
+            ClientMsg::Resize { takeover: true, taker, .. } => Some(taker.clone().unwrap_or_default()),
+            _ => None,
+        }
     }
 
     /// `attach -r`, or [`Self::had_control`]: the client wants to watch.
@@ -708,7 +712,7 @@ fn move_control(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Cli
 /// Give the desktop the size of the terminal in control. Everyone starts over.
 fn set_size(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clients, w: i32, h: i32) {
     comp.resize(w, h);
-    core.apply(ClientMsg::Resize { w, h, takeover: false, view: None });
+    core.apply(ClientMsg::Resize { w, h, takeover: false, taker: None, view: None });
     clients.list.iter_mut().for_each(Client::restart);
 }
 
@@ -758,9 +762,27 @@ fn dismiss(clients: &mut Clients, which: impl Fn(u32) -> bool, why: &str) {
     }
 }
 
-/// Handle connections made while the session is served: guests join, `attach -d` takes
-/// control from the host, and a plain attach is refused with a message unless the host is
-/// away.
+/// How a client that takes over is named to the others. It chose the name itself.
+fn taker_name(by: &Taker) -> String {
+    let clean = |s: &str| crate::notify::clean(s, 40, false);
+    match (clean(&by.name), clean(&by.from)) {
+        (n, f) if n.is_empty() && f.is_empty() => "another terminal".into(),
+        (n, f) if n.is_empty() => format!("a terminal at {f}"),
+        (n, f) if f.is_empty() => n,
+        (n, f) => format!("{n} ({f})"),
+    }
+}
+
+/// What a client that is detached by a takeover prints.
+fn taken_over(by: &Taker) -> String {
+    let session = crate::protocol::session_name();
+    let named = if session == crate::protocol::DEFAULT_SESSION { String::new() } else { format!(" -s {session}") };
+    format!("detached: {} took this session over. Your apps keep running. To take control back and let the other terminal watch: tetron-wm attach -c{named}", taker_name(by))
+}
+
+/// Handle connections made while the session is served: guests join, `attach -d` and
+/// `-c` take control from the host, and a plain attach is refused with a message unless the
+/// host is away.
 fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, Event)>, sh: &Shared) {
     while let Ok(conn) = sh.conns.try_recv() {
         let Conn::Client(mut other) = conn else { continue };
@@ -768,17 +790,23 @@ fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, 
             add_viewer(core, clients, other, tx);
             continue;
         }
-        if let Some(host) = clients.host {
-            if !other.wants_takeover() {
-                other.refuse("session already attached from another terminal; use `tetron-wm attach -d` to take it over");
+        match (other.takes_over(), clients.host) {
+            (None, Some(_)) => {
+                other.refuse("session already attached from another terminal; `tetron-wm attach -d` takes it over, `attach -c` takes control and lets the other one watch");
                 continue;
             }
-            crate::dbg_log("daemon: attach -d: another client takes control");
-            // A client that can watch stays. An older one would draw the frames of a desktop
-            // of another size and send its keys, so it is detached.
-            let watches = clients.get_mut(host).is_some_and(|c| c.who.is_some());
-            if let Some(old) = if watches { None } else { clients.remove(host, Instant::now()) } {
-                old.slot.finish(Arc::new(notice_frame("detached by another client (attach -d)")), Duration::ZERO);
+            (None, None) => {}
+            (Some(by), host) => {
+                crate::dbg_log(&format!("daemon: {} takes control (attach {})", taker_name(&by), if by.keep { "-c" } else { "-d" }));
+                // Before anybody goes, so that the windows are laid out also when nobody stays.
+                core.control_moves();
+                // Guests stay either way. With -c only a client that can not watch goes: an
+                // older one would draw the frames of a desktop of another size.
+                let goes = |c: &Client| c.may_control && (!by.keep || (Some(c.id) == host && c.who.is_none()));
+                let ids: Vec<u32> = clients.list.iter().filter(|c| goes(c)).map(|c| c.id).collect();
+                for old in ids.into_iter().filter_map(|id| clients.remove(id, Instant::now())) {
+                    old.slot.finish(Arc::new(notice_frame(&taken_over(&by))), Duration::ZERO);
+                }
             }
         }
         add_host(core, clients, other, tx, sh.status);
@@ -1272,7 +1300,7 @@ mod tests {
     fn a_resize_is_not_input_and_keeps_it_running() {
         let mut c = core();
         c.screensaver_on(None);
-        let passed = wake_or_pass(&mut c, ClientMsg::Resize { w: 100, h: 30, takeover: false, view: None });
+        let passed = wake_or_pass(&mut c, ClientMsg::Resize { w: 100, h: 30, takeover: false, taker: None, view: None });
         assert!(matches!(passed, Some(ClientMsg::Resize { .. })));
         assert!(c.screensaver_active(), "resizing the terminal must not end it");
         c.shutdown();

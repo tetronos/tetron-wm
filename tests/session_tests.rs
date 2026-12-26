@@ -1410,13 +1410,13 @@ fn screensaver_follows_a_resize_and_repaints_when_due() {
     let mut core = SessionCore::new(100, 30, Config::default());
     core.apply(saver_msg(On, Some("clock")));
     let first = core.build_frame().layers[0].buf.clone();
-    core.apply(ClientMsg::Resize { w: 60, h: 20, takeover: false, view: None });
+    core.apply(ClientMsg::Resize { w: 60, h: 20, takeover: false, taker: None, view: None });
     core.tick_screensaver();
     let f = core.build_frame();
     assert_eq!((f.layers[0].buf.width(), f.layers[0].buf.height()), (60, 20), "repainted for the new size");
     // The clock is animated: after a second a tick paints something different.
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    core.apply(ClientMsg::Resize { w: 100, h: 30, takeover: false, view: None });
+    core.apply(ClientMsg::Resize { w: 100, h: 30, takeover: false, taker: None, view: None });
     core.tick_screensaver();
     let later = core.build_frame().layers[0].buf.clone();
     let differs = (0..30).any(|y| (0..100).any(|x| first.get(x, y).unwrap().bg != later.get(x, y).unwrap().bg));
