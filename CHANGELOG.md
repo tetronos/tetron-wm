@@ -6,6 +6,8 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.15.59] — 2026-12-26
+
 ### Fixed
 - A reload (also after an update) no longer ends the terminal with `Broken pipe` when a key or the mouse is used at that moment. The apps were never affected.
 
