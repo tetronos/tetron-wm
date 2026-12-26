@@ -10,6 +10,18 @@ pub const MIN_W: i32 = 8;
 /// Minimum outer window height enforced by [`WindowManager::resize_to`].
 pub const MIN_H: i32 = 3;
 
+/// Where a floating window was before [`WindowManager::refit`] made it fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParkedWindow {
+    own: Rect,
+    /// The work area in which it had that place.
+    made_for: Rect,
+    /// What it got instead. When it has another place now, the user moved it.
+    fitted: Rect,
+}
+
+pub type Parked = std::collections::HashMap<WindowId, ParkedWindow>;
+
 /// Manages a collection of floating windows: z-order, focus, and the
 /// move / resize / snap operations.
 ///
@@ -237,6 +249,43 @@ impl WindowManager {
                 }
                 w.rect = work;
                 w.state = WindowState::Maximized;
+            }
+        }
+    }
+
+    /// Lay the windows out for the work area, which was `old` before (WMSHARE-007).
+    ///
+    /// Maximized, snapped and tiled windows get their place in the new area. A floating one
+    /// that does not fit is made smaller or moved inside, and `parked` remembers where it
+    /// was: it goes back there once the area is as large as the one it was made for.
+    pub fn refit(&mut self, old: Rect, grid: crate::geometry::Grid, gap: i32, parked: &mut Parked) {
+        let work = self.work;
+        parked.retain(|id, _| self.windows.iter().any(|w| w.id == *id));
+        for w in &mut self.windows {
+            match w.state {
+                WindowState::Maximized => w.rect = work,
+                WindowState::SnappedLeft => w.rect = snapped_rect(SnapZone::Left, work),
+                WindowState::SnappedRight => w.rect = snapped_rect(SnapZone::Right, work),
+                WindowState::Tiled { row, col } => w.rect = grid.cell_rect(work, row, col, gap),
+                WindowState::Floating => {
+                    // The user's own place for it: the parked one, unless the window was
+                    // moved or resized since.
+                    let (own, made_for) = match parked.get(&w.id) {
+                        Some(p) if p.fitted == w.rect => (p.own, p.made_for),
+                        _ => (w.rect, old),
+                    };
+                    if work.w >= made_for.w && work.h >= made_for.h {
+                        // Also a window that hangs over the edge on purpose stays as it is.
+                        w.rect = own;
+                        parked.remove(&w.id);
+                        continue;
+                    }
+                    let (rw, rh) = (own.w.min(work.w).max(MIN_W), own.h.min(work.h).max(MIN_H));
+                    let x = own.x.min(work.x + work.w - rw).max(work.x);
+                    let y = own.y.min(work.y + work.h - rh).max(work.y);
+                    w.rect = Rect::new(x, y, rw, rh);
+                    parked.insert(w.id, ParkedWindow { own, made_for, fitted: w.rect });
+                }
             }
         }
     }

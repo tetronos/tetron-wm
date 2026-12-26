@@ -170,14 +170,19 @@ pub fn run() -> std::io::Result<()> {
             Ok(c) => c,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let now = Instant::now();
-                waiting.retain_mut(|(guest, until)| {
-                    let stays = *until > now;
-                    if !stays {
-                        guest.refuse("the host did not come back");
-                    }
-                    stays
-                });
-                continue;
+                // The host stays away: one that had control before it is the host then.
+                if let Some(i) = waiting.iter().position(|(c, until)| *until <= now && c.had_control()) {
+                    Conn::Client(ClientConn { waited: true, ..waiting.remove(i).0 })
+                } else {
+                    waiting.retain_mut(|(guest, until)| {
+                        let stays = *until > now;
+                        if !stays {
+                            guest.refuse("the host did not come back");
+                        }
+                        stays
+                    });
+                    continue;
+                }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
@@ -185,11 +190,15 @@ pub fn run() -> std::io::Result<()> {
             // A control message arrived while unattached; this connection is the
             // wake poke. Don't serve it as a client.
         } else if let Conn::Client(mut client) = conn {
+            let waited = client.waited;
+            let mut serve = |host: ClientConn, waiting: &mut Vec<(ClientConn, Instant)>| {
+                let viewers = std::mem::take(waiting).into_iter().map(|w| w.0).collect();
+                serve_session(&mut core, &mut comp, host, viewers, &Shared { ctl: &ctl, ctl_queue: &ctl_queue, conns: &conns, status: &status });
+            };
             match client.view() {
-                None => {
-                    let guests = std::mem::take(&mut waiting).into_iter().map(|w| w.0).collect();
-                    serve_session(&mut core, &mut comp, client, guests, &Shared { ctl: &ctl, ctl_queue: &ctl_queue, conns: &conns, status: &status });
-                }
+                // `had_control` counts after the wait, or when it does not follow a reload.
+                None => serve(client, &mut waiting),
+                Some(v) if v.had_control && (waited || !v.rejoin) => serve(client, &mut waiting),
                 Some(v) if v.rejoin => waiting.push((client, Instant::now() + REJOIN_WAIT)),
                 Some(_) => client.refuse("nobody uses this session at the moment, so there is nothing to watch"),
             }
@@ -229,15 +238,22 @@ struct ClientConn {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     first: ClientMsg,
+    /// It has waited [`REJOIN_WAIT`] for the host.
+    waited: bool,
 }
 
 impl ClientConn {
-    /// `attach -d`: the client asked to evict whoever is attached.
+    /// The client had control before a reload or a system switch, and comes back.
+    fn had_control(&self) -> bool {
+        self.view().is_some_and(|v| v.had_control)
+    }
+
+    /// `attach -d`: the client asks for control, whoever has it.
     fn wants_takeover(&self) -> bool {
         matches!(self.first, ClientMsg::Resize { takeover: true, .. })
     }
 
-    /// `attach -r`: the client wants to watch.
+    /// `attach -r`, or [`Self::had_control`]: the client wants to watch.
     fn view(&self) -> Option<&ViewAs> {
         match &self.first {
             ClientMsg::Resize { view, .. } => view.as_ref(),
@@ -291,7 +307,7 @@ fn handshake(stream: UnixStream) -> Conn {
         if n > 0 {
             if let Ok(first @ ClientMsg::Resize { .. }) = serde_json::from_str::<ClientMsg>(line.trim()) {
                 let _ = reader.get_ref().set_read_timeout(None);
-                return Conn::Client(ClientConn { reader, writer, first });
+                return Conn::Client(ClientConn { reader, writer, first, waited: false });
             }
         }
     }
@@ -385,7 +401,7 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
     let (tx, rx) = mpsc::channel();
     add_host(core, &mut clients, host, &tx, sh.status);
     for guest in guests {
-        add_guest(core, &mut clients, guest, &tx);
+        add_viewer(core, &mut clients, guest, &tx);
     }
 
     // The last composited frame's inputs, so an unchanged frame skips
@@ -395,27 +411,38 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
 
     loop {
         admit(core, &mut clients, &tx, sh);
-        let input = take_input(core, comp, &mut clients, &rx);
+        let mut input = take_input(core, comp, &mut clients, &rx);
         for control in core.take_controls().into_iter().chain(input.controls) {
             match control {
-                Control::Remove(id) => dismiss(&mut clients, |g| g.id == id, "the host ended your visit"),
+                Control::Remove(id) => dismiss(&mut clients, |v| v == id, "the host ended your visit"),
                 Control::End => dismiss(&mut clients, |_| true, "the host stopped sharing the desktop"),
                 // Only as a message of a client, see `take_input`.
-                Control::Leave => {}
+                Control::Leave | Control::Here { .. } | Control::Take => {}
             }
         }
         let gone: Vec<u32> = clients.list.iter().filter(|c| c.slot.closed()).map(|c| c.id).chain(input.gone).collect();
         for id in gone {
             if let Some(c) = clients.remove(id, Instant::now()) {
-                crate::dbg_log(&match &c.guest {
-                    Some(g) => format!("share: {} left", g.name),
+                crate::dbg_log(&match &c.who {
+                    Some(w) => format!("share: {} left", w.name),
                     None => "daemon: the client is gone".to_string(),
                 });
             }
         }
         if input.host_left {
-            dismiss(&mut clients, |_| true, "the host left the session");
-            return;
+            // It is out of the list already or goes now; control returns to the last one
+            // that had it.
+            if let Some(id) = clients.host {
+                clients.remove(id, Instant::now());
+            }
+            let Some(next) = clients.next_host() else {
+                dismiss(&mut clients, |_| true, "the host left the session");
+                return;
+            };
+            input.resized |= move_control(core, comp, &mut clients, next);
+        }
+        if let Some(id) = input.take {
+            input.resized |= move_control(core, comp, &mut clients, id);
         }
         // The host's connection is gone. Guests keep the desktop for a while.
         let left = clients.grace_left(Instant::now());
@@ -424,9 +451,13 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
         }
         if left.is_some_and(|l| l.is_zero()) {
             crate::dbg_log("share: the host did not come back");
-            dismiss(&mut clients, |_| true, "the host did not come back");
-            return;
+            let Some(next) = clients.next_host() else {
+                dismiss(&mut clients, |_| true, "the host did not come back");
+                return;
+            };
+            input.resized |= move_control(core, comp, &mut clients, next);
         }
+        let left = clients.grace_left(Instant::now());
         guests_changed(core, &clients, sh.status);
         apply_caps(core, &mut clients);
         if input.active {
@@ -440,7 +471,7 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
         if core.shutdown_requested() {
             // This process exits now, which would cut the message off.
             let mut guests = std::mem::take(&mut clients.list);
-            guests.retain(|c| c.guest.is_some());
+            guests.retain(|c| Some(c.id) != clients.host);
             for c in &guests {
                 c.slot.finish(Arc::new(notice_frame("the session was shut down")), Duration::ZERO);
             }
@@ -524,21 +555,23 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
             prev = Some((frame.layers, cursor, bg));
             idle_ticks = 0;
         }
-        let guests = clients.guests().count();
+        let guests = clients.viewers().count();
         let share = (guests > 0).then(|| ShareInfo {
             w: comp.width(),
             h: comp.height(),
             guests,
             caret: core.caret(),
             host_away: left.map(|l| l.as_secs()),
+            controller: clients.controller(),
         });
         let news = News { changes: &changes, cursor, images: &frame.images, share };
         // Guests in step all get the same bytes, made once.
         let mut same: Option<Bytes> = None;
-        for c in clients.list.iter_mut().filter(|c| ready.contains(&c.id)) {
-            let flags = match c.guest {
-                Some(_) => Flags { role: Some(ClientRole::GuestViewing), reload: reloading, ..Default::default() },
-                None => flags_for(core),
+        let roles: Vec<ClientRole> = clients.list.iter().map(|c| clients.role(c)).collect();
+        for (c, role) in clients.list.iter_mut().zip(roles).filter(|(c, _)| ready.contains(&c.id)) {
+            let flags = match role {
+                ClientRole::Controller => flags_for(core),
+                _ => Flags { role: Some(role), reload: reloading, ..Default::default() },
             };
             let msg = frame_message(core, comp, c, &news, flags, &mut same);
             match msg {
@@ -562,9 +595,16 @@ fn serve_clients(core: &mut SessionCore, comp: &mut Compositor, host: ClientConn
             if let Some(id) = host {
                 clients.remove(id, Instant::now());
             }
-            if !away || clients.list.is_empty() {
-                dismiss(&mut clients, |_| true, "the host left the session");
-                return;
+            match clients.next_host() {
+                Some(next) if !away => {
+                    move_control(core, comp, &mut clients, next);
+                    prev = None;
+                }
+                _ if !away || clients.list.is_empty() => {
+                    dismiss(&mut clients, |_| true, "the host left the session");
+                    return;
+                }
+                _ => {}
             }
             // For a system switch or a full screen program the host's terminal is busy
             // elsewhere, and it attaches again after that: the same as a lost connection.
@@ -640,7 +680,7 @@ fn spawn_reader(id: u32, mut r: BufReader<UnixStream>, tx: mpsc::Sender<(u32, Ev
 /// Give a connection its writer and reader thread. The first message, already read by the
 /// handshake, is replayed so that it takes the normal path.
 fn start(conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>, add: impl FnOnce(Slot) -> u32) {
-    let ClientConn { reader, writer, first } = conn;
+    let ClientConn { reader, writer, first, .. } = conn;
     match Slot::new(writer, wake) {
         Ok(slot) => {
             let id = add(slot);
@@ -651,53 +691,81 @@ fn start(conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>, add: impl FnOnce(Slo
     }
 }
 
+/// Move control to a client that is already here. Returns whether it did, after which
+/// everything has to be drawn again.
+fn move_control(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clients, to: u32) -> bool {
+    if clients.host == Some(to) || !clients.give_control(to) {
+        return false;
+    }
+    let Some((w, h)) = clients.get_mut(to).map(|c| c.size) else { return false };
+    crate::dbg_log(&format!("share: {} has control now", clients.controller().unwrap_or_default()));
+    core.control_moves();
+    apply_caps(core, clients);
+    set_size(core, comp, clients, w, h);
+    true
+}
+
+/// Give the desktop the size of the terminal in control. Everyone starts over.
+fn set_size(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clients, w: i32, h: i32) {
+    comp.resize(w, h);
+    core.apply(ClientMsg::Resize { w, h, takeover: false, view: None });
+    clients.list.iter_mut().for_each(Client::restart);
+}
+
 /// A client attached: its input and its size count from now on.
 fn add_host(core: &mut SessionCore, clients: &mut Clients, conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>, status: &DaemonStatus) {
     // A client attaching always ends the screensaver, so a reattach never shows
     // a black screen with no way to tell why.
     core.screensaver_off();
     // Set before anything else can fail: without a host the loop ends the session.
-    clients.host_gone = Some(Instant::now());
+    clients.host_gone.get_or_insert_with(Instant::now);
+    // With others here this is a handover. Its size follows with its first message.
+    if !clients.list.is_empty() {
+        core.control_moves();
+    }
     start(conn, tx, |slot| clients.add_host(slot));
+    if let Some(old) = clients.too_many() {
+        dismiss(clients, |v| v == old, "too many terminals had control of this session");
+    }
     core.apply(ClientMsg::Caps(clients.caps()));
     status.attach_gen.fetch_add(1, Ordering::Relaxed);
     crate::poller::wake();
 }
 
-/// A guest joins (`attach -r`), or is told why not.
-fn add_guest(core: &mut SessionCore, clients: &mut Clients, mut conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>) {
-    if let Err(why) = clients.may_join() {
-        return conn.refuse(why);
+/// A guest joins (`attach -r`) or is told why not; or one that had control is back.
+fn add_viewer(core: &mut SessionCore, clients: &mut Clients, mut conn: ClientConn, tx: &mpsc::Sender<(u32, Event)>) {
+    if !conn.had_control() {
+        if let Err(why) = clients.may_join() {
+            return conn.refuse(why);
+        }
     }
     // A guest who sees a black screen would think that it does not work.
     core.screensaver_off();
     let view = conn.view().cloned().unwrap_or_default();
     start(conn, tx, |slot| {
-        let guest = clients.add_guest(slot, &view);
+        let guest = clients.add_viewer(slot, &view);
         crate::dbg_log(&format!("share: {} joined{}", guest.name, if guest.from.is_empty() { String::new() } else { format!(" from {}", guest.from) }));
         guest.id
     });
 }
 
-/// Send the guests that `which` picks away, with a message.
-fn dismiss(clients: &mut Clients, which: impl Fn(&crate::clients::Guest) -> bool, why: &str) {
-    clients.list.retain(|c| match &c.guest {
-        Some(g) if which(g) => {
-            crate::dbg_log(&format!("share: {} dismissed: {why}", g.name));
-            c.slot.finish(Arc::new(notice_frame(why)), Duration::ZERO);
-            false
-        }
-        _ => true,
-    });
+/// Send the viewers that `which` picks by id away, with a message. Never the host.
+fn dismiss(clients: &mut Clients, which: impl Fn(u32) -> bool, why: &str) {
+    let ids: Vec<u32> = clients.list.iter().map(|c| c.id).filter(|id| Some(*id) != clients.host && which(*id)).collect();
+    for c in ids.into_iter().filter_map(|id| clients.remove(id, Instant::now())) {
+        crate::dbg_log(&format!("share: {} dismissed: {why}", c.who.as_ref().map_or("a client", |w| &w.name)));
+        c.slot.finish(Arc::new(notice_frame(why)), Duration::ZERO);
+    }
 }
 
-/// Handle connections made while the session is served: guests join, `attach -d` evicts the
-/// host, and a plain attach is refused with a message unless the host is away.
+/// Handle connections made while the session is served: guests join, `attach -d` takes
+/// control from the host, and a plain attach is refused with a message unless the host is
+/// away.
 fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, Event)>, sh: &Shared) {
     while let Ok(conn) = sh.conns.try_recv() {
         let Conn::Client(mut other) = conn else { continue };
-        if other.view().is_some() {
-            add_guest(core, clients, other, tx);
+        if other.view().is_some() && !(other.had_control() && clients.host.is_none()) {
+            add_viewer(core, clients, other, tx);
             continue;
         }
         if let Some(host) = clients.host {
@@ -705,8 +773,11 @@ fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, 
                 other.refuse("session already attached from another terminal; use `tetron-wm attach -d` to take it over");
                 continue;
             }
-            crate::dbg_log("daemon: attach -d — evicting the attached client");
-            if let Some(old) = clients.remove(host, Instant::now()) {
+            crate::dbg_log("daemon: attach -d: another client takes control");
+            // A client that can watch stays. An older one would draw the frames of a desktop
+            // of another size and send its keys, so it is detached.
+            let watches = clients.get_mut(host).is_some_and(|c| c.who.is_some());
+            if let Some(old) = if watches { None } else { clients.remove(host, Instant::now()) } {
                 old.slot.finish(Arc::new(notice_frame("detached by another client (attach -d)")), Duration::ZERO);
             }
         }
@@ -716,9 +787,9 @@ fn admit(core: &mut SessionCore, clients: &mut Clients, tx: &mpsc::Sender<(u32, 
 
 /// Tell the session and `tetron-wm ls` who watches, when that changed.
 fn guests_changed(core: &mut SessionCore, clients: &Clients, status: &DaemonStatus) {
-    if !core.guests().iter().eq(clients.guests()) {
-        status.guests.store(clients.guests().count(), Ordering::Relaxed);
-        core.set_guests(clients.guests().cloned().collect());
+    if !core.guests().iter().eq(clients.viewers()) {
+        status.guests.store(clients.viewers().count(), Ordering::Relaxed);
+        core.set_guests(clients.viewers().cloned().collect());
     }
 }
 
@@ -745,6 +816,8 @@ struct Input {
     gone: Vec<u32>,
     /// The host detached on purpose, which ends the visit of the guests.
     host_left: bool,
+    /// This client wants control back.
+    take: Option<u32>,
     /// The desktop has another size and must be composited again.
     resized: bool,
     /// The host did something other than a resize.
@@ -771,14 +844,16 @@ fn take_input(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clien
         };
         match msg {
             ClientMsg::Resize { w, h, .. } if host => {
-                comp.resize(w, h);
-                core.apply(ClientMsg::Resize { w, h, takeover: false, view: None });
-                clients.list.iter_mut().for_each(Client::restart);
+                client.size = (w, h);
+                set_size(core, comp, clients, w, h);
                 input.resized = true;
             }
-            // The size of a guest is its own affair. Its terminal may have dropped cells and
-            // pictures when it changed, so it starts over.
-            ClientMsg::Resize { .. } => client.restart(),
+            // The size of a viewer counts only when it gets control. Its terminal may have
+            // dropped cells and pictures when it changed, so it starts over.
+            ClientMsg::Resize { w, h, .. } => {
+                client.size = (w, h);
+                client.restart();
+            }
             ClientMsg::Caps(mut caps) => {
                 // A wire fact for this connection; the session never sees it.
                 client.packed = std::mem::take(&mut caps.packed_cells);
@@ -791,6 +866,17 @@ fn take_input(core: &mut SessionCore, comp: &mut Compositor, clients: &mut Clien
             }
             ClientMsg::Control(Control::Leave) if host => input.host_left = true,
             ClientMsg::Control(Control::Leave) => input.gone.push(id),
+            ClientMsg::Control(Control::Here { name, from }) => {
+                // A guest said who it is when it joined.
+                if client.may_control {
+                    clients.introduce(id, &name, &from);
+                }
+            }
+            ClientMsg::Control(Control::Take) => {
+                if !host && client.may_control {
+                    input.take = Some(id);
+                }
+            }
             ClientMsg::Control(control) if host => input.controls.push(control),
             msg if host => {
                 input.active = true;
@@ -861,7 +947,8 @@ struct News<'a> {
 /// in step.
 fn frame_message(core: &mut SessionCore, comp: &Compositor, client: &mut Client, news: &News, flags: Flags, same: &mut Option<Bytes>) -> Option<Bytes> {
     let clear = client.clear;
-    let host = client.guest.is_none();
+    let host = flags.role == Some(ClientRole::Controller);
+    let guest = flags.role == Some(ClientRole::GuestViewing);
     let in_step = client.in_step();
     let cells = client.cells_to_send(comp, news.changes);
     // Send PNG bytes once per image id (base64); later frames carry only the
@@ -886,7 +973,7 @@ fn frame_message(core: &mut SessionCore, comp: &Compositor, client: &mut Client,
     // is fully described by its bytes; one identical to the last such is not
     // re-sent, so an idle desktop sends nothing.
     let idle_msg = cells.is_empty() && !clear && image_data.is_empty() && clipboard.is_none();
-    let common = !host && in_step && client.packed && image_data.is_empty();
+    let common = guest && in_step && client.packed && image_data.is_empty();
     let bytes = match same {
         Some(bytes) if common => Arc::clone(bytes),
         _ => {
@@ -895,8 +982,12 @@ fn frame_message(core: &mut SessionCore, comp: &Compositor, client: &mut Client,
             } else {
                 (cells.into_owned(), Vec::new())
             };
-            // Only guests follow the caret.
-            let share = news.share.clone().map(|s| ShareInfo { caret: s.caret.filter(|_| !host), ..s });
+            // Only viewers follow the caret, and only one that had control learns who has it.
+            let share = news.share.clone().map(|s| ShareInfo {
+                caret: s.caret.filter(|_| !host),
+                controller: s.controller.filter(|_| !host && !guest),
+                ..s
+            });
             let mut buf = serde_json::to_vec(&FrameMsg {
                 changes,
                 spans,

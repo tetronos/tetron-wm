@@ -414,6 +414,11 @@ impl<F: FsOps> DesktopIcons<F> {
         }
     }
 
+    /// Drop a drag without moving the icon.
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+    }
+
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
     }
@@ -456,6 +461,13 @@ impl<F: FsOps> DesktopIcons<F> {
         };
         let items = actions_for(Surface::Desktop, target, crate::contextmenu::Abilities::current());
         self.overlay = Some(DesktopOverlay::Menu { idx, menu: ContextMenu::new(anchor, items) });
+    }
+
+    /// Close the right-click menu, if it is what is open.
+    pub fn close_menu(&mut self) {
+        if self.menu_open() {
+            self.overlay = None;
+        }
     }
 
     /// Whether the right-click menu is open (the client routes arrows to it).

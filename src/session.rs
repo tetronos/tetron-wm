@@ -603,7 +603,7 @@ pub enum ClientMsg {
 }
 
 /// One step in the life of a shared desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Control {
     /// A client goes on purpose. Without this message a closed connection counts as lost,
     /// and the guests would wait for the host.
@@ -612,6 +612,12 @@ pub enum Control {
     Remove(u32),
     /// The host sends all guests away.
     End,
+    /// Who this client is, sent right after attaching normally or with `attach -d`. It also
+    /// says that the client can watch after it loses control; one that never says so is
+    /// detached then, as it was before this message existed.
+    Here { name: String, from: String },
+    /// A client that had control takes it back (WMSHARE-004).
+    Take,
 }
 
 // ── Output frame type ─────────────────────────────────────────────────────────
@@ -721,6 +727,13 @@ pub struct SessionCore {
     guest_new: Option<(String, std::time::Instant)>,
     /// What the guest menu asked for, for the daemon.
     controls: Vec<Control>,
+    /// A mouse button that is down in an app: the app and the last event it got, so that
+    /// it gets the release when control moves.
+    app_press: Option<(crate::apphost::AppId, crate::mouse::MouseInput)>,
+    /// Control moved: lay the windows out for the next size (WMSHARE-007).
+    refit: bool,
+    /// Floating windows that were made to fit a smaller terminal.
+    parked: crate::wm::Parked,
     /// The windows the Show Desktop button last minimized, bottom to top, so a
     /// second click brings back exactly these. Emptied as soon as any window is
     /// visible again (opened, restored, focused) and lost on a daemon reload,
@@ -913,6 +926,9 @@ impl SessionCore {
             guests: Vec::new(),
             guest_new: None,
             controls: Vec::new(),
+            app_press: None,
+            refit: false,
+            parked: Default::default(),
             desktop_hidden: Vec::new(),
             stt_checked: std::time::Instant::now(),
             host_label: Self::host_short_label(),
@@ -2485,6 +2501,46 @@ impl SessionCore {
         if self.bar_menu.as_ref().is_some_and(|m| m.items.iter().any(|a| a.is_guest_action())) {
             self.bar_menu = None;
         }
+    }
+
+    /// Control moves to another terminal: end what the old one had begun, because its mouse
+    /// release or its next key will not come any more. The next `Resize` brings the size of
+    /// the new terminal and lays the windows out for it (WMSHARE-004, WMSHARE-007).
+    pub fn control_moves(&mut self) {
+        if let Some((app, last)) = self.app_press.take() {
+            let up = crate::mouse::MouseInput { action: crate::mouse::MouseAction::Up, ..last };
+            if let Some(bytes) = crate::mouse::encode(&up, &self.apphost.mouse_mode(app)) {
+                self.apphost.input(app, &bytes);
+            }
+        }
+        self.drag = None;
+        self.drag_start = None;
+        self.drag_armed = false;
+        self.drag_preview = None;
+        self.rename_on_release = None;
+        self.image_pan = None;
+        self.card_press = false;
+        self.desktop.cancel_drag();
+        self.selection = None;
+        self.select_mode = false;
+        self.move_mode_end(false);
+        self.rename = None;
+        // Menus stand at places of the old size. Dialogs ask something and stay.
+        self.dock_popup = None;
+        self.dock_ctx = None;
+        self.win_menu = None;
+        self.bar_menu = None;
+        self.desktop.close_menu();
+        self.tray.close();
+        self.launcher.close();
+        self.clipmenu.close();
+        self.power_menu.close();
+        // The provider and the clipboard belong to the old terminal.
+        self.dictation = Default::default();
+        self.dictate_request = None;
+        self.pending_clipboard = None;
+        self.screensaver_off();
+        self.refit = true;
     }
 
     /// What the host chose in the guest menu since the last call.
@@ -4064,7 +4120,15 @@ or a remote-side error — its authorized_keys was left untouched)",
             ClientMsg::Resize { w, h, .. } => {
                 self.w = w;
                 self.h = h;
+                let old = self.wm.work_area();
                 self.wm.set_work_area(Rect::new(0, 1, w, h - 1));
+                // A terminal that only changes its size leaves the windows alone, except
+                // that parked ones may return to their place.
+                if std::mem::take(&mut self.refit) || !self.parked.is_empty() {
+                    let (grid, gap) = (self.grid(), self.cfg.tile_gap);
+                    self.wm.refit(old, grid, gap, &mut self.parked);
+                    self.sync_all_app_sizes();
+                }
                 // Rebuild the wallpaper at the new size (a tty never resizes, so
                 // this only fires on a GUI terminal / SSH).
                 self.rebuild_wallpaper();
@@ -7685,6 +7749,15 @@ or a remote-side error — its authorized_keys was left untouched)",
         let aid = match self.contents.get(&fid) { Some(WinContent::App(aid)) => *aid, _ => return };
         let mode = self.apphost.mouse_mode(aid);
         let local = crate::mouse::MouseInput { col: m.col - area.x, row: m.row - area.y, ..m };
+        match m.action {
+            crate::mouse::MouseAction::Down => self.app_press = Some((aid, local)),
+            crate::mouse::MouseAction::Up => self.app_press = None,
+            _ => {
+                if let Some((_, last)) = &mut self.app_press {
+                    (last.col, last.row) = (local.col, local.row);
+                }
+            }
+        }
         if let Some(bytes) = crate::mouse::encode(&local, &mode) {
             self.apphost.input(aid, &bytes);
         }

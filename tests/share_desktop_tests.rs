@@ -397,3 +397,147 @@ fn a_guest_with_graphics_brings_pictures_to_everyone() {
     frame_with(&mut host, "cells again", |f| (f.clear && wall(f).is_none()).then_some(()));
     env.kill("p");
 }
+
+/// Attach like the real client, which says who it is and can watch later.
+fn attach_as(sock: &std::path::Path, name: &str, size: (i32, i32), takeover: bool) -> BufReader<UnixStream> {
+    let mut s = UnixStream::connect(sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let (w, h) = size;
+    writeln!(s, r#"{{"Resize":{{"w":{w},"h":{h},"takeover":{takeover}}}}}"#).unwrap();
+    let r = BufReader::new(s);
+    say(&r, &format!(r#"{{"Control":{{"Here":{{"name":"{name}","from":""}}}}}}"#));
+    r
+}
+
+/// Wait until a client has this role on a desktop of this size. The first such frame has to
+/// start over, because the size and the owner of the screen changed.
+fn becomes(r: &mut BufReader<UnixStream>, role: tetron_wm::protocol::ClientRole, size: (i32, i32)) {
+    frame_with(r, &format!("{role:?} at {size:?}"), |f| {
+        let share = f.share.as_ref()?;
+        (f.flags.role == Some(role) && (share.w, share.h) == size).then_some(())
+    });
+}
+
+/// WMSHARE-004: `attach -d` leaves the old terminal watching, which can take control back.
+#[test]
+fn control_moves_with_attach_d_and_back() {
+    use tetron_wm::protocol::ClientRole::{Controller, GuestViewing, HostViewing};
+    let env = Env::new("move");
+    env.start("m");
+    let sock = env.sock("m");
+    let mut anna = attach_as(&sock, "Anna", (80, 24), false);
+    let mut screen = Screen::default();
+    screen.read_frame(&mut anna);
+    let mut guest = watch(&sock, "Gus", false);
+    guests_seen(&mut anna, 1);
+    let typed = env.root.join("typed");
+    let script = format!("echo READY; while read l; do echo \"$l\" >> {}; done", typed.display());
+    assert!(env.cmd("m").args(["launch", "sh", "-c", &script]).output().unwrap().status.success());
+    screen.read_until(&mut anna, "READY");
+
+    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    becomes(&mut ben, Controller, (100, 30));
+    becomes(&mut anna, HostViewing, (100, 30));
+    becomes(&mut guest, GuestViewing, (100, 30));
+    let who = frame_with(&mut anna, "who has control", |f| f.share.as_ref().and_then(|s| s.controller.clone()));
+    assert_eq!(who, "Ben");
+
+    // Only the client in control types. "x" + Enter, "y" + Enter.
+    say(&anna, r#"{"Key":[120,13]}"#);
+    say(&guest, r#"{"Control":"Take"}"#);
+    say(&ben, r#"{"Key":[121,13]}"#);
+    let until_typed = |want: &str| {
+        let t = Instant::now();
+        while std::fs::read_to_string(&typed).unwrap_or_default() != want {
+            assert!(t.elapsed() < Duration::from_secs(5), "{:?} is not {want:?}", std::fs::read_to_string(&typed));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until_typed("y\n");
+
+    // Anna takes it back: her size again, and Ben watches. The guest could not.
+    say(&anna, r#"{"Control":"Take"}"#);
+    becomes(&mut anna, Controller, (80, 24));
+    becomes(&mut ben, HostViewing, (80, 24));
+    let who = frame_with(&mut ben, "who has control", |f| f.share.as_ref().and_then(|s| s.controller.clone()));
+    assert_eq!(who, "Anna");
+    say(&ben, r#"{"Key":[122,13]}"#);
+    say(&anna, r#"{"Key":[119,13]}"#);
+    until_typed("y\nw\n");
+
+    // A viewer changes its size meanwhile; that is the size when it gets control.
+    say(&ben, r#"{"Resize":{"w":90,"h":28}}"#);
+    say(&anna, r#"{"Control":"Leave"}"#);
+    becomes(&mut ben, Controller, (90, 28));
+    guests_seen(&mut guest, 1);
+
+    // The last one that may have control leaves: now the visit ends.
+    say(&ben, r#"{"Control":"Leave"}"#);
+    assert!(notice(&mut guest).contains("host left"));
+    env.kill("m");
+}
+
+/// WMSHARE-004, WMSHARE-006: the connection of the client in control drops, and the menu
+/// entry Exit of the client in control.
+#[test]
+fn a_client_that_had_control_takes_over_from_a_lost_one() {
+    use tetron_wm::protocol::ClientRole::{Controller, HostViewing};
+    let env = Env::new("lost");
+    env.start("l");
+    let sock = env.sock("l");
+    let mut anna = attach_as(&sock, "Anna", (80, 24), false);
+    Screen::default().read_frame(&mut anna);
+    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    becomes(&mut anna, HostViewing, (100, 30));
+    becomes(&mut ben, Controller, (100, 30));
+    drop(ben);
+    frame_with(&mut anna, "time left", |f| f.share.as_ref().and_then(|s| s.host_away));
+    say(&anna, r#"{"Control":"Take"}"#);
+    // Nobody watches any more, so there is no share information in her frames.
+    frame_with(&mut anna, "control", |f| (f.flags.role == Some(Controller) && f.clear).then_some(()));
+
+    // The menubar's Exit detaches the one in control only.
+    let mut ben = attach_as(&sock, "Ben", (100, 30), true);
+    becomes(&mut anna, HostViewing, (100, 30));
+    say(&ben, r#"{"Launch":{"name":"Detach","command":"@exit","args":[]}}"#);
+    say(&ben, r#""PowerKeyConfirm""#);
+    frame_with(&mut ben, "detach", |f| f.flags.detach.then_some(()));
+    frame_with(&mut anna, "control", |f| (f.flags.role == Some(Controller) && f.clear).then_some(()));
+    env.kill("l");
+}
+
+/// After a reload the one that had control before comes back as a viewer, also when it is
+/// the first one there; and it is the host when the other one stays away.
+#[test]
+fn after_a_reload_the_one_who_watched_watches_again() {
+    use tetron_wm::protocol::ClientRole::{Controller, HostViewing};
+    let env = Env::new("again");
+    env.start("a");
+    let sock = env.sock("a");
+    let back = |rejoin: bool| {
+        let mut s = UnixStream::connect(&sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        writeln!(s, r#"{{"Resize":{{"w":80,"h":24,"view":{{"name":"Anna","had_control":true,"rejoin":{rejoin}}}}}}}"#).unwrap();
+        BufReader::new(s)
+    };
+    let mut anna = back(true);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut ben = attach_as(&sock, "Ben", (100, 30), false);
+    becomes(&mut ben, Controller, (100, 30));
+    becomes(&mut anna, HostViewing, (100, 30));
+    say(&anna, r#"{"Control":"Leave"}"#);
+    say(&ben, r#"{"Control":"Leave"}"#);
+    drop((anna, ben));
+    std::thread::sleep(Duration::from_millis(300));
+
+    let role = |f: &FrameMsg| (f.flags.role == Some(Controller)).then_some(());
+    let t = Instant::now();
+    frame_with(&mut back(true), "control after the wait", role);
+    assert!(t.elapsed() > Duration::from_secs(8));
+    std::thread::sleep(Duration::from_millis(300));
+    // Back from a system switch, with nobody here: no wait.
+    let t = Instant::now();
+    frame_with(&mut back(false), "control at once", role);
+    assert!(t.elapsed() < Duration::from_secs(3));
+    env.kill("a");
+}

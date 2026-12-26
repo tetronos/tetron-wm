@@ -75,21 +75,15 @@ fn main() -> std::io::Result<()> {
         Some("kill-app") => kill_app(&rest),
         Some("ps") => ps(),
         Some("attach") => {
-            let mut how = tetron_wm::client::Attach::default();
-            let mut name = None;
+            let mut how = tetron_wm::client::Attach::new();
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "-d" | "--detach" => how.takeover = true,
                     // Watch the desktop of whoever is attached (WMSHARE-001).
-                    "-r" | "--view" => {
-                        // The first word of SSH_CONNECTION is the address of the other side.
-                        let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
-                        let from = ssh.split_whitespace().next().unwrap_or_default().to_string();
-                        how.view = Some(tetron_wm::protocol::ViewAs { from, ..Default::default() });
-                    }
+                    "-r" | "--view" => how.view = Some(Default::default()),
                     "--as" => match it.next() {
-                        Some(n) => name = Some(n.clone()),
+                        Some(n) => how.name = n.clone(),
                         None => {
                             eprintln!("tetron-wm attach: --as needs a name");
                             std::process::exit(2);
@@ -106,17 +100,12 @@ fn main() -> std::io::Result<()> {
                     }
                 }
             }
-            match (&mut how.view, name) {
-                (Some(_), _) if how.takeover => {
-                    eprintln!("tetron-wm attach: -r watches and -d takes the session over; use one of them");
+            if let Some(view) = &mut how.view {
+                if how.takeover {
+                    eprintln!("tetron-wm attach: -r watches and -d takes control; use one of them");
                     std::process::exit(2);
                 }
-                (Some(view), name) => view.name = name.unwrap_or_default(),
-                (None, Some(_)) => {
-                    eprintln!("tetron-wm attach: --as NAME goes with -r");
-                    std::process::exit(2);
-                }
-                (None, None) => {}
+                (view.name, view.from) = (how.name.clone(), how.from.clone());
             }
             attach(false, how)
         }
@@ -230,7 +219,7 @@ fn main() -> std::io::Result<()> {
             );
             Ok(())
         }
-        None => attach(true, Default::default()),
+        None => attach(true, tetron_wm::client::Attach::new()),
     }
 }
 
@@ -410,13 +399,13 @@ fn ctl(msg: &tetron_wm::session::ClientMsg) -> std::io::Result<()> {
 /// Connect to the daemon and run a client. If `spawn_if_missing`, start a daemon
 /// first when none is running. On a `ClientExit::Reload`, waits for the old
 /// daemon socket to drop, then loops to spawn/connect a fresh daemon.
-/// `how`: whether to take the session over (`attach -d`) or to watch it (`attach -r`).
+/// `how`: whether to take control (`attach -d`) or to watch (`attach -r`).
 fn attach(mut spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std::io::Result<()> {
     use tetron_wm::client::ClientExit;
     loop {
         let path = socket_path();
-        // After a reload the host's client starts the new daemon. A guest only waits for it:
-        // a daemon started from here would run in the environment of the guest's ssh login.
+        // After a reload the host's client starts the new daemon and the viewers wait for it.
+        // A guest never starts one: it would run in the environment of the guest's ssh login.
         if how.view.as_ref().is_some_and(|v| v.rejoin) {
             for _ in 0..100 {
                 if UnixStream::connect(&path).is_ok() { break; }
@@ -445,22 +434,24 @@ fn attach(mut spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std
         let stream = UnixStream::connect(&path)?;
         match tetron_wm::client::run(stream, &how)? {
             // The client of a guest never asks for these (WMSHARE-002).
-            ClientExit::Switch(_) | ClientExit::Fullscreen(_) if how.view.is_some() => return Ok(()),
+            ClientExit::Switch(_) | ClientExit::Fullscreen(_) if how.is_guest() => return Ok(()),
             tetron_wm::client::ClientExit::Detached => return Ok(()),
             tetron_wm::client::ClientExit::Switch(spec) => {
                 // Run ssh (and any first-time setup) in the real terminal; when
                 // the remote session ends, loop to re-attach to the local
                 // daemon — its apps kept running the whole time.
                 run_switch(&spec);
+                how.come_back(false);
                 continue;
             }
             tetron_wm::client::ClientExit::Fullscreen(argv) => {
                 // fbi on the real console; its own keys (q quits) until it
                 // exits, then re-attach: the apps kept running.
                 run_fullscreen(&argv);
+                how.come_back(false);
                 continue;
             }
-            tetron_wm::client::ClientExit::Reload => {
+            tetron_wm::client::ClientExit::Reload { watching } => {
                 // The daemon is restarting; wait briefly for the old socket to
                 // drop, then loop to spawn/connect the fresh daemon.
                 tetron_wm::dbg_log("client: daemon reload — waiting for old socket to drop, then respawning");
@@ -469,13 +460,21 @@ fn attach(mut spawn_if_missing: bool, mut how: tetron_wm::client::Attach) -> std
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 match &mut how.view {
-                    Some(view) => {
+                    Some(view) if !view.had_control => {
                         eprintln!("tetron-wm: the session restarts, waiting for its user");
                         view.rejoin = true;
                     }
-                    // Nothing else starts the new daemon, also when this client was started
-                    // with `attach`, which starts none for a session that never ran.
-                    None => spawn_if_missing = true,
+                    _ => {
+                        if watching {
+                            how.come_back(true);
+                        } else {
+                            how.view = None;
+                        }
+                        // Nothing else starts the new daemon, also when this client was
+                        // started with `attach`, which starts none for a session that never
+                        // ran. One that watched gives the host's client time to do it.
+                        spawn_if_missing = true;
+                    }
                 }
                 continue;
             }
