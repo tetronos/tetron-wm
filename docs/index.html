@@ -73,6 +73,7 @@
   .cmp th.us { color:var(--accent); }
   .tablewrap { overflow-x:auto; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:2rem; }
+  .two > div { min-width:0; }
   .two pre { margin:0; padding:14px 16px; background:var(--code); border:1px solid var(--border); border-radius:10px; font:.82rem/1.5 var(--mono); overflow-x:auto; color:var(--muted); }
   .two h3 { margin:0 0 .5rem; font:.78rem var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
   .two .good h3 { color:var(--accent); }
@@ -116,7 +117,7 @@
 <body>
 <nav><div class="wrap">
   <span class="crumb"><a class="org" href="https://tetronos.github.io/">tetronos</a><span class="sep">/</span><a class="brand" href="#top">tetron-wm</a></span>
-  <span class="links"><a href="#why">why</a><a href="#compare">compare</a><a href="#tour">tour</a><a href="#vpn">vpn</a><a href="#themes">themes</a></span>
+  <span class="links"><a href="#why">why</a><a href="#compare">compare</a><a href="#tour">tour</a><a href="#share">share</a><a href="#vpn">vpn</a><a href="#themes">themes</a></span>
   <button class="tbtn" id="theme" type="button" aria-label="Switch between light and dark theme">light</button>
 <a href="https://github.com/tetronos/tetron-wm">github</a>
 </div></nav>
@@ -175,6 +176,7 @@ Ctrl+Space q    -> detach
     <tr><td>Floating, overlapping windows</td><td>yes</td><td>tiles only</td><td class="us">yes</td></tr>
     <tr><td>Mouse: drag, resize, menus</td><td>yes</td><td>limited</td><td class="us">yes</td></tr>
     <tr><td>Survives closed terminal or dropped ssh</td><td>no</td><td>yes</td><td class="us">yes</td></tr>
+    <tr><td>Share it live: watch or take control</td><td>needs extra software</td><td>yes</td><td class="us">yes</td></tr>
     <tr><td>Needs X11, Wayland or a GPU</td><td>yes</td><td>no</td><td class="us">no</td></tr>
     <tr><td>Works on a headless server</td><td>no</td><td>yes</td><td class="us">yes</td></tr>
     <tr><td>App store, file manager, tray</td><td>yes</td><td>no</td><td class="us">yes</td></tr>
@@ -203,6 +205,44 @@ Ctrl+Space q    -> detach
       <p class="cap" id="cap">the desktop</p>
     </div>
   </div>
+</div></section>
+
+<section id="share"><div class="wrap">
+  <p class="eyebrow">Share</p>
+  <h2>One desktop, several people.</h2>
+  <p class="lede">Let somebody watch your running desktop from their own terminal, or hand them control. Over ssh or on the same computer, with no extra program and no extra port.</p>
+  <div class="two">
+    <div class="good"><h3>Watch</h3><pre>$ ssh -t user@host tetron-wm attach -r --as Anna
+
+arrows, wheel, drag  -> move the view
+f                    -> follow the typing
+q                    -> leave</pre></div>
+    <div class="good"><h3>Take control</h3><pre>$ ssh -t user@host tetron-wm attach -d --as Ben
+
+the other terminal   -> stays and watches
+t (there)            -> takes control back
+Ctrl+Space q         -> detach, control returns</pre></div>
+  </div>
+  <div class="vpn">
+    <ul>
+      <li><b>Any terminal, any size.</b> The view follows the pointer and the typing on a desktop larger than the terminal. Pictures show in full with Kitty graphics, elsewhere as colored blocks.</li>
+      <li><b>You see who watches.</b> A red marker stays in the menubar. Click it to remove one viewer or all.</li>
+      <li><b>A dropped connection ends nothing.</b> The others keep the desktop for 60 seconds while you attach again, and your apps keep running.</li>
+      <li><b>A key that can only watch.</b> One line in <code>authorized_keys</code> limits a guest to the view. A normal ssh key is full access to your account, so give that only to people you trust with it.</li>
+    </ul>
+    <div>
+      <div class="tray" role="img" aria-label="Illustration of the menubar marker and its menu, which removes one viewer or all">
+        <div class="top"><span>tetron-wm</span><span style="color:var(--bad)">2 WATCHING</span><span>14:02</span></div>
+        <div class="pad">
+          <div class="row"><span>Remove Anna (192.0.2.7)</span></div>
+          <div class="row"><span>Remove Ben (192.0.2.9)</span></div>
+          <div class="row"><span>Remove all, stop sharing</span></div>
+        </div>
+        <div class="note">Illustration. The marker shows while anybody watches.</div>
+      </div>
+    </div>
+  </div>
+  <a class="btn" href="HOWTO_tetron-wm_share_the_desktop_with_another_user.html">How to share your desktop</a>
 </div></section>
 
 <section id="vpn"><div class="wrap">
@@ -253,7 +293,7 @@ Ctrl+Space q    -> detach
 </div></section>
 
 <footer><div class="wrap">
-  <a href="https://github.com/tetronos/tetron-wm">GitHub</a><a href="themes.html">Themes</a><a href="FEATURES_tetron-wm_what_it_can_do.md">Features</a><a href="CONFIG.md">Config</a><a href="KEYS_tetron-wm_leader_key_table.md">Keys</a><a href="tetron-wm_theming_guide.html">Theming</a><a href="tetron-wm_bare_console_guide.html">Bare console</a><a href="https://tetronos.github.io/tetron/">tetron VPN</a>
+  <a href="https://github.com/tetronos/tetron-wm">GitHub</a><a href="themes.html">Themes</a><a href="FEATURES_tetron-wm_what_it_can_do.md">Features</a><a href="CONFIG.md">Config</a><a href="KEYS_tetron-wm_leader_key_table.md">Keys</a><a href="HOWTO_tetron-wm_share_the_desktop_with_another_user.html">Sharing</a><a href="tetron-wm_theming_guide.html">Theming</a><a href="tetron-wm_bare_console_guide.html">Bare console</a><a href="https://tetronos.github.io/tetron/">tetron VPN</a>
   <p>MIT licensed.</p>
 </div></footer>
 
