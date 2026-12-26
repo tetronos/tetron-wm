@@ -36,8 +36,9 @@ class NotificationClick(Requirement):
     found by the sender's process and its parents, and a D-Bus sender that
     gave a `default` action gets `ActionInvoked`. The `x` only dismisses. A
     D-Bus sender gets `NotificationClosed` with the reason when its message
-    leaves the list. Other action buttons are not drawn, so the `actions`
-    capability is not announced.
+    leaves the list. The `actions` capability is announced, because browsers
+    give a `default` action only where it is; other action buttons are not
+    drawn.
     """
 
 

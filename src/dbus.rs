@@ -258,7 +258,9 @@ fn answer(m: &Msg, next_id: &mut u32, pids: Vec<u32>) -> (Option<Event>, Vec<u8>
             None => (None, error("org.freedesktop.DBus.Error.InvalidArgs", "CloseNotification takes (u)")),
         },
         "GetCapabilities" => {
-            b.strs(&["body", "persistence"]);
+            // Browsers ask to hear about a click only where `actions` is
+            // announced. Buttons besides the default one are not drawn.
+            b.strs(&["body", "persistence", "actions"]);
             (None, reply("as", b))
         }
         "GetServerInformation" => {
@@ -648,6 +650,13 @@ mod tests {
         m.body[8..12].copy_from_slice(&1u32.to_le_bytes()); // "app\0" ends at 8
         assert_eq!(id(answer(&m, &mut next, vec![]).0), 1);
         assert_eq!(next, 3);
+    }
+
+    #[test]
+    fn browsers_are_told_that_a_click_is_reported() {
+        let m = Msg { le: true, kind: 1, member: "GetCapabilities".into(), ..Default::default() };
+        let reply = answer(&m, &mut 1, vec![]).1;
+        assert!(reply.windows(8).any(|w| w == b"actions\0"));
     }
 
     #[test]
