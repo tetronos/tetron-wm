@@ -1,77 +1,12 @@
 //! End-to-end `attach -d` takeover and named sessions: real daemons in a temp
 //! `XDG_RUNTIME_DIR`, driven by raw socket clients (no terminal needed).
 
+mod common;
+
+use common::{attach, Env};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-const BIN: &str = env!("CARGO_BIN_EXE_tetron-wm");
-
-struct Env {
-    root: PathBuf,
-    started: std::cell::RefCell<Vec<String>>,
-}
-
-impl Env {
-    fn new(tag: &str) -> Env {
-        // Not temp_dir(): on macOS that is 49 bytes long, and a socket path holds 103.
-        let root = Path::new("/tmp").join(format!("twm-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Env { root, started: Default::default() }
-    }
-
-    fn cmd(&self, session: &str) -> Command {
-        let mut c = Command::new(BIN);
-        c.env("XDG_RUNTIME_DIR", &self.root)
-            .env("HOME", &self.root)
-            .env("XDG_CONFIG_HOME", self.root.join("cfg"))
-            .env("XDG_DATA_HOME", self.root.join("data"))
-            .env("TETRON_WM_LOG_DIR", self.root.join("log"))
-            .env("TETRON_WM_SESSION", session)
-            .stdin(Stdio::null());
-        c
-    }
-
-    fn sock(&self, session: &str) -> PathBuf {
-        let base = self.root.join(format!("tetron-wm-{}", std::env::var("USER").unwrap_or_else(|_| "user".into())));
-        tetron_wm::protocol::session_dir_in(&base, session).join("daemon.sock")
-    }
-
-    fn start(&self, session: &str) {
-        // The daemon runs until `kill`; keep the handle so the child is reaped.
-        let child = self.cmd(session).arg("--daemon").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        std::mem::forget(child);
-        self.started.borrow_mut().push(session.into());
-        let sock = self.sock(session);
-        let t = Instant::now();
-        while UnixStream::connect(&sock).is_err() {
-            assert!(t.elapsed() < Duration::from_secs(10), "daemon {session} did not start");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn ls(&self) -> String {
-        let out = self.cmd("default").arg("ls").output().unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
-    fn kill(&self, session: &str) {
-        let _ = self.cmd(session).arg("kill").output();
-    }
-}
-
-impl Drop for Env {
-    fn drop(&mut self) {
-        // A failed test leaves no daemon or apphost behind.
-        for s in self.started.take() {
-            self.kill(&s);
-        }
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
 
 /// The STATE column of `name` in `ls` output ("" if not listed).
 fn state_of(ls: &str, name: &str) -> String {
@@ -80,13 +15,6 @@ fn state_of(ls: &str, name: &str) -> String {
         .and_then(|l| l.split_whitespace().nth(1))
         .unwrap_or("")
         .to_string()
-}
-
-fn attach(sock: &Path, takeover: bool) -> BufReader<UnixStream> {
-    let mut s = UnixStream::connect(sock).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    writeln!(s, r#"{{"Resize":{{"w":80,"h":24,"takeover":{takeover}}}}}"#).unwrap();
-    BufReader::new(s)
 }
 
 /// Read frames until one carries a `notice`, or EOF / timeout. Returns the notice.
@@ -223,8 +151,7 @@ fn screensaver_starts_over_the_control_socket_and_a_key_wakes_it() {
     let sock = env.sock("sv");
     let mut client = attach(&sock, false);
     expect_frame(&mut client);
-    // Like the real client, keep reading frames: a full repaint is far bigger than
-    // the socket buffer, so a client that stops reading stalls the daemon.
+    // Like the real client, keep reading frames.
     let mut writer = client.get_ref().try_clone().unwrap();
     client.get_ref().set_read_timeout(None).unwrap();
     std::thread::spawn(move || {
