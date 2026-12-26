@@ -6,6 +6,9 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+### Fixed
+- A terminal that reads slowly or not at all (a bad ssh connection) no longer stops the whole session. Apps, input from the control socket and the menubar go on, and the terminal skips to the newest screen when it catches up.
+
 ## [0.15.56] — 2026-12-25
 
 ### Added

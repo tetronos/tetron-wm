@@ -155,20 +155,21 @@ impl Compositor {
     /// Return every cell that differs between the current back buffer and the last committed
     /// front buffer. Feed this to the terminal backend to minimise ANSI output.
     pub fn diff(&self) -> Vec<CellChange> {
-        let mut out = Vec::new();
-        for y in 0..self.h {
-            let (b, f) = (self.back.row(y), self.front.row(y));
-            if b == f {
-                continue;
-            }
-            for (x, (b, f)) in b.iter().zip(f).enumerate() {
-                if b != f {
-                    out.push(CellChange { x: x as i32, y, cell: *b });
-                }
-            }
-        }
-        out
+        changed_cells(&self.back, &self.front)
     }
+
+    /// Every cell that differs between the committed screen and `shown`, an older screen
+    /// that a client still has (WMSHARE-005). A `shown` of another size counts as blank.
+    pub fn diff_from(&self, shown: &CellBuffer) -> Vec<CellChange> {
+        if (shown.width(), shown.height()) == (self.w, self.h) {
+            changed_cells(&self.front, shown)
+        } else {
+            changed_cells(&self.front, &CellBuffer::new(self.w, self.h))
+        }
+    }
+
+    /// The committed screen: what a client that got every frame shows.
+    pub fn front(&self) -> &CellBuffer { &self.front }
 
     /// Promote the back buffer to the front (mark it as "what the terminal shows").
     /// Call this after the terminal backend has written all changes from [`diff`](Self::diff).
@@ -178,6 +179,24 @@ impl Compositor {
     pub fn commit(&mut self) {
         std::mem::swap(&mut self.front, &mut self.back);
     }
+}
+
+/// Every cell of `new` that differs from the one in `old`. Both have the same size.
+fn changed_cells(new: &CellBuffer, old: &CellBuffer) -> Vec<CellChange> {
+    let mut out = Vec::new();
+    for y in 0..new.height() {
+        let (n, o) = (new.row(y), old.row(y));
+        // Most rows do not change, and comparing a whole row is quick.
+        if n == o {
+            continue;
+        }
+        for (x, (n, o)) in n.iter().zip(o).enumerate() {
+            if n != o {
+                out.push(CellChange { x: x as i32, y, cell: *n });
+            }
+        }
+    }
+    out
 }
 
 /// Whether `c` renders as a double-width (two-column) glyph — emoji and CJK. A
@@ -378,6 +397,31 @@ mod tests {
             comp.commit();
             prev = back;
         }
+    }
+
+    #[test]
+    fn diff_from_an_older_screen_leads_to_the_committed_one() {
+        let mut r = Rng(77);
+        let (w, h) = (20, 8);
+        let mut comp = Compositor::new(w, h);
+        let mut old = CellBuffer::new(w, h);
+        for i in 0..200 {
+            let layers: Vec<Layer> = (0..r.range(0, 4)).map(|_| random_layer(&mut r, w, h)).collect();
+            comp.composite(&layers, None);
+            comp.commit();
+            let mut screen = old.clone();
+            for c in comp.diff_from(&old) {
+                assert_ne!(old.get(c.x, c.y), Some(&c.cell), "only cells that differ");
+                screen.set(c.x, c.y, c.cell);
+            }
+            assert_eq!(&screen, comp.front());
+            // Keep some old screens for several frames, as a slow client does.
+            if i % 3 == 0 {
+                old = screen;
+            }
+        }
+        // Another size: everything that is not blank.
+        assert_eq!(comp.diff_from(&CellBuffer::new(w + 1, h)), comp.diff_from(&CellBuffer::new(w, h)));
     }
 
     #[test]

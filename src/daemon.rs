@@ -2,7 +2,8 @@
 //! to one attached client at a time over a Unix socket. Apps keep running while
 //! detached, so reattaching restores the live session.
 
-use crate::compositor::Compositor;
+use crate::clients::{Client, Slot};
+use crate::compositor::{CellChange, Compositor, Layer};
 use crate::config::Config;
 use crate::protocol::{daemon_ctl_path, socket_path, DaemonStatus, Flags, FrameMsg};
 use crate::session::{ClientMsg, SessionCore};
@@ -366,96 +367,40 @@ fn serve_client_inner(
     conns: &mpsc::Receiver<Conn>,
     status: &DaemonStatus,
 ) -> Option<ClientConn> {
-    let ClientConn { reader: mut r, mut writer, first } = client;
-
-    // Read client messages on a thread; the main loop drains them and ticks.
-    // The handshake already consumed the first message (a `Resize`): replay it
-    // so it takes the normal path.
-    let (tx, rx) = mpsc::channel::<ClientMsg>();
-    let _ = tx.send(first);
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match r.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    // EOF == detached; the dropped sender ends the session at once.
-                    drop(tx);
-                    wake();
-                    break;
-                }
-                Ok(_) => {
-                    if let Ok(msg) = serde_json::from_str::<ClientMsg>(line.trim()) {
-                        if tx.send(msg).is_err() {
-                            break;
-                        }
-                        wake();
-                    }
-                }
-            }
+    let ClientConn { reader, writer, first } = client;
+    let slot = match Slot::new(writer, wake) {
+        Ok(slot) => slot,
+        Err(e) => {
+            crate::log_error(&format!("daemon: can not serve a client: {e}"));
+            return None;
         }
-    });
+    };
+    let mut client = Client::new(0, slot);
 
-    // Force a full repaint for the freshly attached client.
-    comp.resize(comp.width(), comp.height());
-    // Image ids whose bytes this client has already received (reset per attach,
-    // mirroring the full cell-repaint above).
-    let mut sent_image_ids: std::collections::HashSet<u64> = std::collections::HashSet::new();
-    // Ask the client to wipe the terminal (cells + images) before the next
-    // frame. Set on attach and on every resize: the emulator may have reflowed
-    // cells and kept image placements the incremental diff/delete stream no
-    // longer knows about, so only a full re-baseline is trustworthy.
-    let mut clear_pending = true;
+    // Client messages are read on a thread; the loop below drains them and ticks.
+    // The handshake already consumed the first one (a `Resize`): replay it so it
+    // takes the normal path.
+    let (tx, rx) = mpsc::channel();
+    let _ = tx.send((client.id, Event::Msg(first)));
+    spawn_reader(client.id, reader, tx);
+
     // The last composited frame's inputs, so an unchanged frame skips
-    // composite/diff/commit; the last sent idle message, so an identical one is
-    // not re-sent.
-    let mut prev: Option<(Vec<crate::compositor::Layer>, Option<crate::geometry::Point>, crate::cell::Rgba)> = None;
-    let mut last_idle_msg: Vec<u8> = Vec::new();
+    // composite/diff/commit. None forces a composite.
+    let mut prev: Option<Composited> = None;
     let mut idle_ticks = 0u32;
-    // The client reads packed `spans` (it said so in its `Caps`).
-    let mut packed = false;
 
     loop {
-        // A new connection while this client is attached: `attach -d` evicts
-        // us; a plain attach is refused with a message.
-        while let Ok(conn) = conns.try_recv() {
-            let Conn::Client(mut other) = conn else { continue };
-            if other.wants_takeover() {
-                crate::dbg_log("daemon: attach -d — evicting the attached client");
-                let _ = writer.write_all(&notice_frame("detached by another client (attach -d)"));
-                let _ = writer.shutdown(std::net::Shutdown::Both);
-                return Some(other);
-            }
-            crate::log_warn("daemon: attach refused — a client is already attached");
-            let _ = other.writer.write_all(&notice_frame(
-                "session already attached from another terminal; use `tetron-wm attach -d` to take it over",
-            ));
+        if let Some(next) = admit(&client, conns) {
+            return Some(next);
         }
-        // Apply all pending input.
-        loop {
-            match rx.try_recv() {
-                Ok(ClientMsg::Resize { w, h, .. }) => {
-                    comp.resize(w, h);
-                    core.apply(ClientMsg::Resize { w, h, takeover: false });
-                    clear_pending = true;
-                    // The client's wipe frees transmitted image data; re-send it.
-                    sent_image_ids.clear();
-                }
-                Ok(mut msg) => {
-                    // Input usually changes the screen a moment later (the
-                    // app's echo), so leave the idle backoff at once.
-                    idle_ticks = 0;
-                    // A wire fact for this connection; the session never sees it.
-                    if let ClientMsg::Caps(c) = &mut msg {
-                        packed = std::mem::take(&mut c.packed_cells);
-                    }
-                    if let Some(msg) = wake_or_pass(core, msg) {
-                        core.apply(msg);
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return None, // client gone
-            }
+        let input = take_input(core, comp, &mut client, &rx);
+        if input.gone || client.slot.closed() {
+            return None;
+        }
+        if input.active {
+            // Input usually changes the screen a moment later (the app's echo), so
+            // leave the idle backoff at once.
+            idle_ticks = 0;
         }
         // Out-of-band `tetron-wm kill` / `tetron-wm reload` (control socket) — honored even
         // though this client is attached.
@@ -483,12 +428,12 @@ fn serve_client_inner(
         core.poll_desktop_dir();
         core.poll_drives();
         core.poll_chafa_install();
+        let mut redraw = input.resized || prev.is_none();
         // A colour-depth change re-quantizes every cell, not just the ones the
-        // diff sees: re-baseline like an attach.
+        // diff sees: start over like an attach.
         if core.take_repaint() {
-            comp.resize(comp.width(), comp.height());
-            clear_pending = true;
-            sent_image_ids.clear();
+            client.restart();
+            redraw = true;
         }
         let frame = core.build_frame();
         let shot = core.take_screenshot();
@@ -497,7 +442,7 @@ fn serve_client_inner(
         // screen is unchanged: skip composite, diff and commit.
         let bg = crate::theme::current().desktop_bg;
         let cast_full = crate::cast::take_want_full() | crate::share::take_want_full();
-        let unchanged = !clear_pending
+        let unchanged = !redraw
             && !cast_full
             && shot.is_none()
             && prev.as_ref().is_some_and(|(l, c, b)| *c == frame.cursor && *b == bg && same_layers(l, &frame.layers));
@@ -519,105 +464,40 @@ fn serve_client_inner(
             comp.diff()
         };
         crate::share::publish_images(&frame.images, |id| core.image_png(id));
-        let had_changes = !changes.is_empty();
-        let flags = Flags {
-            launcher_open: core.launcher_open(),
-            spotlight_open: core.spotlight_open(),
-            settings_focused: core.focused_is_settings(),
-            settings_editing: core.settings_editing(),
-            dirpicker_open: core.dirpicker_open(),
-            dirpicker_creating: core.dirpicker_creating(),
-            help_open: false, // legacy overlay flag; help is a window now
-            help_focused: core.focused_is_help(),
-            power_dialog: core.power_dialog_open(),
-            no_window: core.focused().is_none(),
-            window_picker: core.window_picker_open(),
-            move_mode: core.move_mode_open(),
-            tray_volume: core.volume_popover_open(),
-            tray_brightness: core.brightness_popover_open(),
-            tray_info: core.info_popover_open() || core.notifs_popover_open(),
-            clipmenu_open: core.clipmenu_open(),
-            filemanager_focused: core.focused_is_filemanager(),
-            filemanager_editing: core.filemanager_editing(),
-            filemanager_context: core.filemanager_context(),
-            desktop_editing: core.desktop_editing(),
-            desktop_menu: core.desktop_menu_open(),
-            renaming: core.renaming(),
-            confirm_close: core.confirm_close_open(),
-            launch_warn: core.launch_warn_open(),
-            power_editing: core.power_form_editing(),
-            logs_focused: core.focused_is_logs(),
-            image_focused: core.focused_is_image(),
-            colors: core.colors_override(),
-            console_text_size: Some(core.console_text_size()),
-            activity_focused: core.focused_is_activity(),
-            activity_confirming: core.activity_confirming(),
-            detach: core.quit_requested(),
-            reload: core.reload_requested(),
-            app_area: core.app_mouse_area(),
-            app_cursor: core.app_cursor_keys(),
-        };
-        // Send PNG bytes once per image id (base64); later frames carry only the
-        // small placement list.
-        let mut image_data = Vec::new();
-        for p in &frame.images {
-            if p.visible && sent_image_ids.insert(p.id) {
-                if let Some(png) = core.image_png(p.id) {
-                    image_data.push(crate::protocol::ImageBlob {
-                        id: p.id,
-                        png_base64: crate::kitty::b64(&png),
-                    });
-                }
-            }
+        let flags = flags_for(core);
+        // The flags of a detach or reload have to arrive, also when the client is behind.
+        let leaving = core.quit_requested() || core.reload_requested();
+        let ready = client.slot.free() || leaving;
+        if !ready && !changes.is_empty() {
+            client.miss(comp.front());
         }
-        // An image no visible placement shows is forgotten (the client frees
-        // it, see FrameMsg::frees_images); its data goes again if it returns.
-        sent_image_ids.retain(|id| frame.images.iter().any(|p| p.visible && p.id == *id));
-        let clipboard = core.take_clipboard();
-        // A message carrying nothing one-shot (cells, wipe, image bytes, clipboard)
-        // is fully described by its bytes; one identical to the last such is not
-        // re-sent, so an idle desktop sends nothing.
-        let idle_msg = !had_changes && !clear_pending && image_data.is_empty() && clipboard.is_none();
-        let (changes, spans) = if packed {
-            (Vec::new(), crate::protocol::pack_changes(&changes))
-        } else {
-            (changes, Vec::new())
-        };
-        let mut buf = serde_json::to_vec(&FrameMsg {
-            changes,
-            spans,
-            cursor: frame.cursor,
-            flags,
-            images: frame.images.clone(),
-            image_data,
-            clear: clear_pending,
-            switch_to: core.switch_spec(),
-            clipboard,
-            notice: None,
-            fullscreen: core.fullscreen_spec(),
-            dictate: core.take_dictate_request(),
-            frees_images: true,
-        })
-            .unwrap_or_default();
-        buf.push(b'\n');
-        if !(idle_msg && buf == last_idle_msg) && writer.write_all(&buf).is_err() {
-            return None; // client gone
-        }
-        if idle_msg { last_idle_msg = buf } else { last_idle_msg.clear() }
+        let cursor = frame.cursor;
         if unchanged {
             idle_ticks = idle_ticks.saturating_add(1);
         } else {
             comp.commit();
-            prev = Some((frame.layers, frame.cursor, bg));
+            prev = Some((frame.layers, cursor, bg));
             idle_ticks = 0;
         }
-        clear_pending = false;
+        if ready {
+            let msg = frame_message(core, comp, &mut client, &changes, cursor, &frame.images, flags);
+            if leaving {
+                // After a reload this process exits, which would cut the message off. In
+                // all other cases the writer thread can finish it alone.
+                let limit = if core.reload_requested() { FINISH_LIMIT } else { Duration::ZERO };
+                if let Some(bytes) = msg {
+                    client.slot.finish(bytes, limit);
+                }
+            } else if let Some(bytes) = msg {
+                client.slot.send(bytes);
+            }
+        }
 
         if core.quit_requested() {
             if let Some(spec) = core.switch_spec() {
-                crate::dbg_log(&format!("daemon: switch frame delivered (→ {} {})", spec.name, spec.host));
+                crate::dbg_log(&format!("daemon: switch frame handed over (→ {} {})", spec.name, spec.host));
             }
-            return None; // detach (flag already delivered)
+            return None; // detach (flag already on its way)
         }
         if core.reload_requested() {
             return None; // reload flag delivered; daemon will restart, apphost untouched
@@ -634,6 +514,213 @@ fn serve_client_inner(
             std::thread::sleep(Duration::from_millis(core.frame_ms()));
         }
     }
+}
+
+/// How long a reload waits for its flag to reach the client before this process exits.
+/// Long enough for a slow ssh connection; one that is dead can not hold up the reload.
+const FINISH_LIMIT: Duration = Duration::from_secs(5);
+
+/// What the last composite was made from: layers, pointer and the theme's desktop fill.
+type Composited = (Vec<Layer>, Option<crate::geometry::Point>, crate::cell::Rgba);
+
+/// What a client's reader thread reports.
+enum Event {
+    Msg(ClientMsg),
+    /// The connection closed.
+    Gone,
+}
+
+/// Read one client's messages into the channel of the render loop. The id says whose they
+/// are, so that several clients can share one channel.
+fn spawn_reader(id: u32, mut r: BufReader<UnixStream>, tx: mpsc::Sender<(u32, Event)>) {
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let event = match r.read_line(&mut line) {
+                Ok(0) | Err(_) => Event::Gone,
+                Ok(_) => match serde_json::from_str::<ClientMsg>(line.trim()) {
+                    Ok(msg) => Event::Msg(msg),
+                    // A message of a newer client: ignored.
+                    Err(_) => continue,
+                },
+            };
+            let gone = matches!(event, Event::Gone);
+            // A closed channel means that the daemon no longer serves this client.
+            if tx.send((id, event)).is_err() {
+                break;
+            }
+            wake();
+            if gone {
+                break;
+            }
+        }
+    });
+}
+
+/// Handle connections made while `client` is attached. `attach -d` evicts it: returns the
+/// connection to serve next. A plain attach is refused with a message.
+fn admit(client: &Client, conns: &mpsc::Receiver<Conn>) -> Option<ClientConn> {
+    while let Ok(conn) = conns.try_recv() {
+        let Conn::Client(mut other) = conn else { continue };
+        if other.wants_takeover() {
+            crate::dbg_log("daemon: attach -d — evicting the attached client");
+            client.slot.finish(Arc::new(notice_frame("detached by another client (attach -d)")), Duration::ZERO);
+            return Some(other);
+        }
+        crate::log_warn("daemon: attach refused — a client is already attached");
+        let _ = other.writer.write_all(&notice_frame(
+            "session already attached from another terminal; use `tetron-wm attach -d` to take it over",
+        ));
+    }
+    None
+}
+
+/// What [`take_input`] found.
+#[derive(Default)]
+struct Input {
+    /// The client closed its connection.
+    gone: bool,
+    /// The desktop has another size and must be composited again.
+    resized: bool,
+    /// There was input other than a resize.
+    active: bool,
+}
+
+/// Apply everything the client sent since the last tick.
+fn take_input(core: &mut SessionCore, comp: &mut Compositor, client: &mut Client, rx: &mpsc::Receiver<(u32, Event)>) -> Input {
+    let mut input = Input::default();
+    while let Ok((_, event)) = rx.try_recv() {
+        match event {
+            Event::Gone => {
+                input.gone = true;
+                break;
+            }
+            Event::Msg(ClientMsg::Resize { w, h, .. }) => {
+                comp.resize(w, h);
+                core.apply(ClientMsg::Resize { w, h, takeover: false });
+                client.restart();
+                input.resized = true;
+            }
+            Event::Msg(mut msg) => {
+                input.active = true;
+                // A wire fact for this connection; the session never sees it.
+                if let ClientMsg::Caps(c) = &mut msg {
+                    client.packed = std::mem::take(&mut c.packed_cells);
+                }
+                if let Some(msg) = wake_or_pass(core, msg) {
+                    core.apply(msg);
+                }
+            }
+        }
+    }
+    input
+}
+
+/// The session state a client needs to route its keys and mouse.
+fn flags_for(core: &SessionCore) -> Flags {
+    Flags {
+        launcher_open: core.launcher_open(),
+        spotlight_open: core.spotlight_open(),
+        settings_focused: core.focused_is_settings(),
+        settings_editing: core.settings_editing(),
+        dirpicker_open: core.dirpicker_open(),
+        dirpicker_creating: core.dirpicker_creating(),
+        help_open: false, // legacy overlay flag; help is a window now
+        help_focused: core.focused_is_help(),
+        power_dialog: core.power_dialog_open(),
+        no_window: core.focused().is_none(),
+        window_picker: core.window_picker_open(),
+        move_mode: core.move_mode_open(),
+        tray_volume: core.volume_popover_open(),
+        tray_brightness: core.brightness_popover_open(),
+        tray_info: core.info_popover_open() || core.notifs_popover_open(),
+        clipmenu_open: core.clipmenu_open(),
+        filemanager_focused: core.focused_is_filemanager(),
+        filemanager_editing: core.filemanager_editing(),
+        filemanager_context: core.filemanager_context(),
+        desktop_editing: core.desktop_editing(),
+        desktop_menu: core.desktop_menu_open(),
+        renaming: core.renaming(),
+        confirm_close: core.confirm_close_open(),
+        launch_warn: core.launch_warn_open(),
+        power_editing: core.power_form_editing(),
+        logs_focused: core.focused_is_logs(),
+        image_focused: core.focused_is_image(),
+        colors: core.colors_override(),
+        console_text_size: Some(core.console_text_size()),
+        activity_focused: core.focused_is_activity(),
+        activity_confirming: core.activity_confirming(),
+        detach: core.quit_requested(),
+        reload: core.reload_requested(),
+        app_area: core.app_mouse_area(),
+        app_cursor: core.app_cursor_keys(),
+    }
+}
+
+/// The message that brings `client` to the committed screen, or None when it would repeat
+/// the last one. Call only when the message will be sent: it takes the data that is sent
+/// once and marks the client as up to date.
+fn frame_message(
+    core: &mut SessionCore,
+    comp: &Compositor,
+    client: &mut Client,
+    changes: &[CellChange],
+    cursor: Option<crate::geometry::Point>,
+    images: &[crate::protocol::ImagePlacement],
+    flags: Flags,
+) -> Option<crate::clients::Bytes> {
+    let clear = client.clear;
+    let cells = client.cells_to_send(comp, changes);
+    // Send PNG bytes once per image id (base64); later frames carry only the
+    // small placement list.
+    let mut image_data = Vec::new();
+    for p in images {
+        if p.visible && client.sent_images.insert(p.id) {
+            if let Some(png) = core.image_png(p.id) {
+                image_data.push(crate::protocol::ImageBlob {
+                    id: p.id,
+                    png_base64: crate::kitty::b64(&png),
+                });
+            }
+        }
+    }
+    // An image no visible placement shows is forgotten (the client frees
+    // it, see FrameMsg::frees_images); its data goes again if it returns.
+    client.sent_images.retain(|id| images.iter().any(|p| p.visible && p.id == *id));
+    let clipboard = core.take_clipboard();
+    // A message carrying nothing one-shot (cells, wipe, image bytes, clipboard)
+    // is fully described by its bytes; one identical to the last such is not
+    // re-sent, so an idle desktop sends nothing.
+    let idle_msg = cells.is_empty() && !clear && image_data.is_empty() && clipboard.is_none();
+    let (changes, spans) = if client.packed {
+        (Vec::new(), crate::protocol::pack_changes(&cells))
+    } else {
+        (cells.into_owned(), Vec::new())
+    };
+    let mut buf = serde_json::to_vec(&FrameMsg {
+        changes,
+        spans,
+        cursor,
+        flags,
+        images: images.to_vec(),
+        image_data,
+        clear,
+        switch_to: core.switch_spec(),
+        clipboard,
+        notice: None,
+        fullscreen: core.fullscreen_spec(),
+        dictate: core.take_dictate_request(),
+        frees_images: true,
+    })
+    .unwrap_or_default();
+    buf.push(b'\n');
+    if idle_msg && client.last_idle.as_deref() == Some(&buf) {
+        return None;
+    }
+    let bytes = Arc::new(buf);
+    client.last_idle = idle_msg.then(|| Arc::clone(&bytes));
+    Some(bytes)
 }
 
 /// Unchanged frames (16 ms each) before the render loop backs off to
