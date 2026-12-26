@@ -77,7 +77,7 @@ pub struct FrameMsg {
 pub enum ClientRole {
     /// Its input and its size count.
     Controller,
-    /// The host while a guest has control.
+    /// Had control, watches now and may take it back (WMSHARE-004).
     HostViewing,
     GuestViewing,
 }
@@ -96,9 +96,12 @@ pub struct ShareInfo {
     pub caret: Option<Point>,
     /// The connection of the host is gone: seconds until the visit ends.
     pub host_away: Option<u64>,
+    /// Who has control. Only for a client that had it before.
+    pub controller: Option<String>,
 }
 
-/// How a client joins as a viewer (`attach -r`), part of its first message.
+/// How a client joins as a viewer (`attach -r`, or one that had control and comes back),
+/// part of its first message.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct ViewAs {
@@ -108,6 +111,9 @@ pub struct ViewAs {
     pub from: String,
     /// Back after a reload: the host may need a moment longer.
     pub rejoin: bool,
+    /// It had control before a reload or a system switch: it watches when somebody else has
+    /// control now, and is the host when nobody has.
+    pub had_control: bool,
 }
 
 /// A run of changed cells on one row, left to right from `x`, that share

@@ -169,3 +169,53 @@ fn swap_cells_exchanges_two_windows() {
     assert_eq!(m.get(a).unwrap().rect, rb);
     assert_eq!(m.get(b).unwrap().rect, ra);
 }
+
+/// WMSHARE-007: a smaller terminal and back. Placed windows are laid out again, floating ones
+/// return unless the user moved them.
+#[test]
+fn refit_lays_windows_out_and_puts_them_back() {
+    use tetron_wm::geometry::Grid;
+    use tetron_wm::wm::Parked;
+    let (big, small) = (Rect::new(0, 1, 120, 39), Rect::new(0, 1, 60, 19));
+    let grid = Grid { rows: 2, cols: 2 };
+    let mut wm = WindowManager::new(big);
+    let mut parked = Parked::new();
+    let far = wm.add_window("far".into(), Rect::new(80, 25, 30, 10));
+    let huge = wm.add_window("huge".into(), Rect::new(5, 3, 100, 35));
+    let fits = wm.add_window("fits".into(), Rect::new(2, 2, 20, 8));
+    let edge = wm.add_window("edge".into(), Rect::new(-10, 5, 30, 10)); // hangs over on purpose
+    let moved = wm.add_window("moved".into(), Rect::new(90, 5, 20, 10));
+    let max = wm.add_window("max".into(), Rect::new(10, 5, 30, 10));
+    wm.maximize_toggle(max);
+    let left = wm.add_window("left".into(), Rect::new(10, 5, 30, 10));
+    wm.snap(left, SnapZone::Left);
+    let tiled = wm.add_window("tiled".into(), Rect::new(10, 5, 30, 10));
+    wm.send_to_cell(tiled, grid, 1, 1, 0);
+    let before: Vec<Rect> = wm.z_ordered().iter().map(|w| w.rect).collect();
+    let rect = |wm: &WindowManager, id| wm.get(id).unwrap().rect;
+
+    wm.set_work_area(small);
+    wm.refit(big, grid, 0, &mut parked);
+    assert_eq!(rect(&wm, far), Rect::new(30, 10, 30, 10));
+    assert_eq!(rect(&wm, huge), small);
+    assert_eq!(rect(&wm, fits), Rect::new(2, 2, 20, 8));
+    assert_eq!(rect(&wm, edge), Rect::new(0, 5, 30, 10));
+    assert_eq!(rect(&wm, max), small);
+    assert_eq!(rect(&wm, left), tetron_wm::geometry::snapped_rect(SnapZone::Left, small));
+    assert_eq!(rect(&wm, tiled), grid.cell_rect(small, 1, 1, 0));
+
+    // A size between the two still does not put them back, and forgets nothing.
+    let middle = Rect::new(0, 1, 100, 39);
+    wm.set_work_area(middle);
+    wm.refit(small, grid, 0, &mut parked);
+    assert_eq!(rect(&wm, far), Rect::new(70, 25, 30, 10));
+
+    wm.move_to(moved, 3, 3);
+    wm.set_work_area(big);
+    wm.refit(middle, grid, 0, &mut parked);
+    assert_eq!(rect(&wm, moved), Rect::new(3, 3, 20, 10), "the user moved it");
+    for (w, old) in wm.z_ordered().iter().zip(before).filter(|(w, _)| w.id != moved) {
+        assert_eq!(w.rect, old, "{}", w.title);
+    }
+    assert!(parked.is_empty());
+}

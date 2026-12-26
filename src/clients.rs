@@ -18,7 +18,7 @@
 use crate::buffer::CellBuffer;
 use crate::compositor::{CellChange, Compositor};
 use crate::display::{ClientCaps, ColorDepth};
-use crate::protocol::ViewAs;
+use crate::protocol::{ClientRole, ViewAs};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Write;
@@ -171,8 +171,14 @@ fn write_loop(shared: &(Mutex<SlotState>, Condvar), mut out: UnixStream, wake: f
 pub struct Client {
     pub id: u32,
     pub slot: Slot,
-    /// Who this guest is; `None` for the host.
-    pub guest: Option<Guest>,
+    /// Who this is. `None` for a client in control that has not said so, which is an older
+    /// one: it can not watch.
+    pub who: Option<Guest>,
+    /// It attached normally or with `attach -d`, so it may have control. Never true for a
+    /// guest (`attach -r`).
+    pub may_control: bool,
+    /// The size of its terminal.
+    pub size: (i32, i32),
     /// What its terminal can show, once it said so.
     pub caps: Option<ClientCaps>,
     /// It reads packed `spans` (it said so in its `Caps`).
@@ -192,7 +198,7 @@ pub struct Client {
 impl Client {
     /// A client that has just connected: it has nothing yet, so its first frame is a full one.
     pub fn new(id: u32, slot: Slot) -> Client {
-        Client { id, slot, guest: None, caps: None, packed: false, clear: true, shown: None, sent_images: HashSet::new(), last_idle: None }
+        Client { id, slot, who: None, may_control: false, size: (80, 24), caps: None, packed: false, clear: true, shown: None, sent_images: HashSet::new(), last_idle: None }
     }
 
     /// Start over with a full frame. The wipe also frees the client's image data.
@@ -231,7 +237,7 @@ impl Client {
     }
 }
 
-/// A guest as the host sees it.
+/// Somebody who watches, as the host sees them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guest {
     pub id: u32,
@@ -240,7 +246,7 @@ pub struct Guest {
     pub from: String,
 }
 
-/// Most guests at a time. Each one costs a thread, a copy of the screen when it is slow, and
+/// Most guests at a time, and most clients that had control before. Each one costs a thread, a copy of the screen when it is slow, and
 /// its frames; the limit keeps a mistake (a loop that attaches) from growing without end.
 pub const MAX_GUESTS: usize = 8;
 /// How long guests keep the desktop after the connection of the host is gone (WMSHARE-006).
@@ -257,6 +263,8 @@ pub struct Clients {
     pub host: Option<u32>,
     /// Since when the host is gone.
     pub host_gone: Option<Instant>,
+    /// Clients that had control and watch now, the last one at the end.
+    former: Vec<u32>,
     /// What the host's terminal can show. Kept while it is gone, so that the look of the
     /// desktop does not change for that time.
     host_caps: ClientCaps,
@@ -267,8 +275,54 @@ impl Clients {
         self.list.iter_mut().find(|c| c.id == id)
     }
 
-    pub fn guests(&self) -> impl Iterator<Item = &Guest> {
-        self.list.iter().filter_map(|c| c.guest.as_ref())
+    /// Everyone who watches: guests, and clients that had control before.
+    pub fn viewers(&self) -> impl Iterator<Item = &Guest> {
+        self.list.iter().filter(|c| Some(c.id) != self.host).filter_map(|c| c.who.as_ref())
+    }
+
+    /// What this client may do now.
+    pub fn role(&self, c: &Client) -> ClientRole {
+        match (Some(c.id) == self.host, c.may_control) {
+            (true, _) => ClientRole::Controller,
+            (_, true) => ClientRole::HostViewing,
+            _ => ClientRole::GuestViewing,
+        }
+    }
+
+    /// Who has control, for those who had it before.
+    pub fn controller(&self) -> Option<String> {
+        let host = self.list.iter().find(|c| Some(c.id) == self.host)?;
+        Some(match &host.who {
+            Some(w) if w.from.is_empty() => w.name.clone(),
+            Some(w) => format!("{} ({})", w.name, w.from),
+            None => "another terminal".into(),
+        })
+    }
+
+    /// The client that gets control when the host leaves: the last one that had it.
+    pub fn next_host(&self) -> Option<u32> {
+        self.former.last().copied()
+    }
+
+    /// The client that had control the longest time ago, when there are too many of them.
+    pub fn too_many(&self) -> Option<u32> {
+        (self.former.len() > MAX_GUESTS).then(|| self.former[0])
+    }
+
+    /// The only place where control moves. The old host, if it is still here, watches from
+    /// now on. False when this client may not have control.
+    pub fn give_control(&mut self, id: u32) -> bool {
+        let Some(c) = self.list.iter().find(|c| c.id == id && c.may_control) else { return false };
+        // An older client that does not report its display gets the full colour default,
+        // not what the client before it had.
+        self.host_caps = c.caps.unwrap_or_default();
+        if let Some(old) = self.host.filter(|old| *old != id) {
+            self.former.push(old);
+        }
+        self.former.retain(|f| *f != id);
+        self.host = Some(id);
+        self.host_gone = None;
+        true
     }
 
     fn add(&mut self, slot: Slot) -> &mut Client {
@@ -277,14 +331,12 @@ impl Clients {
         self.list.last_mut().expect("just added")
     }
 
-    /// Make a new client the host. A former one has to be removed before.
+    /// Add a new client and give it control.
     pub fn add_host(&mut self, slot: Slot) -> u32 {
-        let id = self.add(slot).id;
-        self.host = Some(id);
-        self.host_gone = None;
-        // An older client that does not report its display gets the full colour default,
-        // not what the client before it had.
-        self.host_caps = ClientCaps::default();
+        let client = self.add(slot);
+        client.may_control = true;
+        let id = client.id;
+        self.give_control(id);
         id
     }
 
@@ -293,27 +345,37 @@ impl Clients {
         if self.host.is_none() {
             return Err("the host of this session is away; try again later");
         }
-        if self.guests().count() >= MAX_GUESTS {
+        if self.list.iter().filter(|c| !c.may_control).count() >= MAX_GUESTS {
             return Err("this session has as many guests as it can take");
         }
         Ok(())
     }
 
-    /// Add a guest. Its name and address come from outside: they are made safe and short,
-    /// and a name that is taken gets a number.
-    pub fn add_guest(&mut self, slot: Slot, view: &ViewAs) -> Guest {
+    /// Add a client that watches: a guest, or one that had control and comes back.
+    pub fn add_viewer(&mut self, slot: Slot, view: &ViewAs) -> Guest {
+        let client = self.add(slot);
+        client.may_control = view.had_control;
+        let id = client.id;
+        if view.had_control {
+            self.former.push(id);
+        }
+        self.introduce(id, &view.name, &view.from).expect("just added")
+    }
+
+    /// Note who a client is. Its name and address come from outside: they are made safe and
+    /// short, and a name that is taken gets a number.
+    pub fn introduce(&mut self, id: u32, name: &str, from: &str) -> Option<Guest> {
         let clean = |s: &str| crate::notify::clean(s, NAME_LEN, false);
-        let wanted = Some(clean(&view.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "guest".into());
-        let taken = |n: &str| self.guests().any(|g| g.name == n);
+        let default = if self.get_mut(id)?.may_control { "terminal" } else { "guest" };
+        let wanted = Some(clean(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| default.into());
+        let taken = |n: &str| self.list.iter().any(|c| c.id != id && c.who.as_ref().is_some_and(|w| w.name == n));
         let name = std::iter::once(wanted.clone())
             .chain((2..).map(|i| format!("{wanted} {i}")))
             .find(|n| !taken(n))
             .expect("one of endless names is free");
-        let from = clean(&view.from);
-        let client = self.add(slot);
-        let guest = Guest { id: client.id, name, from };
-        client.guest = Some(guest.clone());
-        guest
+        let guest = Guest { id, name, from: clean(from) };
+        self.get_mut(id)?.who = Some(guest.clone());
+        Some(guest)
     }
 
     /// Take a client out of the list. A host that goes this way starts the grace time.
@@ -323,6 +385,7 @@ impl Clients {
             self.host = None;
             self.host_gone = Some(now);
         }
+        self.former.retain(|f| *f != id);
         Some(self.list.remove(i))
     }
 
@@ -346,7 +409,7 @@ impl Clients {
     /// screen programs is the host's, because those run in its terminal.
     pub fn caps(&self) -> ClientCaps {
         let mut all = self.host_caps;
-        for c in self.list.iter().filter(|c| c.guest.is_some()).filter_map(|c| c.caps) {
+        for c in self.list.iter().filter(|c| Some(c.id) != self.host).filter_map(|c| c.caps) {
             // The theme is adapted to a terminal with few colours, and the host has to be
             // able to read it. Between the rich depths the better one wins: a terminal
             // reduces those without a loss that matters.
@@ -474,7 +537,42 @@ mod tests {
 
     fn joined(clients: &mut Clients, name: &str) -> Guest {
         let (slot, _) = pair();
-        clients.add_guest(slot, &ViewAs { name: name.into(), ..Default::default() })
+        clients.add_viewer(slot, &ViewAs { name: name.into(), ..Default::default() })
+    }
+
+    /// WMSHARE-004: control goes to clients that had it, never to a guest.
+    #[test]
+    fn control_moves_between_clients_that_had_it() {
+        let mut c = Clients::default();
+        let now = Instant::now();
+        let a = c.add_host(pair().0);
+        c.introduce(a, "Anna", "192.0.2.7");
+        let guest = joined(&mut c, "Gus").id;
+        assert!(!c.give_control(guest) && c.host == Some(a), "a guest never gets it");
+        assert_eq!(c.next_host(), None);
+        let b = c.add_host(pair().0);
+        assert_eq!((c.host, c.next_host()), (Some(b), Some(a)));
+        c.introduce(b, "", "");
+        assert_eq!(c.controller().as_deref(), Some("terminal"));
+        assert_eq!(c.viewers().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Anna", "Gus"]);
+        let role = |c: &Clients, id| c.role(c.list.iter().find(|x| x.id == id).unwrap());
+        assert_eq!([a, b, guest].map(|id| role(&c, id)), [ClientRole::HostViewing, ClientRole::Controller, ClientRole::GuestViewing]);
+        // Back to Anna, and the other one is next now.
+        assert!(c.give_control(a));
+        assert_eq!((c.host, c.next_host(), c.controller().as_deref()), (Some(a), Some(b), Some("Anna (192.0.2.7)")));
+        // A connection that drops starts the grace time, which ends when somebody takes over.
+        c.remove(a, now);
+        assert_eq!((c.host, c.next_host()), (None, Some(b)));
+        assert!(c.grace_left(now).is_some());
+        assert!(c.give_control(b) && c.grace_left(now).is_none());
+        assert_eq!(c.next_host(), None, "a client that left is forgotten");
+        // One that had control and comes back does not count for the limit of guests.
+        c.add_viewer(pair().0, &ViewAs { had_control: true, ..Default::default() });
+        for _ in 1..MAX_GUESTS {
+            c.may_join().unwrap();
+            joined(&mut c, "x");
+        }
+        assert!(c.may_join().is_err());
     }
 
     #[test]
@@ -488,7 +586,7 @@ mod tests {
         }
         assert!(c.may_join().unwrap_err().contains("guests"));
         let now = Instant::now();
-        let first = c.guests().next().unwrap().id;
+        let first = c.viewers().next().unwrap().id;
         c.remove(first, now);
         assert!(c.may_join().is_ok() && c.host_gone.is_none(), "a guest that leaves starts nothing");
         // The host's connection drops: 60 seconds, and nobody joins meanwhile.

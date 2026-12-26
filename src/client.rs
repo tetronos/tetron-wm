@@ -8,7 +8,8 @@ pub enum ClientExit {
     /// The user detached / shut down — stop.
     Detached,
     /// The daemon asked the client to reconnect (frontend reload).
-    Reload,
+    /// `watching`: somebody else had control.
+    Reload { watching: bool },
     /// The user picked a system in the power menu: `main` should run the ssh
     /// switch (and optional first-time setup) in the real terminal, then
     /// re-attach locally when the remote session ends.
@@ -19,8 +20,9 @@ pub enum ClientExit {
 }
 
 use crate::geometry::{Point, SnapZone};
-use crate::protocol::{Flags, FrameMsg};
+use crate::protocol::{ClientRole, Flags, FrameMsg, ViewAs};
 use crate::session::{ClientMsg, Control};
+use crate::view::ViewAct;
 use crate::terminal::{frame_to_ansi, Terminal};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use std::io::{BufRead, BufReader, Write};
@@ -57,11 +59,38 @@ pub fn console_size_seq(
 /// How to attach.
 #[derive(Clone, Debug, Default)]
 pub struct Attach {
-    /// `attach -d`: evict whoever is attached.
+    /// `attach -d`: take control from whoever is attached.
     pub takeover: bool,
-    /// `attach -r`: watch as a guest.
-    pub view: Option<crate::protocol::ViewAs>,
+    /// `attach -r`: watch as a guest. Also a client that had control and comes back.
+    pub view: Option<ViewAs>,
+    /// `--as NAME`, for the others on this session.
+    pub name: String,
+    /// The address this ssh login comes from, or empty.
+    pub from: String,
 }
+
+impl Attach {
+    /// With the address of this ssh login: the first word of SSH_CONNECTION.
+    pub fn new() -> Attach {
+        let ssh = std::env::var("SSH_CONNECTION").unwrap_or_default();
+        Attach { from: ssh.split_whitespace().next().unwrap_or_default().to_string(), ..Default::default() }
+    }
+
+    /// Whether this client only ever watches.
+    pub fn is_guest(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| !v.had_control)
+    }
+
+    /// Come back after this client had control: watch if somebody else has it now.
+    pub fn come_back(&mut self, rejoin: bool) {
+        self.takeover = false;
+        self.view = Some(ViewAs { name: self.name.clone(), from: self.from.clone(), rejoin, had_control: true });
+    }
+}
+
+/// After losing control, keys do nothing until none came for this long. The user may be in
+/// the middle of a word, and the rest of it must not take control back or leave.
+const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The terminal's side of a client: what it can draw and what it shows. The reader thread
 /// draws the frames of the daemon, and for a guest the keys and the mouse draw too.
@@ -107,7 +136,13 @@ impl Screen {
         }
         // Whether this client in control needs blocks can change only with a full frame,
         // because it has to know the whole desktop: the daemon sends one then.
-        if msg.clear && !self.guest {
+        // The same is true for losing control, so that the bar and the view start then.
+        if msg.clear && msg.flags.role == Some(ClientRole::HostViewing) {
+            if !self.watching() {
+                let size = Terminal::size().unwrap_or((80, 24));
+                self.view = Some(crate::view::View::new(self.shows, true, size));
+            }
+        } else if msg.clear && !self.guest {
             let blocks = msg.share.is_some() && self.shows.colour && !(self.shows.kitty && self.shows.layers);
             self.view = blocks.then(|| crate::view::View::new(self.shows, false, (0, 0)));
         }
@@ -139,19 +174,37 @@ impl Screen {
         let _ = term.flush();
     }
 
-    /// Let the view handle a key or the mouse. Returns true when the guest wants to leave.
-    fn act(&mut self, f: impl FnOnce(&mut crate::view::View) -> crate::view::ViewAct) -> bool {
-        let Some(view) = &mut self.view else { return false };
-        match f(view) {
-            crate::view::ViewAct::Leave => return true,
-            crate::view::ViewAct::Redraw => {
-                let msg = view.redraw();
-                self.write(String::new(), msg);
-            }
-            _ => {}
-        }
-        false
+    fn watching(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.watching())
     }
+
+    /// Let the view handle a key or the mouse, and draw it when it moved. The rest is for
+    /// the caller: leaving and taking control.
+    fn act(&mut self, f: impl FnOnce(&mut crate::view::View) -> ViewAct) -> ViewAct {
+        if !self.watching() {
+            return ViewAct::Nothing;
+        }
+        let Some(view) = &mut self.view else { return ViewAct::Nothing };
+        let act = f(view);
+        if act == ViewAct::Redraw {
+            let msg = view.redraw();
+            self.write(String::new(), msg);
+        }
+        act
+    }
+}
+
+/// Do what the view asked for. Returns true when this client leaves.
+///
+/// Leaving is always said, also by a viewer: control may just have come back to it, and
+/// then a closed connection alone would count as lost.
+fn follow_up(out: &mut UnixStream, act: ViewAct) -> std::io::Result<bool> {
+    match act {
+        ViewAct::Leave => send(out, &ClientMsg::Control(Control::Leave))?,
+        ViewAct::Take => send(out, &ClientMsg::Control(Control::Take))?,
+        _ => {}
+    }
+    Ok(act == ViewAct::Leave)
 }
 
 /// Attach to the daemon over `stream` and run until the user detaches.
@@ -169,7 +222,11 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
     let mut sent_caps = crate::display::ClientCaps { packed_cells: true, console_zoom: console.is_some(), ..caps.client_caps() };
     send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
 
-    let guest = how.view.is_some();
+    let guest = how.is_guest();
+    if !guest {
+        // Also says that this client can watch, so that `attach -d` elsewhere does not end it.
+        send(&mut out_stream, &ClientMsg::Control(Control::Here { name: how.name.clone(), from: how.from.clone() }))?;
+    }
     let shows = crate::view::Shows {
         kitty: caps.kitty_graphics,
         layers: sent_caps.image_layers,
@@ -251,7 +308,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                             *flags.lock().unwrap() = f;
                             // An older daemon does not know guests and would hand this one the
                             // whole session.
-                            if guest && !f.detach && f.role != Some(crate::protocol::ClientRole::GuestViewing) {
+                            if guest && !f.detach && f.role != Some(ClientRole::GuestViewing) {
                                 *notice.lock().unwrap() = Some("the running session is older than this program; its user has to run `tetron-wm reload` first".into());
                                 break;
                             }
@@ -261,7 +318,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                             // What the daemon asks a client to do is for the host. The client of
                             // a guest may run as the host user (a forced ssh command), so it
                             // ignores this even if it arrives (WMSHARE-002).
-                            if guest {
+                            if guest || f.role == Some(ClientRole::HostViewing) {
                                 msg.dictate = None;
                                 msg.clipboard = None;
                                 msg.switch_to = None;
@@ -302,13 +359,16 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
         let mut last_click: Option<(Point, std::time::Instant)> = None;
         let mut grab: Option<Grab> = None;
         crate::gpm::start(move |ev| {
-            if guest {
-                if screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev)) {
+            let f = *flags.lock().unwrap();
+            if guest || f.role == Some(ClientRole::HostViewing) {
+                // A button held while control moved is no longer ours.
+                grab = None;
+                let act = screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev));
+                if follow_up(&mut out, act)? {
                     detached.store(true, Ordering::SeqCst);
                 }
                 return Ok(());
             }
-            let f = *flags.lock().unwrap();
             route_mouse(&mut out, &f, ev, &mut last_click, &mut grab)
         });
     }
@@ -320,6 +380,10 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
     let mut cycling = false;
     let mut last_click: Option<(Point, std::time::Instant)> = None;
     let mut grab: Option<Grab> = None;
+    // Whether this client watched at the last look, and the last key while keys are held back:
+    // after it lost control (see TYPING_PAUSE), and after it asked for it.
+    let mut watching = true;
+    let mut typing: Option<std::time::Instant> = None;
     loop {
         if detached.load(Ordering::SeqCst) {
             break;
@@ -331,16 +395,29 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
         }
         // Keys, the mouse and resizes end this wait at once; the timeout only bounds how late
         // a detach or a dictation request from the daemon is seen.
-        if event::poll(CLIENT_IDLE_POLL)? {
-            let f = *flags.lock().unwrap();
+        let ready = event::poll(CLIENT_IDLE_POLL)?;
+        let f = *flags.lock().unwrap();
+        let watched = std::mem::replace(&mut watching, guest || f.role == Some(ClientRole::HostViewing));
+        if watching && !watched {
+            (leader, cycling, grab) = (false, false, None);
+            typing = Some(std::time::Instant::now());
+            // Ends the program and frees the microphone.
+            provider = None;
+        }
+        if ready {
             match event::read()? {
-                // A guest: keys and the mouse move the view, nothing goes to the session.
-                Event::Key(k) if guest => {
+                // A viewer: keys and the mouse move the view, nothing goes to the session.
+                Event::Key(k) if watching => {
                     if k.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    if typing.take().is_some_and(|last| last.elapsed() < TYPING_PAUSE) {
+                        typing = Some(std::time::Instant::now());
                         continue;
                     }
                     if std::mem::take(&mut leader) {
                         if keymap.action(k.code) == Some("detach") {
+                            follow_up(&mut out_stream, ViewAct::Leave)?;
                             break;
                         }
                         continue;
@@ -353,10 +430,19 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                     // Before the screen is locked: a slow connection may hold it for long, and
                     // leaving must always work.
                     if k.code == KeyCode::Char('q') && (k.modifiers.is_empty() || ctrl_alt) {
+                        follow_up(&mut out_stream, ViewAct::Leave)?;
                         break;
                     }
-                    if (k.modifiers - KeyModifiers::SHIFT).is_empty() && screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.key(k.code)) {
-                        break;
+                    if (k.modifiers - KeyModifiers::SHIFT).is_empty() {
+                        let act = screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.key(k.code));
+                        if follow_up(&mut out_stream, act)? {
+                            break;
+                        }
+                        // What the user types next is for the desktop, but control arrives
+                        // only after the answer of the daemon: a "q" must not leave.
+                        if act == ViewAct::Take {
+                            typing = Some(std::time::Instant::now());
+                        }
                     }
                 }
                 Event::Key(k) if k.kind != KeyEventKind::Release => {
@@ -851,8 +937,9 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                         alt: me.modifiers.contains(KeyModifiers::ALT),
                     };
                     if let Some(ev) = to_mouse_input(&me, p, mods) {
-                        if guest {
-                            if screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev)) {
+                        if watching {
+                            let act = screen.lock().unwrap_or_else(|e| e.into_inner()).act(|v| v.mouse(ev));
+                            if follow_up(&mut out_stream, act)? {
                                 break;
                             }
                             continue;
@@ -870,10 +957,8 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
                         sent_caps.cell_px = px;
                         send(&mut out_stream, &ClientMsg::Caps(sent_caps))?;
                     }
-                    if guest {
-                        if let Some(v) = &mut screen.lock().unwrap_or_else(|e| e.into_inner()).view {
-                            v.resize(nc as i32, nr as i32);
-                        }
+                    if let Some(v) = screen.lock().unwrap_or_else(|e| e.into_inner()).view.as_mut().filter(|v| v.watching()) {
+                        v.resize(nc as i32, nr as i32);
                     }
                     send(&mut out_stream, &ClientMsg::Resize { w: nc as i32, h: nr as i32, takeover: false, view: None })?
                 }
@@ -895,7 +980,7 @@ pub fn run(stream: UnixStream, how: &Attach) -> std::io::Result<ClientExit> {
         return Ok(ClientExit::Switch(spec));
     }
     if reload.load(Ordering::SeqCst) {
-        Ok(ClientExit::Reload)
+        Ok(ClientExit::Reload { watching })
     } else {
         Ok(ClientExit::Detached)
     }

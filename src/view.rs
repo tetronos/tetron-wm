@@ -18,7 +18,7 @@ use crate::compositor::CellChange;
 use crate::geometry::{Point, Rect};
 use crate::imgcells::{blocks, Blocks};
 use crate::mouse::{MouseAction, MouseButton, MouseInput};
-use crate::protocol::{FrameMsg, ImagePlacement, ShareInfo};
+use crate::protocol::{ClientRole, FrameMsg, ImagePlacement, ShareInfo};
 use crossterm::event::KeyCode;
 use std::collections::HashMap;
 
@@ -44,6 +44,8 @@ pub enum ViewAct {
     Leave,
     /// Follow the pointer and the caret again.
     Follow,
+    /// Take control back (WMSHARE-004).
+    Take,
 }
 
 /// A picture this client has the bytes of.
@@ -61,6 +63,8 @@ pub struct View {
     shows: Shows,
     /// A bar and moving: false for the client in control.
     watching: bool,
+    /// This client had control and may take it back.
+    can_take: bool,
     /// Size of this terminal.
     term: (i32, i32),
     desk: CellBuffer,
@@ -93,6 +97,7 @@ impl View {
         View {
             shows,
             watching,
+            can_take: false,
             term,
             desk: CellBuffer::new(0, 0),
             cursor: None,
@@ -107,6 +112,10 @@ impl View {
         }
     }
 
+    pub fn watching(&self) -> bool {
+        self.watching
+    }
+
     /// The terminal has another size. Nothing is drawn until the daemon, which is told as
     /// well, starts over with a full frame.
     pub fn resize(&mut self, w: i32, h: i32) {
@@ -117,6 +126,7 @@ impl View {
 
     /// Take in a frame of the daemon and give the frame for this terminal.
     pub fn frame(&mut self, mut msg: FrameMsg) -> FrameMsg {
+        self.can_take = msg.flags.role == Some(ClientRole::HostViewing);
         if let Some(info) = msg.share.take() {
             self.info = info;
         }
@@ -231,6 +241,7 @@ impl View {
             KeyCode::End => self.pan(self.desk.width(), self.desk.height()),
             KeyCode::Char('f') => self.act(ViewAct::Follow),
             KeyCode::Char('q') => ViewAct::Leave,
+            KeyCode::Char('t') if self.can_take => ViewAct::Take,
             _ => ViewAct::Nothing,
         }
     }
@@ -284,6 +295,9 @@ impl View {
         }
         let (w, y) = (self.term.0, self.term.1 - 1);
         let mut labels = vec![(" q LEAVE ", ViewAct::Leave)];
+        if self.can_take {
+            labels.push((" t TAKE CONTROL ", ViewAct::Take));
+        }
         if !self.follow && self.cut_off() {
             labels.push((" f FOLLOW ", ViewAct::Follow));
         }
@@ -298,9 +312,11 @@ impl View {
             buttons.push((Rect::new(x, y, len, 1), label.to_string(), act));
             x -= 1;
         }
-        let mut texts = vec![match self.info.host_away {
-            Some(s) => format!("HOST AWAY, {s} s LEFT"),
-            None => "VIEW ONLY".to_string(),
+        let mut texts = vec![match (self.info.host_away, &self.info.controller) {
+            (Some(s), _) if self.can_take => format!("HOST AWAY, YOU HAVE CONTROL IN {s} s"),
+            (Some(s), _) => format!("HOST AWAY, {s} s LEFT"),
+            (None, Some(who)) => format!("{} HAS CONTROL", who.to_uppercase()),
+            (None, None) => "VIEW ONLY".to_string(),
         }];
         if self.info.guests > 1 {
             texts.push(format!("{} WATCHING", self.info.guests));
@@ -309,7 +325,7 @@ impl View {
             texts.push("move: arrows, wheel or drag".to_string());
         }
         // Whatever does not fit goes, the last text first.
-        while !texts.is_empty() && texts.iter().map(|t| t.len() as i32 + 3).sum::<i32>() > x {
+        while !texts.is_empty() && texts.iter().map(|t| t.chars().count() as i32 + 3).sum::<i32>() > x {
             texts.pop();
         }
         (texts, buttons)
@@ -504,6 +520,29 @@ mod tests {
         assert_eq!(v.key(KeyCode::Up), ViewAct::Nothing, "already at the edge");
         assert_eq!(v.key(KeyCode::Char('x')), ViewAct::Nothing);
         assert_eq!(v.key(KeyCode::Char('q')), ViewAct::Leave);
+    }
+
+    /// WMSHARE-004: only a client that had control has the key and the button for it.
+    #[test]
+    fn a_client_that_had_control_can_take_it_back() {
+        let (mut v, t, _) = setup(KITTY, (70, 11), full(100, 50));
+        assert_eq!(v.key(KeyCode::Char('t')), ViewAct::Nothing, "a guest");
+        assert!(!t.row(10).contains("TAKE"));
+        let had_control = |away| {
+            let mut msg = full(100, 50);
+            msg.flags.role = Some(ClientRole::HostViewing);
+            let share = msg.share.as_mut().unwrap();
+            (share.controller, share.host_away) = (Some("Anna".into()), away);
+            msg
+        };
+        let (mut v, mut t, _) = setup(KITTY, (70, 11), had_control(None));
+        assert!(t.row(10).contains("ANNA HAS CONTROL"), "{}", t.row(10));
+        assert_eq!(v.key(KeyCode::Char('t')), ViewAct::Take);
+        let x = t.row(10).find("t TAKE CONTROL").expect("the button") as i32;
+        let click = MouseInput { col: x, row: 10, button: MouseButton::Left, action: MouseAction::Down, mods: MouseMods::default() };
+        assert_eq!(v.mouse(click), ViewAct::Take);
+        t.apply(&v.frame(had_control(Some(9))));
+        assert!(t.row(10).contains("YOU HAVE CONTROL IN 9 s"), "{}", t.row(10));
     }
 
     #[test]
