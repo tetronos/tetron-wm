@@ -416,7 +416,7 @@ fn cache_write(file: &std::path::Path, png: &[u8]) {
         .filter(|e| e.file_name().to_string_lossy().starts_with("wp-") && e.file_name().to_string_lossy().ends_with(".png"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, old) in files.into_iter().skip(CACHE_KEEP) {
         let _ = std::fs::remove_file(old);
     }
@@ -764,7 +764,7 @@ mod tests {
     fn pixel_png_cap_is_clamped() {
         let (dir, p) = temp_wallpaper("clamp");
         assert_eq!(pixel_png_in(&p, 500, 100, (0, 0), 0, None).map(|(_, w, h)| (w, h)), Some((320, 128)), "0 clamps up to the minimum");
-        assert_eq!(pixel_png_in(&p, 900, 100, (10, 20), 1_000_000, None).map(|(_, w, h)| w), Some(7680), "huge clamps down");
+        assert_eq!(pixel_png_in(&p, 900, 100, (10, 20), 1_000_000, None).map(|(_, w, _)| w), Some(7680), "huge clamps down");
         std::fs::remove_dir_all(&dir).ok();
     }
 

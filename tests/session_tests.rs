@@ -1700,7 +1700,7 @@ fn role_icons_are_made_for_graphics_clients_only_and_replaced_on_a_cell_size_cha
     core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (10, 20), ..Default::default() }));
     assert_eq!(core.role_icon_count(), 10, "one per role");
     let first = core.image_count();
-    assert!(first >= 1 && first <= 10);
+    assert!((1..=10).contains(&first));
 
     core.apply(ClientMsg::Caps(ClientCaps { kitty_graphics: true, cell_px: (10, 20), colors_forced: true, ..Default::default() }));
     assert_eq!(core.image_count(), first, "same cell size: nothing regenerated");

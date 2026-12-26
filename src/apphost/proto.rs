@@ -376,7 +376,7 @@ mod tests {
         send(&mut buf, &HostReq::SetCellPx { w: 11, h: 20 }).unwrap();
         let mut r = std::io::BufReader::new(&buf[..]);
         assert!(matches!(recv::<HostReq, _>(&mut r).unwrap().unwrap(), HostReq::SetCellPx { w: 11, h: 20 }));
-        assert!(PROTO_VERSION >= 7);
+        const { assert!(PROTO_VERSION >= 7) };
     }
 
     #[test]
