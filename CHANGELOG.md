@@ -9,6 +9,7 @@ carry user-visible feature work and the occasional breaking config change.
 ### Added
 - Watch the desktop of a running session from another terminal, also over ssh: `tetron-wm attach -r [--as NAME]`. A guest sees everything and can change nothing. On a terminal of another size the view follows the pointer and the typing, and moves with the arrow keys, the wheel or by dragging; `q` leaves. Every terminal shows the best pictures it can: real ones with Kitty graphics, else colour blocks. The host sees a red `WATCHING` marker in the menubar; a click on it, or leader `u`, removes guests. At most 8 guests. When the connection of the host drops, they keep the desktop for 60 seconds.
 - `tetron-wm ls` shows how many guests watch a session, in a new last column.
+- `docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md`: how to share, and an ssh key that can only watch.
 
 ### Changed
 - `tetron-wm attach -d` no longer ends the other terminal: it stays connected, watches, shows who has control, and takes it back with `t` or a click. When the terminal in control detaches, control returns to the one that had it last. Windows are laid out for the new terminal, and floating ones return to their place when the old size is back. `--as NAME` also works here. A terminal opened before this update is still detached.

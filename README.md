@@ -14,6 +14,7 @@ Your apps run in the background, so you can close the terminal, drop an ssh conn
 
 - **Windows in a terminal.** Run btop, a shell, vim and a file manager side by side. Drag titlebars, resize edges, click the taskbar. The mouse also reaches apps that use it.
 - **Keeps running.** Detach and reattach from any terminal or over ssh, like tmux. Reloading or updating the UI does not close your apps.
+- **Shared desktop.** Others watch your desktop from their own terminal, on this computer or over ssh, and control can move between terminals.
 - **Works almost anywhere.** Any modern terminal, over ssh, or on a bare Linux console with no X11 or Wayland. From Windows, connect with PuTTY or a current [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases) release: the ssh built into older Windows 10 releases (OpenSSH 7.7) sends no mouse input, so clicks do nothing there, in Windows Terminal too.
 - **Batteries included.** An app store with over a thousand terminal apps, a file manager, desktop icons, themes, wallpapers, a clipboard history and an optional AI assistant that runs the agent CLI you choose (opencode by default; Claude Code, Codex, pi, Antigravity CLI, Hermes or any other) with optional desktop tools over MCP (`tetron-wm mcp`).
 
@@ -94,11 +95,14 @@ tetron-wm
 ```sh
 tetron-wm ls                    # list sessions: attached | detached | recoverable | stale
 tetron-wm attach                # come back to a running session
-tetron-wm attach -d             # take over a session another terminal or ssh login holds
+tetron-wm attach -d             # take control; the other terminal stays and watches
+tetron-wm attach -r             # only watch, also over ssh
 tetron-wm -s work               # a separate workspace called "work", side by side with the default
 tetron-wm reload                # restart only the UI; apps keep running
 tetron-wm kill                  # stop everything and close all apps
 ```
+
+**Share the desktop.** `ssh -t user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -d` moves control to another terminal and back. A key that can only watch, and the rest, is in [docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md](docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md).
 
 Any command can target a session with `-s NAME`. More examples are in the Recipes section of [docs/CONFIG.md](docs/CONFIG.md), and `tetron-wm --help` lists every command.
 
@@ -193,6 +197,7 @@ On Debian and Ubuntu, tetron-wm installed by apt (the `.deb`) is updated through
 - [config.example.toml](config.example.toml): a ready-to-copy config with every option at its default
 - [docs/FEATURES_tetron-wm_what_it_can_do.md](docs/FEATURES_tetron-wm_what_it_can_do.md): everything tetron-wm can do, by task
 - [docs/KEYS_tetron-wm_leader_key_table.md](docs/KEYS_tetron-wm_leader_key_table.md): the leader key table
+- [docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md](docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md): share the desktop with another user
 - [docs/HOWTO_tetron-wm_dictate_into_the_focused_window.md](docs/HOWTO_tetron-wm_dictate_into_the_focused_window.md): dictation into the focused window (optional, needs tetron-stt)
 - [docs/HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast.md](docs/HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast.md): casting the desktop to a Chromecast (optional, needs casttui), and sharing it in a video call with tetron-ladybird
 - [docs/DEPENDENCIES_tetron-wm_recommended_installs.md](docs/DEPENDENCIES_tetron-wm_recommended_installs.md): optional programs per feature

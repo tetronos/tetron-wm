@@ -129,9 +129,10 @@ OPTIONS:\n\
 \x20 -h, --help            print this help (also works after any command)\n\n\
 COMMANDS:\n\
 \x20 (none)                start the session's daemon if needed, then attach\n\
-\x20 attach [-d] [-s NAME] attach to a RUNNING session (never starts one). A session has one\n\
-\x20                       client: attach is refused while another is attached; -d detaches\n\
-\x20                       that client and takes over (tmux attach -d)\n\
+\x20 attach [-d|-r] [--as NAME] [-s NAME]   attach to a RUNNING session (never starts one).\n\
+\x20                       One terminal has control: attach is refused while another has it.\n\
+\x20                       -d takes control, and the other terminal stays and watches (t takes it\n\
+\x20                       back). -r only watches. --as: the name the others see. See SHARING\n\
 \x20 ls                    list sessions and windows: attached | detached | recoverable | stale\n\
 \x20 reload                restart the frontend only; apps keep running\n\
 \x20 fullscreen-waiter [--vt N]   the helper that plays video full screen from kmscon (runs\n\
@@ -199,18 +200,30 @@ SESSIONS:\n\
 \x20 Apps run in a background daemon, so you can detach and come back to the same windows:\n\
 \x20   detach     leader q, or launcher > Detach (apps keep running, nothing closes)\n\
 \x20   come back  run tetron-wm (or tetron-wm attach); see what is waiting with tetron-wm ls\n\
-\x20   take over  tetron-wm attach -d, from another terminal or over ssh\n\
+\x20   take over  tetron-wm attach -d, from another terminal or over ssh (see SHARING)\n\
 \x20   stop       launcher > Quit, leader Q, or tetron-wm kill (closes every app)\n\
 \x20 Name a session to keep separate workspaces side by side:\n\
 \x20   tetron-wm -s work              start or attach the session \"work\"\n\
 \x20   tetron-wm -s work launch htop  any command can target a session\n\
-\x20   tetron-wm ls                   SESSION  STATE  WINDOWS for every session\n\
+\x20   tetron-wm ls                   SESSION  STATE  WINDOWS  GUESTS for every session\n\
 \x20 ls states: attached = a client is connected; detached = running with no client (your\n\
 \x20 work is waiting); recoverable = daemon gone but apps alive, start it to restore the\n\
 \x20 windows; stale = leftover sockets, nothing answers. A cleanly stopped session is not listed.\n\
 \x20 Windows opened inside a session inherit it (TETRON_WM_SESSION), so tetron-wm commands run\n\
 \x20 in a window reach that window's session. Names: 1-32 chars of A-Z a-z 0-9 _ -.\n\
 \x20 The launcher button shows the session name with launcher_label = \"@session\".\n\n\
+SHARING (several terminals on one desktop):\n\
+\x20 Watch it from another terminal, also over ssh; at most 8 guests:\n\
+\x20   ssh -t user@host tetron-wm attach -r --as Anna\n\
+\x20 While watching: arrows, PageUp/Down, wheel or drag move the view, f follows the pointer and\n\
+\x20 the typing again, q leaves. The red WATCHING marker or leader u shows and removes viewers.\n\
+\x20 tetron-wm attach -d takes control. The terminal that had it watches and shows who has it;\n\
+\x20 t there takes it back. When the one in control detaches, control returns to the last one\n\
+\x20 that had it. If its connection drops, the others keep the desktop for 60 seconds.\n\
+\x20 A guest with attach -r never gets control. Anyone with a normal ssh key can use -d; for a\n\
+\x20 key that can only watch, put this before it in ~/.ssh/authorized_keys:\n\
+\x20   restrict,pty,command=\"/usr/local/bin/tetron-wm attach -r --as Anna\"\n\
+\x20 See docs/HOWTO_tetron-wm_share_the_desktop_with_another_user.md.\n\n\
 CONSOLE (Linux, TetronOS or install-tetron-wm-suite.sh --console):\n\
 \x20 Ctrl+Alt+F3 is the tetron console: vtium (kmscon when vtium fails) with a login prompt,\n\
 \x20 then tetron-wm. Ctrl+Alt+F4 and F5 give more users their own login and tetron-wm.\n\
@@ -318,7 +331,11 @@ mod tests {
         let t = text();
         for needle in [
             "-s, --session NAME",
-            "attach [-d] [-s NAME]",
+            "attach [-d|-r] [--as NAME] [-s NAME]",
+            "SHARING",
+            "attach -r --as",
+            "t there takes it back",
+            "leader u",
             "tetron-wm ls",
             "attached | detached | recoverable | stale",
             "launcher > Detach",
