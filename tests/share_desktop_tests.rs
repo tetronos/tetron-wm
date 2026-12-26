@@ -279,7 +279,7 @@ fn guests_need_a_host_and_the_host_can_remove_them() {
     env.kill("l");
 }
 
-/// WMSHARE-006: a lost host connection, a new host, `attach -d`, and a host that detaches.
+/// WMSHARE-006: a lost host connection, a new host, `attach -c`, and a host that detaches.
 #[test]
 fn guests_stay_when_the_host_drops_and_go_when_it_detaches() {
     let env = Env::new("grace");
@@ -300,8 +300,9 @@ fn guests_stay_when_the_host_drops_and_go_when_it_detaches() {
     guests_seen(&mut host, 1);
     frame_with(&mut guest, "host is back", |f| f.share.as_ref().filter(|s| s.host_away.is_none()).map(|_| ()));
 
-    // Takeover: the guest stays.
-    let mut second = attach(&sock, true);
+    // Another client takes control: the guest stays. The old host never said that it can
+    // watch, as before 0.15.57, so it goes.
+    let mut second = attach_as(&sock, "Dora", (80, 24), "-c");
     assert!(notice(&mut host).contains("took this session over"));
     guests_seen(&mut second, 1);
     say(&second, r#"{"Resize":{"w":90,"h":30}}"#);
@@ -544,10 +545,10 @@ fn after_a_reload_the_one_who_watched_watches_again() {
     env.kill("a");
 }
 
-/// WMSHARE-004: `attach -d` detaches the terminal in control and those that had it, says who
-/// took over, and leaves guests alone.
+/// WMSHARE-004: `attach -d` detaches everybody else: the terminal in control, one that had it,
+/// and guests. Each one learns who took over.
 #[test]
-fn attach_d_closes_the_old_terminals_and_keeps_guests() {
+fn attach_d_detaches_everybody_else() {
     use tetron_wm::protocol::ClientRole::{Controller, HostViewing};
     let env = Env::new("close");
     env.start("c");
@@ -567,11 +568,13 @@ fn attach_d_closes_the_old_terminals_and_keeps_guests() {
         let mut rest = String::new();
         while r.read_line(&mut rest).expect("the connection closes") > 0 {}
     }
-    becomes(&mut cleo, Controller, (100, 30));
+    let text = notice(&mut guest);
+    assert!(text.contains("Cleo took this session over") && !text.contains("attach -c"), "a guest can not take control: {text}");
+    // She is alone: no share information in her frames.
+    frame_with(&mut cleo, "control alone", |f| (f.flags.role == Some(Controller) && f.clear && f.share.is_none()).then_some(()));
+    // And a guest may come again.
+    let mut again = watch(&sock, "Gus", false);
     guests_seen(&mut cleo, 1);
-    becomes(&mut guest, tetron_wm::protocol::ClientRole::GuestViewing, (100, 30));
-    // Nobody is left who had control, so the visit ends with her.
-    say(&cleo, r#"{"Control":"Leave"}"#);
-    assert!(notice(&mut guest).contains("host left"));
+    becomes(&mut again, tetron_wm::protocol::ClientRole::GuestViewing, (100, 30));
     env.kill("c");
 }

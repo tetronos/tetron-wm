@@ -12,7 +12,7 @@ carry user-visible feature work and the occasional breaking config change.
 - `tetron-wm attach -c` (`--control`) takes control while the other terminal stays, watches, and can take it back with `t`. This is what `attach -d` did in 0.15.57.
 
 ### Changed
-- `tetron-wm attach -d` (`--detach`) detaches the other terminal again, as in tmux and before 0.15.57, so that a terminal left open elsewhere does not keep showing the desktop. It also detaches terminals that had control before; guests (`attach -r`) stay. The detached terminal prints who took over and how to come back.
+- `tetron-wm attach -d` (`--detach`) detaches the other terminal again, as in tmux and before 0.15.57, and everybody who watches too, so that no terminal left open elsewhere keeps showing the desktop. Each one prints who took over.
 - `--help` lists the long names of the `attach` options.
 
 ## [0.15.57] — 2026-12-25

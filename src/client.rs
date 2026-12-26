@@ -59,7 +59,7 @@ pub fn console_size_seq(
 /// How to attach.
 #[derive(Clone, Debug, Default)]
 pub struct Attach {
-    /// `attach -d`: take the session over and detach whoever has it.
+    /// `attach -d`: take the session over and detach everybody else.
     pub takeover: bool,
     /// `attach -c`: take control, and the other terminal stays and watches.
     pub control: bool,
