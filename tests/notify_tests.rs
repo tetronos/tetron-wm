@@ -219,7 +219,7 @@ fn a_replaced_message_keeps_one_card_and_close_removes_it() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(call("GetServerInformation", &[]).unwrap().contains("'tetron-wm'"));
-    assert_eq!(call("GetCapabilities", &[]).unwrap(), "(['body', 'persistence'],)");
+    assert_eq!(call("GetCapabilities", &[]).unwrap(), "(['body', 'persistence', 'actions'],)");
     let hints = "{'urgency': <byte 2>, 'x': <(1, [1.5], {'a': <'b'>})>}";
     assert_eq!(call("Notify", &["app", "0", "", "Copy 10%", "", "[]", hints, "-1"]).unwrap(), "(uint32 1,)");
     assert_eq!(call("Notify", &["app", "1", "", "Copy 90%", "", "[]", hints, "-1"]).unwrap(), "(uint32 1,)");
