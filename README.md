@@ -1,5 +1,3 @@
-> This repository is being prepared. Until it is ready, use https://github.com/tetronos/tetron-wm for releases, installs and issues.
-
 # tetron-wm
 
 **Website: [tetronos.github.io/tetron-wm](https://tetronos.github.io/tetron-wm/)**
