@@ -1,0 +1,60 @@
+name = "hotdog"
+# base = "midnight"   # unset fields inherit from this built-in
+appearance = "light"
+
+# The famously loud red and yellow scheme of the early 1990s, made readable:
+# yellow desktop and windows with black text, red highlights (focused title
+# bars and frames with white text, dark red inactive titles, a light red
+# selection so the black text on it stays readable), white menus. Its picture
+# is hotdog.png (a pixel-art hotdog stand).
+desktop_bg  = "#ffff00"
+window_bg   = "#ffff00"
+title_focus = "#ff0000"
+title_blur  = "#800000"
+title_fg    = "#ffffff"
+border      = "#ff0000"
+shadow      = "#00000060"
+ctrl_fg     = "#ffffff"
+close_fg    = "#000000"
+menubar_bg  = "#ffffff"
+dock_bg     = "#ffffff"
+text        = "#000000"
+dim         = "#6e5a00"
+accent      = "#000000"
+active_bg   = "#ff6666"
+success     = "#006000"
+error       = "#c00000"
+accent_fg   = "#ffffff"
+icon_fg     = "#ffffff"
+
+# The 16 colours hosted apps see: the classic VGA palette of that era.
+[ansi]
+black          = "#000000"
+red            = "#800000"
+green          = "#008000"
+yellow         = "#808000"
+blue           = "#000080"
+magenta        = "#800080"
+cyan           = "#008080"
+white          = "#c0c0c0"
+bright_black   = "#808080"
+bright_red     = "#ff0000"
+bright_green   = "#00ff00"
+bright_yellow  = "#ffff00"
+bright_blue    = "#0000ff"
+bright_magenta = "#ff00ff"
+bright_cyan    = "#00ffff"
+bright_white   = "#ffffff"
+
+# 16-colour console (bare Linux VT, 8 backgrounds, no yellow): brown desktop,
+# light grey windows with black text, red focused title, brown selection.
+[vt16]
+desktop_bg  = 3
+window_bg   = 7
+title_focus = 1
+title_blur  = 0
+title_fg    = 15
+active_bg   = 3
+menubar_bg  = 7
+text        = 0
+accent      = 0

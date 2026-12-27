@@ -1,0 +1,20 @@
+name = "newmoon"
+wallpaper = "black"   # midnight with a plain black desktop
+# base = "midnight"   # unset fields inherit from this built-in
+# appearance = "dark"
+
+desktop_bg  = "#000000"
+window_bg   = "#11141d"
+title_focus = "#1d2433"
+title_blur  = "#141822"
+title_fg    = "#8fb7ff"
+border      = "#3a4458"
+shadow      = "#0000006e"
+ctrl_fg     = "#96a5be"
+close_fg    = "#ff6b6b"
+menubar_bg  = "#161b27"
+dock_bg     = "#161b27"
+text        = "#c8d0dc"
+dim         = "#788296"
+accent      = "#6cb6ff"
+active_bg   = "#2d3a55"
