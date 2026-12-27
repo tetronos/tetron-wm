@@ -201,4 +201,6 @@ On Debian and Ubuntu, tetron-wm installed by apt (the `.deb`) is updated through
 
 ## License
 
-[MIT](LICENSE), up to and including version 0.15.59. The Rust crates in the binary keep their own licenses: [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+tetron-wm is free for noncommercial use: at home, and in schools, charities, public research and government. Its source is not published. Commercial use needs a separate license; write to erikallankincaid@gmail.com. The terms are in [LICENSE](LICENSE), [LICENSE-ADDITIONAL-PERMISSION.md](LICENSE-ADDITIONAL-PERMISSION.md) (you may pass on unmodified packages free of charge) and [NOTICE.md](NOTICE.md).
+
+Versions up to 0.15.59 stay under the MIT license, and so do the installers, helper scripts and themes in this repository.

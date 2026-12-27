@@ -173,6 +173,7 @@ fi
 tag="${TETRON_WM_TAG:-}"
 if [ -z "$tag" ] && [ -z "$BUILT" ]; then
   echo "tetron-wm: finding latest release…"
+  echo "tetron-wm: free for noncommercial use (versions up to 0.15.59: MIT). https://github.com/$REPO/blob/main/NOTICE.md"
   tag="$(latest_tag || true)"
 fi
 if [ -z "${tag:-}" ] && [ -z "$BUILT" ]; then

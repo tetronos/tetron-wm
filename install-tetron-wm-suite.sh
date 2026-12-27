@@ -130,7 +130,7 @@ BRANCH="${BRANCH:-main}"
 RAW="https://raw.githubusercontent.com/$REPO/$BRANCH"
 # The app list published per core minor (WMCAT-004), so a list made for a newer
 # core never reaches this one. LISTS_MINOR follows Cargo.toml (a test checks).
-LISTS_MINOR="0.15"
+LISTS_MINOR="0.16"
 LISTS="${TETRON_WM_LISTS_URL:-https://tetronos.github.io/apt/lists}/$LISTS_MINOR"
 # The app list is tetron-appstore's (WMINST-001): its published catalog
 # (GitHub Pages, the newest catalog release) and its main branch.

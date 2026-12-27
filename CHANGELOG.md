@@ -6,6 +6,19 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-27
+
+### Added
+- The launcher and the Store list tetron-amttui (Intel AMT machines) and tetron-netboot (small boot ISOs).
+
+### Changed
+- The version follows tetron core 0.16.
+- **License: tetron-wm is now free for noncommercial use only, and its source is no longer published.** The license is PolyForm Strict 1.0.0, with the added permission to pass on unmodified packages free of charge. Companies need a separate license: write to erikallankincaid@gmail.com. Versions up to 0.15.59 stay under the MIT license. See `NOTICE.md`.
+- `THIRD-PARTY-LICENSES.md` lists every crate in the binary with its own license text.
+
+### Removed
+- The `dev` update channel (`update_branch`) and the fallback that built from source. Settings > Updates installs the latest release. An `update_branch` line left in `config.toml` does nothing.
+
 ## [0.15.59] — 2026-12-26
 
 ### Fixed
