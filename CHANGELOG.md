@@ -6,6 +6,12 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-27
+
+### Fixed
+- A `[[desktop_pins]]` icon now starts with everything its entry says (`args`, `root`, `cwd`, `requires_cwd`, `cli`, `warn`), as a `[[launcher]]` entry does. Before, a double click used only `command`: "Install TetronOS" on the TetronOS live desktop started without root and closed at once.
+- Desktop icon names longer than 14 characters show on two lines instead of being cut off ("Install TetronOS" was shown as "Install Tetron"). Names too long for two lines end in "…".
+
 ## [0.16.0] — 2026-12-27
 
 ### Added
