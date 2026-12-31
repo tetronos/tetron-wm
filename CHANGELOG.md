@@ -6,6 +6,17 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.16.2] — 2026-12-30
+
+### Changed
+- Resizing the terminal no longer sends the picture wallpaper again at every step (kitty, Ghostty, VTium). It stays in the terminal, cropped to the new shape, and is sent once more, sharper, only after the terminal has grown a lot. Over SSH this was megabytes per step.
+- The same for shared desktops: a terminal that watches (`attach -r`, `attach -c`) keeps the picture when the host or the watcher resizes, and all terminals keep it when control moves. Before, each got about 2 MB again every time.
+- Systems in the launcher connects with `ssh -C`: compressed, text and colours need much less data. The how-to and `--help` show it for your own ssh commands.
+
+### Fixed
+- `tetron-wm attach -c` right after another terminal attached lets that terminal watch, as it should. Before, it could be detached when both came at almost the same moment.
+- In black and white (Colors: mono) the desktop and the file type icons in Files are glyphs, no longer pictures in colour. `desktop_icons = "graphics"` brings the pictures back.
+
 ## [0.16.1] — 2026-12-27
 
 ### Fixed

@@ -174,7 +174,8 @@ desktop_enabled = true
 ## How the desktop icons draw (Settings > Appearance > Desktop icons): "auto" or
 ## "graphics" draw picture icons and photo thumbnails where the terminal shows
 ## Kitty graphics (VTium, kitty, Ghostty), "cells" always draws the icon_style
-## glyphs, as on a terminal without graphics.
+## glyphs, as on a terminal without graphics. In black and white (colors = "mono")
+## "auto" draws the glyphs too.
 desktop_icons = "auto"
 ## Backdrop behind icon labels when a wallpaper is shown, for legibility: a color
 ## (#rrggbb, #rrggbbaa, or a name), or "none" to draw labels straight on the

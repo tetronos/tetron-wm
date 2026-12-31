@@ -97,7 +97,7 @@ tetron-wm reload                # restart only the UI; apps keep running
 tetron-wm kill                  # stop everything and close all apps
 ```
 
-**Share the desktop.** `ssh -t user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -c` moves control to another terminal and back. A key that can only watch, and the rest, is in [HOWTO_tetron-wm_share_the_desktop_with_another_user](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_share_the_desktop_with_another_user.html).
+**Share the desktop.** `ssh -t -C user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -c` moves control to another terminal and back. A key that can only watch, and the rest, is in [HOWTO_tetron-wm_share_the_desktop_with_another_user](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_share_the_desktop_with_another_user.html).
 
 Any command can target a session with `-s NAME`. More examples are in the Recipes section of [CONFIG](https://tetronos.github.io/tetron-wm/CONFIG.html), and `tetron-wm --help` lists every command.
 
