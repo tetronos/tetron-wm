@@ -6,6 +6,17 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.16.3] — 2026-12-31
+
+### Added
+- **SSH Access** in Settings: choose which networks may log in to this machine over ssh. tetron, the LAN, Tailscale, ZeroTier and the networks of virtual machines and containers are found and offered to tick, and you can type an IP range. Everybody else is refused by the ssh server before the login, and by tetron-wm. The default is anyone, as before.
+- A mistake does not lock you out: a list without your own address is refused, and a change goes back by itself after 10 minutes, or at a reboot, unless you log in again and press Keep. It needs Linux with systemd and OpenSSH, and `sudo`. NixOS is not supported yet. How to use it: `docs/HOWTO_tetron-wm_limit_ssh_logins_to_chosen_networks.md`.
+- `tetron-wm ssh-access status`, `keep`, `revert`, `off` and `script`: the same from a shell. `script` prints everything that runs as root.
+- `apt remove tetron-wm` keeps the ssh rule, so that ssh does not open by surprise; `apt purge` removes it.
+
+### Fixed
+- `tetron-wm kill` and `tetron-wm reload` now also work at the moment the last terminals leave a shared desktop. Before, the session could keep running.
+
 ## [0.16.2] — 2026-12-30
 
 ### Changed

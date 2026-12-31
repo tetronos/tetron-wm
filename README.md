@@ -99,6 +99,8 @@ tetron-wm kill                  # stop everything and close all apps
 
 **Share the desktop.** `ssh -t -C user@host tetron-wm attach -r --as Anna` lets somebody watch, and `attach -c` moves control to another terminal and back. A key that can only watch, and the rest, is in [HOWTO_tetron-wm_share_the_desktop_with_another_user](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_share_the_desktop_with_another_user.html).
 
+**Limit who can log in.** Settings > **SSH Access** lets only the networks you tick log in over ssh (tetron, the LAN, Tailscale, an IP range). A change goes back by itself after 10 minutes unless a new login confirms it. See [HOWTO_tetron-wm_limit_ssh_logins_to_chosen_networks](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_limit_ssh_logins_to_chosen_networks.html).
+
 Any command can target a session with `-s NAME`. More examples are in the Recipes section of [CONFIG](https://tetronos.github.io/tetron-wm/CONFIG.html), and `tetron-wm --help` lists every command.
 
 ## Make it yours
@@ -193,6 +195,7 @@ On Debian and Ubuntu, tetron-wm installed by apt (the `.deb`) is updated through
 - [FEATURES_tetron-wm_what_it_can_do](https://tetronos.github.io/tetron-wm/FEATURES_tetron-wm_what_it_can_do.html): everything tetron-wm can do, by task
 - [KEYS_tetron-wm_leader_key_table](https://tetronos.github.io/tetron-wm/KEYS_tetron-wm_leader_key_table.html): the leader key table
 - [HOWTO_tetron-wm_share_the_desktop_with_another_user](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_share_the_desktop_with_another_user.html): share the desktop with another user
+- [HOWTO_tetron-wm_limit_ssh_logins_to_chosen_networks](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_limit_ssh_logins_to_chosen_networks.html): let only chosen networks log in over ssh.
 - [HOWTO_tetron-wm_dictate_into_the_focused_window](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_dictate_into_the_focused_window.html): dictation into the focused window (optional, needs tetron-stt)
 - [HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast](https://tetronos.github.io/tetron-wm/HOWTO_tetron-wm_cast_the_desktop_to_a_chromecast.html): casting the desktop to a Chromecast (optional, needs casttui), and sharing it in a video call with tetron-ladybird
 - [DEPENDENCIES_tetron-wm_recommended_installs](https://tetronos.github.io/tetron-wm/DEPENDENCIES_tetron-wm_recommended_installs.html): optional programs per feature
