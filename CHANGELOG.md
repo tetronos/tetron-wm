@@ -6,6 +6,14 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.17.0] — 2027-01-01
+
+### Changed
+- Follows tetron 0.17: the mesh client speaks its protocol version.
+
+### Security
+- Updated libraries, which clears 5 published advisories, among them a stack overflow when reading deeply nested JSON.
+
 ## [0.16.3] — 2026-12-31
 
 ### Added
