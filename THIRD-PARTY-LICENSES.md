@@ -150,7 +150,7 @@ The tetron-wm binaries contain the 185 Rust crates below. Each keeps its own lic
 | syn | 3.0.15 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure |
 | sysinfo | 0.39.6 | MIT | https://github.com/GuillaumeGomez/sysinfo |
-| tetron-catalog | 0.16.0 | MIT | https://crates.io/crates/tetron-catalog |
+| tetron-catalog | 0.17.0 | MIT | https://crates.io/crates/tetron-catalog |
 | tetron-proto | 0.17.0 | MPL-2.0 | https://github.com/tetronos/tetron |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
@@ -7914,7 +7914,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### tetron-catalog 0.16.0
+### tetron-catalog 0.17.0
 
 ```text
 MIT License

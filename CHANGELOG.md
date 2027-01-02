@@ -6,6 +6,18 @@ carry user-visible feature work and the occasional breaking config change.
 
 ## [Unreleased]
 
+## [0.17.1] — 2027-01-01
+
+### Added
+- tetron-wm-desktop brings the tetron suite's terminal apps: tetron-tui, tetron-bmctui, tetron-amttui, tetron-netboot and tetron-stt.
+
+### Changed
+- The built-in app list is the one of tetron-appstore 0.17.0: dfdu in essentials, tui-firewall and Caligula in recommended, syncthingtui and EtchTUI new.
+
+### Fixed
+- Apps installed with Go, cargo or Homebrew are found and start, also when the login profile does not have their folders.
+- The suite installer, when it runs without tetron-appstore, also installs apps whose release is a `.tar.xz` or a plain program, such as dfdu and Caligula.
+
 ## [0.17.0] — 2027-01-01
 
 ### Changed
