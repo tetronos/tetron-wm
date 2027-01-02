@@ -868,8 +868,9 @@ install_tetron_browser() {
 # Release fallbacks (WMINST-015): a member of the size that is still missing
 # after the package manager ran (Ubuntu 24.04 lacks several Debian 13 apps)
 # comes from its GitHub release, as listed in the release lines of the app list:
-# a .deb with apt (Debian and Ubuntu only), or a .tar.gz whose check command
-# goes to ~/.local/bin. Each asset is checked against the SHA256 digest GitHub
+# a .deb with apt (Debian and Ubuntu only), a .tar.gz or .tar.xz whose check
+# command goes to ~/.local/bin, or a bare executable, which goes there under
+# the command's name: the kinds tetron-appstore installs. Each asset is checked against the SHA256 digest GitHub
 # lists for it. Then brew, when installed, for what is still missing; the rest
 # is named at the end.
 GH_API="${TETRON_WM_GH_API:-https://api.github.com}"
@@ -897,13 +898,16 @@ EOF_ASSET
   if [ "$got" != "$want" ]; then warn "$1: checksum mismatch for $name; not installed"; rm -rf "$tmp"; return 1; fi
   case "$name" in
     *.deb) $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$tmp/$name" || { rm -rf "$tmp"; return 1; } ;;
-    *.tar.gz)
+    *.tar.gz|*.tar.xz)
+      # tar unpacks .xz with the xz program, which a minimal system lacks.
+      case "$name" in *.xz) have xz || { if [ "$(pm_col)" = 2 ]; then pm_install xz-utils; else pm_install xz; fi; } </dev/null ;; esac
       mkdir -p "$tmp/x" "$HOME/.local/bin"
-      tar -xzf "$tmp/$name" -C "$tmp/x" || { rm -rf "$tmp"; return 1; }
+      tar -xf "$tmp/$name" -C "$tmp/x" || { rm -rf "$tmp"; return 1; }
       bin="$(find "$tmp/x" -type f -name "$1" | head -1)"
       [ -n "$bin" ] || { warn "$1: no $1 in $name"; rm -rf "$tmp"; return 1; }
       install -m 755 "$bin" "$HOME/.local/bin/$1" ;;
-    *) rm -rf "$tmp"; return 1 ;;
+    *.zip|*.rpm|*.apk|*.AppImage|*.whl|*.dmg|*.exe|*.gz|*.xz|*.bz2|*.zst) warn "$1: can not install $name"; rm -rf "$tmp"; return 1 ;;
+    *) mkdir -p "$HOME/.local/bin"; install -m 755 "$tmp/$name" "$HOME/.local/bin/$1" ;;
   esac
   rm -rf "$tmp"
 }
